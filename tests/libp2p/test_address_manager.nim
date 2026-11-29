@@ -1413,13 +1413,11 @@ suite "Switch-owned AddressManager":
     defer:
       await allFutures(switch.stop(), peer.stop())
 
-    await peer.connect(switch.peerInfo.peerId, switch.peerInfo.addrs)
-    checkUntilTimeout:
-      switch.addressManager.observations.len == 1
+    await switch.connect(peer)
+    check switch.addressManager.observations.len == 1
 
-    await peer.disconnect(switch.peerInfo.peerId)
-    checkUntilTimeout:
-      switch.addressManager.observations.len == 0
+    await switch.disconnect(peer)
+    check switch.addressManager.observations.len == 0
 
   asyncTest "stopping the switch drops the observations":
     let
