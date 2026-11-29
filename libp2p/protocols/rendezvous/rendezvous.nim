@@ -225,6 +225,31 @@ proc recountRegistered[E](rdv: GenericRendezVous[E]) =
   for entry in rdv.registered:
     rdv.registeredCount.mgetOrPut(entry.registration.peerId, 0).inc()
 
+proc dropExpiredNamespaces[E](
+    rdv: GenericRendezVous[E], dropped: HashSet[RegistrationId]
+) =
+  var emptied: seq[string] = @[]
+
+  for ns, ids in rdv.namespaces.mpairs():
+    ids.keepItIf(it notin dropped)
+    if ids.len == 0:
+      emptied.add(ns)
+
+  for ns in emptied:
+    rdv.namespaces.del(ns)
+
+func liveRegistrations[E](rdv: GenericRendezVous[E]): int =
+  var total = 0
+  for indexes in rdv.namespaces.values():
+    total += indexes.len
+  total
+
+proc dropExpired[E](rdv: GenericRendezVous[E]) =
+  rdv.dropExpiredNamespaces(rdv.registered.dropExpired(Moment.now()))
+  rdv.recountRegistered()
+  libp2p_rendezvous_registered.set(int64(rdv.liveRegistrations()))
+  libp2p_rendezvous_namespaces.set(int64(rdv.namespaces.len))
+
 proc indexOfPeer[E](
     rdv: GenericRendezVous[E], ids: openArray[RegistrationId], peerId: PeerId
 ): int =
@@ -266,6 +291,11 @@ proc save*[E](
   ## The table caps bound remote input only; `isLocal` exempts our own advertise.
   let nsSalted = ns & rdv.salt
   if not isLocal and not rdv.isRegistered(ns, peerId):
+    if (
+      not rdv.namespaces.hasKey(nsSalted) and
+      rdv.namespaces.len >= rdv.config.namespaceLimit()
+    ) or rdv.registered.len >= rdv.config.registrationLimit():
+      rdv.dropExpired()
     if not rdv.namespaces.hasKey(nsSalted) and
         rdv.namespaces.len >= rdv.config.namespaceLimit():
       return err("Namespace limit reached")
@@ -295,7 +325,9 @@ proc register*[E](
     return stream.sendRegisterResponseError(InvalidSignedPeerRecord, $error)
   if rdv.countRegister(stream.peerId) >= rdv.config.registrationLimitPerPeer() and
       not rdv.isRegistered(r.ns, stream.peerId):
-    return stream.sendRegisterResponseError(Unavailable, "Registration limit reached")
+    rdv.dropExpired()
+    if rdv.countRegister(stream.peerId) >= rdv.config.registrationLimitPerPeer():
+      return stream.sendRegisterResponseError(Unavailable, "Registration limit reached")
 
   rdv.save(r.ns, stream.peerId, r).isOkOr:
     return stream.sendRegisterResponseError(Unavailable, $error)
@@ -696,33 +728,11 @@ proc new*(
   rdv.setup(switch)
   return rdv
 
-proc dropExpiredNamespaces[E](
-    rdv: GenericRendezVous[E], dropped: HashSet[RegistrationId]
-) =
-  var emptied: seq[string] = @[]
-
-  for ns, ids in rdv.namespaces.mpairs():
-    ids.keepItIf(it notin dropped)
-    if ids.len == 0:
-      emptied.add(ns)
-
-  for ns in emptied:
-    rdv.namespaces.del(ns)
-
-func liveRegistrations[E](rdv: GenericRendezVous[E]): int =
-  var total = 0
-  for indexes in rdv.namespaces.values():
-    total += indexes.len
-  total
-
 proc deletesRegister*[E](
     rdv: GenericRendezVous[E], interval = 1.minutes
 ) {.async: (raises: [CancelledError]).} =
   heartbeat "Register timeout", interval:
-    rdv.dropExpiredNamespaces(rdv.registered.dropExpired(Moment.now()))
-    rdv.recountRegistered()
-    libp2p_rendezvous_registered.set(int64(rdv.liveRegistrations()))
-    libp2p_rendezvous_namespaces.set(int64(rdv.namespaces.len))
+    rdv.dropExpired()
 
 method start*[E](
     rdv: GenericRendezVous[E]

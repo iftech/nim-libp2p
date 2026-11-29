@@ -740,6 +740,53 @@ suite "RendezVous":
       rdv.save("ns0", PeerId.random(), r).isErr()
       rdv.save("ns0", PeerId.random(), r, isLocal = true).isOk()
 
+  test "Expired registration frees global capacity without a heartbeat":
+    let
+      rdv = RendezVous.new(rng(), RendezVousConfig.new(maxRegistrations = 1))
+      firstPeer = PeerId.random()
+      secondPeer = PeerId.random()
+      first = Register(ns: "first", ttl: Opt.some(3600'u64))
+      second = Register(ns: "second", ttl: Opt.some(3600'u64))
+
+    check rdv.save(first.ns, firstPeer, first).isOk()
+    rdv.registered[0].expiration = rdv.expiredDT
+    check:
+      rdv.save(second.ns, secondPeer, second).isOk()
+      rdv.registered.len == 1
+      rdv.countRegister(firstPeer) == 0
+      rdv.countRegister(secondPeer) == 1
+
+  test "Expired namespace frees a slot without a heartbeat":
+    let
+      rdv = RendezVous.new(rng(), RendezVousConfig.new(maxNamespaces = 1))
+      first = Register(ns: "first", ttl: Opt.some(3600'u64))
+      second = Register(ns: "second", ttl: Opt.some(3600'u64))
+
+    check rdv.save(first.ns, PeerId.random(), first).isOk()
+    rdv.registered[0].expiration = rdv.expiredDT
+    check:
+      rdv.save(second.ns, PeerId.random(), second).isOk()
+      first.ns & rdv.salt notin rdv.namespaces
+      second.ns & rdv.salt in rdv.namespaces
+
+  asyncTest "Peer can register after its expired entry reaches the limit":
+    let
+      rendezvousNode = createSwitch(RendezVousConfig.new(maxRegistrationsPerPeer = 1))
+      peerNode = createSwitch(RendezVousConfig.new())
+    startAndDeferStop(@[rendezvousNode, peerNode])
+    await connect(peerNode, rendezvousNode)
+
+    await peerNode.advertise("first")
+    await peerNode.unsubscribe("first")
+    checkUntilTimeout:
+      rendezvousNode.registered[0].expiration < Moment.now()
+
+    await peerNode.advertise("second")
+    check:
+      rendezvousNode.registered.len == 1
+      rendezvousNode.countRegister(peerNode.switch.peerInfo.peerId) == 1
+      "second" & rendezvousNode.salt in rendezvousNode.namespaces
+
   test "A config built with an object literal keeps the default namespace limit":
     check RendezVousConfig(minTTL: 60, maxTTL: 3600).namespaceLimit() ==
       MaximumNamespaces
