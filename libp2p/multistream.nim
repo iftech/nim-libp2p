@@ -50,10 +50,14 @@ func decodeMessage(data: openArray[byte]): MultiStreamResult[string] =
 template readMessage(stream: Stream): MultiStreamResult[string] =
   decodeMessage(await stream.readLp(MsgSize))
 
+const DefaultOptimisticCloseTimeout* = 10.seconds
+  ## Default acknowledgement wait before resetting an unconfirmed stream.
+
 type OptimisticStream = ref object of Connection
   stream: Stream
   confirmed: bool
   confirmFut: Future[void].Raising([CancelledError, LPStreamError])
+  closeTimeout: Duration
 
 method getWrapped(s: OptimisticStream): Connection =
   s.stream
@@ -91,12 +95,19 @@ method closeImpl(s: OptimisticStream) {.async: (raises: []).} =
   if not s.confirmed and not s.stream.closed:
     # Let the responder finish negotiation before signalling that reads ended.
     # Otherwise it may discard already-written application data.
+    if s.confirmFut.isNil:
+      s.confirmFut = s.confirm()
+    # `race` does not cancel `confirmFut`, which a reader may also await.
+    let timer = sleepAsync(s.closeTimeout)
     try:
-      if s.confirmFut.isNil:
-        s.confirmFut = s.confirm()
-      await s.confirmFut
-    except CancelledError, LPStreamError:
+      discard await race(s.confirmFut, timer)
+    except CancelledError:
       discard
+    timer.cancelSoon()
+    if not s.confirmFut.finished:
+      # Timed out or cancelled: reset instead of half-closing an unconfirmed stream.
+      await noCancel s.reset()
+      return
   await s.stream.close()
   await procCall Connection(s).closeImpl()
 
@@ -134,13 +145,18 @@ method readOnce(
   await s.stream.readOnce(pbytes, nbytes)
 
 proc selectOptimistic*(
-    _: MultistreamSelect | type MultistreamSelect, stream: Stream, proto: string
+    _: MultistreamSelect | type MultistreamSelect,
+    stream: Stream,
+    proto: string,
+    closeTimeout = DefaultOptimisticCloseTimeout,
 ): Future[Stream] {.async: (raises: [CancelledError, LPStreamError]).} =
   ## Propose one nonempty protocol without waiting for acknowledgement.
   ## Both streams expose the proposed protocol before acknowledgement.
   ## Use only the returned stream thereafter. Writes may precede acceptance;
   ## the first read validates negotiation and resets the stream on rejection,
   ## malformed responses, EOF, or cancellation. There is no protocol fallback.
+  ## An unacknowledged close waits up to `closeTimeout`, then resets.
+  ## Cancellation also resets the stream.
   ## As with the underlying stream, concurrent reads are not supported.
   doAssert proto.len > 0, "Optimistic selection requires a protocol"
   try:
@@ -162,6 +178,7 @@ proc selectOptimistic*(
     observedAddr: stream.observedAddr,
     localAddr: stream.localAddr,
     objName: "OptimisticStream",
+    closeTimeout: closeTimeout,
   )
   when defined(libp2p_agents_metrics):
     selected.shortAgent = stream.shortAgent
