@@ -627,9 +627,10 @@ proc buildSwitch(b: SwitchBuilder): LPResult[Switch] =
     scoring = b.scoring,
   )
   # an observed-address vote lasts while its observer stays connected
-  let forgetObservation: PeerEventHandler =
-    proc(peerId: PeerId, event: PeerEvent) {.async: (raises: [CancelledError]).} =
-      await addressManager.forgetObserver(peerId)
+  let forgetObservation: PeerEventHandler = proc(
+      peerId: PeerId, event: PeerEvent
+  ) {.async: (raises: [CancelledError]).} =
+    await addressManager.forgetObserver(peerId)
   connManager.addPeerEventHandler(forgetObservation, PeerEventKind.Left)
   connManager.peerStore = peerStore
 

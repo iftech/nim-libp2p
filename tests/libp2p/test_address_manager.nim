@@ -221,9 +221,7 @@ suite "AddressManager observations":
       manager.addObservation(
         PeerId.random(), observed, ma("/ip6/::ffff:203.0.113.9/tcp/4001")
       )
-      manager.addObservation(
-        PeerId.random(), observed, ma("/ip4/203.0.113.9/tcp/4001")
-      )
+      manager.addObservation(PeerId.random(), observed, ma("/ip4/203.0.113.9/tcp/4001"))
       manager.mostObservedProtosAndPorts().len == 0
       manager.addObservation(
         PeerId.random(), observed, ma("/ip6/::ffff:203.0.113.10/tcp/4001")

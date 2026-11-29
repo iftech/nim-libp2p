@@ -142,12 +142,7 @@ func observerGroup(observerAddr: MultiAddress): Opt[string] =
         ip.address_v6[10 .. 11] == [0xff'u8, 0xff]:
       Opt.some(
         "ip4/" &
-          $[
-            ip.address_v6[12],
-            ip.address_v6[13],
-            ip.address_v6[14],
-            ip.address_v6[15],
-          ]
+          $[ip.address_v6[12], ip.address_v6[13], ip.address_v6[14], ip.address_v6[15]]
       )
     else:
       Opt.some("ip6/" & $ip.address_v6[0 .. 6])
@@ -182,9 +177,9 @@ proc addObservation*(
   )
   true
 
-proc forgetObserver*(self: AddressManager, observer: PeerId) {.
-    async: (raises: [CancelledError])
-.} =
+proc forgetObserver*(
+    self: AddressManager, observer: PeerId
+) {.async: (raises: [CancelledError]).} =
   ## Drops the report of a peer which disconnected: only connected observers vote.
   let previousLen = self.observations.len
   self.observations.keepItIf(it.observer != observer)
