@@ -822,6 +822,12 @@ template processRPC(
     template topic(): string =
       msg.topic
 
+    # avoid processing messages we are not interested in
+    if topic notin g.topics:
+      trace "Dropping message of topic without subscription",
+        topic = shortLog(topic), peer
+      continue
+
     let msgIdResult = g.msgIdProvider(msg)
 
     if msgIdResult.isErr:
@@ -832,12 +838,6 @@ template processRPC(
     let
       msgId = msgIdResult.get
       msgIdSalted = g.salt(msgId)
-
-    # avoid processing messages we are not interested in
-    if topic notin g.topics:
-      trace "Dropping message of topic without subscription",
-        msgId = shortLog(msgId), peer
-      continue
 
     # release before validation, so a bad copy cannot block the retry
     g.requestedIWants.del(msgIdSalted)
