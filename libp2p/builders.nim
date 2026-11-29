@@ -627,11 +627,10 @@ proc buildSwitch(b: SwitchBuilder): LPResult[Switch] =
     scoring = b.scoring,
   )
   # an observed-address vote lasts while its observer stays connected
-  connManager.addPeerEventHandler(
+  let forgetObservation: PeerEventHandler =
     proc(peerId: PeerId, event: PeerEvent) {.async: (raises: [CancelledError]).} =
-      addressManager.forgetObserver(peerId),
-    PeerEventKind.Left,
-  )
+      await addressManager.forgetObserver(peerId)
+  connManager.addPeerEventHandler(forgetObservation, PeerEventKind.Left)
   connManager.peerStore = peerStore
 
   let ms = MultistreamSelect.new()

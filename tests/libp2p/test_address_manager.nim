@@ -211,6 +211,36 @@ suite "AddressManager observations":
       )
       manager.mostObservedProtosAndPorts().len == 0
 
+  asyncTest "mapped IPv4 observers count by their IPv4 address":
+    let
+      manager = makeManager(minCount = 2)
+      observed = ma("/ip4/1.2.3.4/tcp/1")
+    startAndDeferStop(manager)
+
+    check:
+      manager.addObservation(
+        PeerId.random(), observed, ma("/ip6/::ffff:203.0.113.9/tcp/4001")
+      )
+      manager.addObservation(
+        PeerId.random(), observed, ma("/ip4/203.0.113.9/tcp/4001")
+      )
+      manager.mostObservedProtosAndPorts().len == 0
+      manager.addObservation(
+        PeerId.random(), observed, ma("/ip6/::ffff:203.0.113.10/tcp/4001")
+      )
+      manager.mostObservedProtosAndPorts() == @[observed]
+
+  asyncTest "a relayed observer is ignored":
+    let manager = makeManager(minCount = 1)
+    startAndDeferStop(manager)
+    check:
+      not manager.addObservation(
+        PeerId.random(),
+        ma("/ip4/1.2.3.4/tcp/1"),
+        ma("/ip4/203.0.113.9/tcp/4001/p2p-circuit"),
+      )
+      manager.mostObservedProtosAndPorts().len == 0
+
   asyncTest "a disconnected observer no longer votes":
     let
       manager = makeManager(minCount = 2)
@@ -223,8 +253,34 @@ suite "AddressManager observations":
       manager.addObservation(PeerId.random(), observed, observerAddr())
       manager.mostObservedProtosAndPorts() == @[observed]
 
-    manager.forgetObserver(leaving)
+    await manager.forgetObserver(leaving)
     check manager.mostObservedProtosAndPorts().len == 0
+
+  asyncTest "disconnect withdraws an AutoNAT v1 observed mapping":
+    let
+      listenAddr = ma("/ip4/192.168.0.2/tcp/1")
+      mappedAddr = ma("/ip4/1.2.3.4/tcp/1")
+      peerInfo = makePeerInfo(@[listenAddr])
+      manager = makeManager(minCount = 2)
+      leaving = PeerId.random()
+
+    startAndDeferStop(manager, peerInfo)
+    let mapper: AddressMapper = proc(
+        listenAddrs: seq[MultiAddress]
+    ): Future[seq[MultiAddress]] {.async: (raises: [CancelledError]).} =
+      for listenAddr in listenAddrs:
+        result.add(manager.externalAddrFor(listenAddr))
+    manager.addMapper(mapper, AddrSource.Autonat)
+    check:
+      manager.addObservation(leaving, mappedAddr, observerAddr())
+      manager.addObservation(PeerId.random(), mappedAddr, observerAddr())
+    await peerInfo.update()
+    check mappedAddr in peerInfo.addrs
+
+    await manager.forgetObserver(leaving)
+    check:
+      mappedAddr notin peerInfo.addrs
+      listenAddr in peerInfo.addrs
 
   asyncTest "the last report of a peer replaces its previous one":
     let

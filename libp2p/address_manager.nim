@@ -138,7 +138,19 @@ func observerGroup(observerAddr: MultiAddress): Opt[string] =
   of IpAddressFamily.IPv4:
     Opt.some("ip4/" & $ip.address_v4)
   of IpAddressFamily.IPv6:
-    Opt.some("ip6/" & $ip.address_v6[0 .. 6])
+    if ip.address_v6[0 .. 9] == [0'u8, 0, 0, 0, 0, 0, 0, 0, 0, 0] and
+        ip.address_v6[10 .. 11] == [0xff'u8, 0xff]:
+      Opt.some(
+        "ip4/" &
+          $[
+            ip.address_v6[12],
+            ip.address_v6[13],
+            ip.address_v6[14],
+            ip.address_v6[15],
+          ]
+      )
+    else:
+      Opt.some("ip6/" & $ip.address_v6[0 .. 6])
 
 proc addObservation*(
     self: AddressManager,
@@ -155,7 +167,10 @@ proc addObservation*(
   # a remote peer picks what it reports: junk would only evict a useful entry
   if not observedAddr.isObservableAddr():
     return false
-  # without an IP (relayed, Tor) the observer cannot see ours, and would vote for free
+  # a relayed observer sees the relay's IP, not ours
+  if observerAddr.isRelayed():
+    return false
+  # without an IP (e.g. Tor) the observer would vote for free
   let group = observerGroup(observerAddr).valueOr:
     return false
 
@@ -167,9 +182,14 @@ proc addObservation*(
   )
   true
 
-proc forgetObserver*(self: AddressManager, observer: PeerId) =
+proc forgetObserver*(self: AddressManager, observer: PeerId) {.
+    async: (raises: [CancelledError])
+.} =
   ## Drops the report of a peer which disconnected: only connected observers vote.
+  let previousLen = self.observations.len
   self.observations.keepItIf(it.observer != observer)
+  if self.observations.len != previousLen and not self.peerInfo.isNil():
+    await self.peerInfo.update()
 
 func observedAddrs(self: AddressManager): seq[MultiAddress] =
   self.observations.mapIt(it.address)
