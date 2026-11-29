@@ -190,8 +190,9 @@ proc tryIdentify*(
       return err(newException(IdentityNoMatchError, "Peer ids don't match"))
 
   identifyMsg.observedAddr.ifValue(observed):
-    if not self.addressManager.addObservation(peer, observed):
-      trace "Observed address is not valid", observedAddr = observed
+    stream.observedAddr.ifValue(observerAddr):
+      if not self.addressManager.addObservation(peer, observed, observerAddr):
+        trace "Observed address is not valid", observedAddr = observed
 
   ok(makeIdentifyInfo(peer, identifyMsg))
 

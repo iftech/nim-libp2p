@@ -8,7 +8,7 @@
 
 {.push raises: [].}
 
-import std/[sequtils, tables]
+import std/[sequtils, sets, tables]
 import chronos, chronos/transports/[osnet, ipnet]
 import multiaddress, multicodec, peerid, peerinfo, wire, utils/[future, heartbeat]
 import protocols/connectivity/autonat/types
@@ -20,7 +20,7 @@ logScope:
 
 const
   DefaultObservedAddrMaxSize* = 10
-  DefaultObservedAddrMinCount* = 3
+  DefaultObservedAddrMinCount* = 4
   DefaultVerifyInterval* = 5.minutes
   DefaultVerifyTimeout* = 2.minutes
   RefutedGuessRuns = 12
@@ -60,7 +60,7 @@ type
 
   AddressManagerConfig* = object
     maxSize*: int = DefaultObservedAddrMaxSize
-    minCount*: int = DefaultObservedAddrMinCount ## The peers which must agree.
+    minCount*: int = DefaultObservedAddrMinCount ## The observer IPs which must agree.
     verifyInterval*: Duration = DefaultVerifyInterval ## The time between two runs.
     verifyTimeout*: Duration = DefaultVerifyTimeout
       ## The time one run gets; it keeps the verdicts it already collected.
@@ -75,6 +75,7 @@ type
 
   Observation = object
     observer: PeerId
+    group: string ## the observer's network; see `observerGroup`
     address: MultiAddress
 
   AddressManager* = ref object of RootObj
@@ -128,53 +129,82 @@ proc isObservableAddr(ma: MultiAddress): bool =
     return false
   ip.isObservableIp()
 
+func observerGroup(observerAddr: MultiAddress): Opt[string] =
+  ## The vote of an observer, as in go-libp2p: identities are free and addresses
+  ## are not, so one IPv4 address or one IPv6 /56 casts one vote.
+  let ip = observerAddr.getIp().valueOr:
+    return Opt.none(string)
+  case ip.family
+  of IpAddressFamily.IPv4:
+    Opt.some("ip4/" & $ip.address_v4)
+  of IpAddressFamily.IPv6:
+    Opt.some("ip6/" & $ip.address_v6[0 .. 6])
+
 proc addObservation*(
-    self: AddressManager, observer: PeerId, observedAddr: MultiAddress
+    self: AddressManager,
+    observer: PeerId,
+    observedAddr: MultiAddress,
+    observerAddr: MultiAddress,
 ): bool =
-  ## Records the address `observer` reports for us, replacing its previous report and evicting the oldest peer observation past `maxSize`.
+  ## Records the address `observer` reports for us over a connection from
+  ## `observerAddr`, replacing that peer's previous report and evicting the
+  ## oldest observation past `maxSize`. The report lasts until `forgetObserver`.
   if not self.started:
     return false
 
   # a remote peer picks what it reports: junk would only evict a useful entry
   if not observedAddr.isObservableAddr():
     return false
+  # without an IP (relayed, Tor) the observer cannot see ours, and would vote for free
+  let group = observerGroup(observerAddr).valueOr:
+    return false
 
   self.observations.keepItIf(it.observer != observer)
   if self.observations.len >= self.maxSize:
     self.observations.delete(0)
-  self.observations.add(Observation(observer: observer, address: observedAddr))
+  self.observations.add(
+    Observation(observer: observer, group: group, address: observedAddr)
+  )
   true
 
+proc forgetObserver*(self: AddressManager, observer: PeerId) =
+  ## Drops the report of a peer which disconnected: only connected observers vote.
+  self.observations.keepItIf(it.observer != observer)
+
 func observedAddrs(self: AddressManager): seq[MultiAddress] =
-  ## One address per peer, so a count over them counts the peers which agree.
   self.observations.mapIt(it.address)
 
 func firstProtoCode(ma: MultiAddress): MaResult[MultiCodec] =
   ma[0].flatMap(protoCode)
 
 func mostObserved(
-    self: AddressManager, observations: seq[MultiAddress], code: MultiCodec
+    self: AddressManager, observations: seq[(MultiAddress, string)], code: MultiCodec
 ): Opt[MultiAddress] =
-  var countTable = toCountTable(observations)
-  countTable.sort()
-  for ma, count in countTable.pairs:
-    let maCode = ma.firstProtoCode().valueOr:
+  ## The address of protocol `code` with the most observer votes, if at least `minCount`.
+  var votes: Table[MultiAddress, HashSet[string]]
+  for (address, group) in observations:
+    votes.mgetOrPut(address, initHashSet[string]()).incl(group)
+  var best = Opt.none(MultiAddress)
+  var bestVotes = self.minCount - 1
+  for address, groups in votes:
+    let maCode = address.firstProtoCode().valueOr:
       continue
-    if maCode == code and count >= self.minCount:
-      return Opt.some(ma)
-  Opt.none(MultiAddress)
+    if maCode == code and groups.len > bestVotes:
+      best = Opt.some(address)
+      bestVotes = groups.len
+  best
 
 func mostObservedIp(self: AddressManager, code: MultiCodec): Opt[MultiAddress] =
-  var ips: seq[MultiAddress]
+  var ips: seq[(MultiAddress, string)]
   for observation in self.observations:
     let ip = observation.address[0].valueOr:
       continue
-    ips.add(ip)
+    ips.add((ip, observation.group))
   self.mostObserved(ips, code)
 
 func mostObservedProtosAndPorts*(self: AddressManager): seq[MultiAddress] =
-  ## The most observed IP4/Port and IP6/Port addresses, empty below `minCount` peers.
-  let observed = self.observedAddrs()
+  ## The most observed IP4/Port and IP6/Port addresses, empty below `minCount` votes.
+  let observed = self.observations.mapIt((it.address, it.group))
   var res: seq[MultiAddress]
   self.mostObserved(observed, multiCodec("ip4")).ifValue(ip4):
     res.add(ip4)
@@ -399,7 +429,15 @@ func isAnnounceable(self: AddressManager, address: MultiAddress): bool =
   of AddrState.Confirmed:
     true
   of AddrState.Unverified:
-    candidate.sources != {AddrSource.Identify}
+    # The AutoNAT mappers rewrite listen addresses to the most observed IP, a
+    # guess from observations like Identify. With a verifier it waits for the
+    # verdict; without one (AutoNAT v1) nothing would confirm it, so the vote does.
+    let guesses =
+      if self.verifier.isNil():
+        {AddrSource.Identify}
+      else:
+        {AddrSource.Identify, AddrSource.Autonat}
+    candidate.sources.len == 0 or (candidate.sources - guesses).len > 0
 
 func confirmedFamilies(self: AddressManager): set[IpAddressFamily] =
   ## A confirmed private address proves only LAN reachability, so it stays out.
