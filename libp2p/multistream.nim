@@ -304,9 +304,7 @@ proc tryHandleImpl(
     case ms
     of "ls":
       trace "Protocol list requested", stream
-      #TODO this doens't seem to follow spec, each protocol
-      # should be length prefixed. Not very important
-      # since LS is getting deprecated
+      # TODO #3584: LS may require a length prefix for each protocol.
       await stream.writeLp(protos.join("\n") & "\n")
     of Codec:
       if not handshaked:
