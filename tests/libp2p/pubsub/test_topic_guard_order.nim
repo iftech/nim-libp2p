@@ -27,7 +27,7 @@ func testMsgId(m: Message): MessageId =
   @[byte(m.data.len and 0xff)] & m.topic.toBytes()
 
 proc provider(counter: MsgIdCounter, fail = false): MsgIdProvider =
-  result = proc(
+  return proc(
       m: Message
   ): Result[MessageId, ValidationResult] {.noSideEffect, raises: [], gcsafe.} =
     {.cast(noSideEffect).}:
