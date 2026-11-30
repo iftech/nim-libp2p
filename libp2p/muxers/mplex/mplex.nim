@@ -140,6 +140,8 @@ proc handleStream(m: Mplex, chann: LPChannel) {.async: (raises: []).} =
   await m.streamHandler(chann)
   trace "Mplex stream handler completed", muxer = m, channel = chann
   doAssert(chann.closed, "connection not closed by handler!")
+  if chann.pushing:
+    await chann.reset()
 
 method handle*(m: Mplex) {.async: (raises: []).} =
   trace "Mplex handler started", muxer = m
@@ -187,6 +189,12 @@ method handle*(m: Mplex) {.async: (raises: []).} =
           # All the errors are handled inside `handleStream()` procedure.
           channel.handlerFut = m.handleStream(channel)
       of MessageType.MsgIn, MessageType.MsgOut:
+        if not channel.handlerFut.isNil() and channel.handlerFut.finished():
+          # The handler owned the stream and returned: nobody will read this.
+          trace "Mplex data after the stream handler returned, resetting",
+            muxer = m, channel
+          await channel.reset()
+          continue
         if channel.protocol.len == 0:
           let bufferedBytes = m.bufferedBytes()
           if data.len > m.maxBufferedBytes or
@@ -263,8 +271,7 @@ proc closeImpl(m: Mplex) {.async: (raises: []).} =
 
   await m.connection.close()
 
-  # TODO while we're resetting, new channels may be created that will not be
-  #      closed properly
+  # TODO:3580 Close channels created during reset that escape both snapshots.
 
   channs = toSeq(m.channels[false].values) & toSeq(m.channels[true].values)
 
