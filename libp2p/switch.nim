@@ -37,12 +37,6 @@ export connmanager, upgrade, dialer, peerstore, address_manager, observedaddrman
 logScope:
   topics = "libp2p switch"
 
-#TODO: General note - use a finite state machine to manage the different
-# steps of connections establishing and upgrading. This makes everything
-# more robust and less prone to ordering attacks - i.e. muxing can come if
-# and only if the channel has been secured (i.e. if a secure manager has been
-# previously provided)
-
 const
   ConcurrentUpgrades* = 32
   MaxRejectedConnectionCloses = ConcurrentUpgrades
