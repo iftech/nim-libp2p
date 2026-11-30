@@ -59,6 +59,12 @@ const
     # before decoding; a larger RPC is dropped whole, without penalty. As in
     # rust-libp2p and js-libp2p; jvm-libp2p batches up to its configured
     # limit (Teku: 1000) into one RPC
+  MaxFieldsPerMessage* = 64
+    # maximum number of protobuf fields inside one published message, checked
+    # before decoding repeated occurrences of non-repeated fields
+  MaxNonMessageFieldsPerRpc* = 8192
+    # maximum number of fields outside published messages, allowing an IHAVE
+    # with 5000 ids plus other control and subscription fields
   MaxFieldsPerRpc* = 65536
     # maximum number of protobuf fields in one RPC, nested ones included,
     # checked before decoding; a larger RPC is dropped whole, without penalty.

@@ -21,7 +21,7 @@ type
 
   RpcLimitsCheck* = enum
     rpcWithinLimits
-    rpcOverLimits # more than MaxMessagesPerRpc messages or MaxFieldsPerRpc fields
+    rpcOverLimits # exceeds a message count or field limit
     rpcMalformed # RPCMsg.decode fails on it too
 
 func nestedKind(kind: RpcFieldKind, field: uint64): RpcFieldKind =
@@ -118,20 +118,24 @@ func countFields(
 
 func checkRpcLimits*(data: openArray[byte]): RpcLimitsCheck =
   ## Bounds the decoding work of one RPC from its wire bytes: more than
-  ## MaxMessagesPerRpc messages, or more than MaxFieldsPerRpc fields with the
-  ## nested ones, is over the limits. The walk stops at the first limit
-  ## exceeded. Whatever RPCMsg.decode accepts parses here.
-  var pos, messages, fields = 0
+  ## MaxMessagesPerRpc messages, MaxFieldsPerMessage fields in one published
+  ## message, MaxNonMessageFieldsPerRpc fields outside published messages, or
+  ## MaxFieldsPerRpc fields in total is over the limits. The walk stops at the
+  ## first limit exceeded. Whatever RPCMsg.decode accepts parses here.
+  var pos, messages, fields, nonMessageFields = 0
   while pos < data.len:
     let key = readVarint(data, pos, data.len).valueOr:
       return rpcMalformed
     var payload = pos
     if not skipValue(data, pos, data.len, key, payload):
       return rpcMalformed
-    if key == 0x12: # field 2, length-delimited: a published message
+    let published = key == 0x12 # field 2, length-delimited
+    if published:
       inc messages
       if messages > MaxMessagesPerRpc:
         return rpcOverLimits
+    else:
+      inc nonMessageFields
     inc fields
     let kind =
       if (key and 7) == 2:
@@ -139,9 +143,18 @@ func checkRpcLimits*(data: openArray[byte]): RpcLimitsCheck =
       else:
         rfkLeaf
     if kind != rfkLeaf:
-      let nested = countFields(data, payload, pos, kind, MaxFieldsPerRpc - fields).valueOr:
+      let limit =
+        if published:
+          min(MaxFieldsPerMessage, MaxFieldsPerRpc - fields)
+        else:
+          min(MaxNonMessageFieldsPerRpc - nonMessageFields, MaxFieldsPerRpc - fields)
+      let nested = countFields(data, payload, pos, kind, limit).valueOr:
         return rpcMalformed
+      if published and nested > MaxFieldsPerMessage:
+        return rpcOverLimits
+      if not published:
+        nonMessageFields += nested
       fields += nested
-    if fields > MaxFieldsPerRpc:
+    if fields > MaxFieldsPerRpc or nonMessageFields > MaxNonMessageFieldsPerRpc:
       return rpcOverLimits
   rpcWithinLimits
