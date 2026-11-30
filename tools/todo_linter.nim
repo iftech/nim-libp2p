@@ -37,12 +37,27 @@ proc runTodoWithIssue(
 ): seq[Finding] =
   var findings: seq[Finding]
   var lineNumber = 0
+  var insideComment = false
   for line in source.splitLines():
     inc lineNumber
-    let commentStart = line.find('#')
+    let stripped = line.strip()
+    let blockComment =
+      insideComment or stripped.startsWith("#[") or stripped.startsWith("##[")
+    insideComment =
+      blockComment and not (stripped.endsWith("]#") or stripped.endsWith("]##"))
+    let commentStart =
+      if blockComment:
+        0
+      else:
+        line.find('#')
     if commentStart < 0:
       continue
-    let column = line.toLowerAscii().find("todo", commentStart + 1)
+    let searchStart =
+      if blockComment:
+        0
+      else:
+        commentStart + 1
+    let column = line.toLowerAscii().find("todo", searchStart)
     if column < 0:
       continue
     if not hasIssue(line[column + 4 .. ^1]):
