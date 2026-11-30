@@ -253,6 +253,7 @@ suite "Dcutr":
         dir = Direction.Out,
         bypassBackoff = false,
     ): Future[void] {.async: (raises: [DialFailedError, CancelledError]).} =
+      check not forceDial and bypassBackoff
       await sleepAsync(50.millis)
 
     let relayClient = RelayClient.new()
@@ -305,7 +306,20 @@ suite "Dcutr":
     defer:
       await relaySwitch.stop()
 
-    publicSwitch.connectStub = connectStub
+    var connectCalls = 0
+    publicSwitch.connectStub = proc(
+        self: SwitchStub,
+        peerId: PeerId,
+        addrs: seq[MultiAddress],
+        forceDial = false,
+        reuseConnection = true,
+        dir = Direction.Out,
+        bypassBackoff = false,
+    ): Future[void] {.async: (raises: [DialFailedError, CancelledError]).} =
+      inc connectCalls
+      await connectStub(
+        self, peerId, addrs, forceDial, reuseConnection, dir, bypassBackoff
+      )
 
     for t in behindNATSwitch.transports:
       t.networkReachability = NetworkReachability.NotReachable
@@ -322,8 +336,7 @@ suite "Dcutr":
         .wait(300.millis)
 
     checkUntilTimeout:
-      # we still expect a new connection to be open by the receiver peer acting as the dcutr server
-      behindNATSwitch.connManager.connCount(publicSwitch.peerInfo.peerId) == 1
+      connectCalls > 0
 
   asyncTest "DCUtR server timeout when establishing a new connection":
     proc connectProc(

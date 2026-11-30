@@ -40,7 +40,11 @@ proc connectDirectly(
     addresses = peerDialableAddrs, connectTimeout = self.connectTimeout
   let dialFuts = peerDialableAddrs.mapIt(
     switch.connect(
-      remotePeerId, @[it], forceDial = true, reuseConnection = false, dir = Direction.In
+      remotePeerId,
+      @[it],
+      reuseConnection = false,
+      dir = Direction.In,
+      bypassBackoff = true,
     )
   )
   var futs = dialFuts
