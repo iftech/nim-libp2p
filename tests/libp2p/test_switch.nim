@@ -807,18 +807,19 @@ suite "Switch":
       .withConnectionLimits(ConnectionLimits.maxTotal(3))
       .build()
     await srcSwitch.start()
-    switches.add(srcSwitch)
 
     let dstSwitch = makeStandardSwitch(TcpAutoAddress)
     await dstSwitch.start()
-    switches.add(dstSwitch)
 
     for s in switches:
       await srcSwitch.connect(s)
 
+    check srcSwitch.connManager.availableSlots(Direction.Out) == 0
     expect DialFailedError:
       await srcSwitch.connect(dstSwitch)
 
+    switches.add(srcSwitch)
+    switches.add(dstSwitch)
     await allFuturesRaising(switches.mapIt(it.stop()))
 
   asyncTest "e2e max incoming connection limits":
