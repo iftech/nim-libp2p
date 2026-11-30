@@ -926,8 +926,10 @@ suite "GossipSub":
       msgs.add Message.init(peer.peerId, ("m" & $i).toBytes, topic, Opt.some(i.uint64))
 
     # one message too many: nothing is handled, nothing raised, no penalty
+    let decoded = metricValue(libp2p_protobuf_messages_received, ["gossipsub.RPCMsg"])
     await gossipSub.rpcHandler(peer, RPCMsg.withMessages(msgs).encode(false))
     check:
+      metricValue(libp2p_protobuf_messages_received, ["gossipsub.RPCMsg"]) == decoded
       peer.behaviourPenalty == 0.0
       not seen(msgs[0])
       not seen(msgs[^1])
@@ -935,6 +937,7 @@ suite "GossipSub":
     msgs.setLen(MaxMessagesPerRpc)
     await gossipSub.rpcHandler(peer, RPCMsg.withMessages(msgs).encode(false))
     check:
+      metricValue(libp2p_protobuf_messages_received, ["gossipsub.RPCMsg"]) == decoded + 1
       peer.behaviourPenalty == 0.0
       seen(msgs[0])
       seen(msgs[^1])
@@ -972,15 +975,19 @@ suite "GossipSub":
     proc seen(msg: Message): bool =
       gossipSub.salt(gossipSub.msgIdProvider(msg).get()) in gossipSub.seen
 
-    let (over, overBytes) = rpc(1, MaxFieldsPerMessage - 2)
+    let
+      (over, overBytes) = rpc(1, MaxFieldsPerMessage - 2)
+      decoded = metricValue(libp2p_protobuf_messages_received, ["gossipsub.RPCMsg"])
     await gossipSub.rpcHandler(peer, overBytes)
     check:
+      metricValue(libp2p_protobuf_messages_received, ["gossipsub.RPCMsg"]) == decoded
       peer.behaviourPenalty == 0.0
       not seen(over)
 
     let (within, withinBytes) = rpc(2, MaxFieldsPerMessage - 3)
     await gossipSub.rpcHandler(peer, withinBytes)
     check:
+      metricValue(libp2p_protobuf_messages_received, ["gossipsub.RPCMsg"]) == decoded + 1
       peer.behaviourPenalty == 0.0
       seen(within)
 
@@ -1010,8 +1017,10 @@ suite "GossipSub":
     let msg = Message.init(peer.peerId, "bar".toBytes, topic, Opt.some(1'u64))
     rpc = RPCMsg.withControl(idontwant(MaxNonMessageFieldsPerRpc - 1))
     rpc.messages = @[msg]
+    let decoded = metricValue(libp2p_protobuf_messages_received, ["gossipsub.RPCMsg"])
     await gossipSub.rpcHandler(peer, rpc.encode(false))
     check:
+      metricValue(libp2p_protobuf_messages_received, ["gossipsub.RPCMsg"]) == decoded
       peer.behaviourPenalty == 0.0
       peer.iDontWants[0].len == 0
       gossipSub.salt(gossipSub.msgIdProvider(msg).get()) notin gossipSub.seen
@@ -1030,6 +1039,39 @@ suite "GossipSub":
 
     rpc.add [0x20'u8, 0x00]
     check checkRpcLimits(rpc) == rpcOverLimits
+
+  asyncTest "IWANT replies split before the published-message limit":
+    let
+      (gossipSub, conns, peers) = setupGossipSubWithPeers(1, topic)
+      peer = peers[0]
+    defer:
+      await teardownGossipSub(gossipSub, conns)
+
+    var sent: seq[RPCMsg]
+    proc onSend(p: PubSubPeer, msg: var RPCMsg) {.gcsafe, raises: [].} =
+      if msg.messages.len > 0:
+        sent.add msg
+    peer.observers = new(seq[PubSubObserver])
+    peer.observers[].add(PubSubObserver(onSend: onSend))
+
+    var ids: seq[MessageId]
+    for i in 0 .. MaxMessagesPerRpc:
+      let
+        msg = Message.init(peer.peerId, @[byte(i and 0xff)], topic, Opt.some(i.uint64))
+        id = gossipSub.msgIdProvider(msg).get()
+      ids.add id
+      gossipSub.mcache.put(id, msg)
+      peer.sentIHaves[0].incl(id)
+
+    await gossipSub.rpcHandler(peer, RPCMsg.withControl(ControlMessage.withIWant(ids)).encode(false))
+    check:
+      sent.len == 2
+      sent[0].messages.len == MaxMessagesPerRpc
+      sent[1].messages.len == 1
+      sent[0].messages[0].seqno == gossipSub.mcache.get(ids[0]).get().seqno
+      sent[1].messages[0].seqno == gossipSub.mcache.get(ids[^1]).get().seqno
+    for rpc in sent:
+      check checkRpcLimits(rpc.encode(false)) == rpcWithinLimits
 
   asyncTest "rpcHandler - message already seen - valid message dropped when ID already in seenMsgs":
     # Given a GossipSub instance with one peer
