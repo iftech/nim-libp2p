@@ -671,27 +671,21 @@ suite "RendezVous":
       )
     ).len == 1
 
-  asyncTest "Peer registration is ignored if limit of 1000 registrations is reached":
-    let (rendezvousNode, peerNodes) = setupRendezvousNodeWithPeerNodes(1)
-    startAndDeferStop(rendezvousNode & peerNodes)
+  asyncTest "Peer registration is ignored if the per-peer registration limit is reached":
+    let
+      rendezvousNode = createSwitch(RendezVousConfig.new(maxRegistrationsPerPeer = 2))
+      peerNode = createSwitch(RendezVousConfig.new())
+    startAndDeferStop(@[rendezvousNode, peerNode])
 
-    await connect(peerNodes[0], rendezvousNode)
+    await connect(peerNode, rendezvousNode)
 
     const namespace = "foo"
-    let peerRdv = peerNodes[0]
+    await peerNode.advertise(namespace)
+    await peerNode.advertise("bar")
+    check rendezvousNode.registered.len == 2
 
-    # Create 999 registrations
-    await populatePeerRegistrations(
-      peerRdv, rendezvousNode, namespace, RegistrationLimitPerPeer - 1
-    )
-
-    # 1000th registration allowed
-    await peerRdv.advertise("bar")
-    check rendezvousNode.registered.len == RegistrationLimitPerPeer
-
-    # 1001st registration ignored, limit reached
-    await peerRdv.advertise("baz")
-    check rendezvousNode.registered.len == RegistrationLimitPerPeer
+    await peerNode.advertise("baz")
+    check rendezvousNode.registered.len == 2
 
   asyncTest "Registration in a new namespace is ignored if the namespace limit is reached":
     let
@@ -721,9 +715,89 @@ suite "RendezVous":
       0.RegistrationId notin rendezvousNode.registered
       rendezvousNode.registered[2].expiration > before
 
+  asyncTest "Own advertise in a new namespace succeeds when the namespace table is full":
+    let
+      rendezvousNode = createSwitch(RendezVousConfig.new(maxNamespaces = 1))
+      peerNode = createSwitch(RendezVousConfig.new())
+    startAndDeferStop(@[rendezvousNode, peerNode])
+
+    await connect(peerNode, rendezvousNode)
+
+    await peerNode.advertise("foo0")
+    check rendezvousNode.namespaces.len == 1
+
+    await rendezvousNode.advertise("own")
+    check rendezvousNode.namespaces.len == 2
+
+  test "Remote registrations stop at the global registration cap":
+    let rdv = RendezVous.new(rng(), RendezVousConfig.new(maxRegistrations = 2))
+    for i in 0 ..< 2:
+      let ns = "ns" & $i
+      let r = Register(ns: ns, signedPeerRecord: @[], ttl: Opt.some(3600'u64))
+      check rdv.save(ns, PeerId.random(), r).isOk()
+    let r = Register(ns: "ns0", signedPeerRecord: @[], ttl: Opt.some(3600'u64))
+    check:
+      rdv.save("ns0", PeerId.random(), r).isErr()
+      rdv.save("ns0", PeerId.random(), r, isLocal = true).isOk()
+
+  asyncTest "Expired registration frees global capacity without a heartbeat":
+    let
+      rdv = RendezVous.new(rng(), RendezVousConfig.new(maxRegistrations = 1))
+      firstPeer = PeerId.random()
+      secondPeer = PeerId.random()
+      first = Register(ns: "first", ttl: Opt.some(0'u64))
+      second = Register(ns: "second", ttl: Opt.some(3600'u64))
+
+    check rdv.save(first.ns, firstPeer, first).isOk()
+    await sleepAsync(1.milliseconds)
+    check:
+      rdv.save(second.ns, secondPeer, second).isOk()
+      rdv.registered.len == 1
+      rdv.countRegister(firstPeer) == 0
+      rdv.countRegister(secondPeer) == 1
+
+  asyncTest "Expired namespace frees a slot without a heartbeat":
+    let
+      rdv = RendezVous.new(rng(), RendezVousConfig.new(maxNamespaces = 1))
+      first = Register(ns: "first", ttl: Opt.some(0'u64))
+      second = Register(ns: "second", ttl: Opt.some(3600'u64))
+
+    check rdv.save(first.ns, PeerId.random(), first).isOk()
+    await sleepAsync(1.milliseconds)
+    check:
+      rdv.save(second.ns, PeerId.random(), second).isOk()
+      first.ns & rdv.salt notin rdv.namespaces
+      second.ns & rdv.salt in rdv.namespaces
+
+  asyncTest "Peer can register after its expired entry reaches the limit":
+    let
+      rendezvousNode = createSwitch(RendezVousConfig.new(maxRegistrationsPerPeer = 1))
+      peerNode = createSwitch(RendezVousConfig.new())
+    startAndDeferStop(@[rendezvousNode, peerNode])
+    await connect(peerNode, rendezvousNode)
+
+    await peerNode.advertise("first")
+    await peerNode.unsubscribe("first")
+    checkUntilTimeout:
+      rendezvousNode.registered[0].expiration < Moment.now()
+
+    await peerNode.advertise("second")
+    check:
+      rendezvousNode.registered.len == 1
+      rendezvousNode.countRegister(peerNode.switch.peerInfo.peerId) == 1
+      "second" & rendezvousNode.salt in rendezvousNode.namespaces
+
   test "A config built with an object literal keeps the default namespace limit":
     check RendezVousConfig(minTTL: 60, maxTTL: 3600).namespaceLimit() ==
       MaximumNamespaces
+
+  test "A config built with an object literal keeps the default registration limit":
+    check RendezVousConfig(minTTL: 60, maxTTL: 3600).registrationLimit() ==
+      MaximumRegistrations
+
+  test "A config built with an object literal keeps the default per-peer limit":
+    check RendezVousConfig(minTTL: 60, maxTTL: 3600).registrationLimitPerPeer() ==
+      RegistrationLimitPerPeer
 
   asyncTest "Namespace with no live registration is deleted and frees a slot":
     let
