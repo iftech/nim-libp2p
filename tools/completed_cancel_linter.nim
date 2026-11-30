@@ -9,9 +9,13 @@ import lint
 type CompletedCancelSettings* = object
 
 proc calleeName(node: PNode): string =
-  if node.kind notin {nkCall, nkCommand} or node.len == 0:
+  if node.kind notin {nkCall, nkCommand, nkDotExpr} or node.len == 0:
     return ""
-  let callee = node[0]
+  let callee =
+    if node.kind == nkDotExpr:
+      node
+    else:
+      node[0]
   if callee.kind == nkIdent:
     callee.ident.s
   elif callee.kind == nkDotExpr and callee.len == 2 and callee[1].kind == nkIdent:
