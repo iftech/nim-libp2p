@@ -68,8 +68,22 @@ type TcpReply = enum
   Timeout
   Cancel
 
+proc createDnsServers(
+    callback: DatagramCallback
+): Future[tuple[tcp: StreamServer, udp: DatagramTransport]] {.async.} =
+  # TCP and UDP choose ephemeral ports independently. Retry if the TCP port
+  # happens to be unavailable for UDP (including on Windows).
+  for attempt in 0 ..< 20:
+    let tcp = createStreamServer(initTAddress("127.0.0.1:0"))
+    try:
+      let udp = newDatagramTransport(callback, local = tcp.local)
+      return (tcp, udp)
+    except TransportOsError:
+      await tcp.closeWait()
+      if attempt == 19:
+        raise
+
 proc checkTcpFallback(reply: TcpReply, rejectEdns = false) {.async.} =
-  let tcp = createStreamServer(initTAddress("127.0.0.1:0"))
   var udpQuery: seq[byte]
   proc answerTruncated(
       transport: DatagramTransport, address: TransportAddress
@@ -92,7 +106,7 @@ proc checkTcpFallback(reply: TcpReply, rejectEdns = false) {.async.} =
     except CancelledError, TransportError, ValueError:
       raiseAssert "Unexpected DNS fixture error: " & getCurrentExceptionMsg()
 
-  let udp = newDatagramTransport(answerTruncated, local = tcp.local)
+  let (tcp, udp) = await createDnsServers(answerTruncated)
   let resolver = DnsResolver.new(@[udp.localAddress], rng())
   let resolution = resolver.resolveTxt("_dnsaddr.example.test")
   var client: StreamTransport
