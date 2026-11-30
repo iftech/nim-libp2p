@@ -836,7 +836,6 @@ suite "Mplex":
 
       let acceptFut = acceptHandler()
       let mplexDial = Mplex.new(conn)
-      # TODO: Reenable once half-closed is working properly
       let mplexDialFut = mplexDial.handle()
       for i in 1 .. 10:
         let stream = await mplexDial.newStream()

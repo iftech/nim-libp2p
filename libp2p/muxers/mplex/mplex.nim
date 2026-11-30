@@ -271,8 +271,7 @@ proc closeImpl(m: Mplex) {.async: (raises: []).} =
 
   await m.connection.close()
 
-  # TODO while we're resetting, new channels may be created that will not be
-  #      closed properly
+  # Channels created during reset may escape both snapshots and remain open.
 
   channs = toSeq(m.channels[false].values) & toSeq(m.channels[true].values)
 

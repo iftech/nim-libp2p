@@ -36,7 +36,7 @@ suite "Yamux":
       startHandlera = true,
       startHandlerb = true,
   ) {.inject.} =
-    #TODO in a template to avoid threadvar
+    # A template avoids threadvar for the injected connections and muxers.
     let
       (conna {.inject.}, connb {.inject.}) = bridgedConnections(
         closeTogether = false, dirA = Direction.Out, dirB = Direction.In
