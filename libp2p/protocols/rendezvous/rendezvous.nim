@@ -685,7 +685,6 @@ proc new*(
     config: config,
     salt: string.fromBytes(generateBytes(rng, 8)),
     expiredDT: Moment.now() - 1.days,
-    #registerEvent: newAsyncEvent(),
     sema: newAsyncSemaphore(SemaphoreDefaultSize),
     peerRecordValidator: checkPeerRecord,
   )
@@ -744,6 +743,7 @@ proc new*(
 proc deletesRegister*[E](
     rdv: GenericRendezVous[E], interval = 1.minutes
 ) {.async: (raises: [CancelledError]).} =
+  # TODO:3581 Wake on registration changes and sleep until the next expiration.
   heartbeat "Register timeout", interval:
     rdv.dropExpired()
 
