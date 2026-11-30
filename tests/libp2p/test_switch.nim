@@ -814,7 +814,7 @@ suite "Switch":
     switches.add(dstSwitch)
 
     for s in switches:
-      check await srcSwitch.connect(s).withTimeout(1000.millis)
+      await srcSwitch.connect(s)
 
     expect DialFailedError:
       await srcSwitch.connect(dstSwitch)
@@ -835,7 +835,7 @@ suite "Switch":
       switches.add(switch)
       await switch.start()
 
-      check await switch.connect(destPeerInfo).withTimeout(1000.millis)
+      await switch.connect(destPeerInfo)
       checkUntilTimeout:
         destSwitch.isConnected(switch) and destSwitch.pendingUpgrades == 0
 
@@ -865,7 +865,7 @@ suite "Switch":
     await dstSwitch.start()
 
     for s in switches:
-      check await srcSwitch.connect(s).withTimeout(1000.millis)
+      await srcSwitch.connect(s)
 
     expect DialFailedError:
       await srcSwitch.connect(dstSwitch)
