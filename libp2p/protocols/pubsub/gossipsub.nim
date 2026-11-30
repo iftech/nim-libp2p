@@ -1060,7 +1060,8 @@ proc makePeersForPublishDefault(
       if g.parameters.bandwidthEstimatebps > 0:
         let
           bandwidth = (g.parameters.bandwidthEstimatebps) div 8 div 1000
-            # Divisions are to convert it to Bytes per ms TODO #3582: use measured bandwidth
+            # Convert bits per second to bytes per millisecond.
+            # TODO:3582 Use measured bandwidth when available.
           msToTransmit = max(dataLen div bandwidth, 1)
         max(
           g.parameters.heartbeatInterval.milliseconds div msToTransmit,
