@@ -762,7 +762,13 @@ suite "Switch":
       switches.add(switch)
       await switch.start()
 
-      check await switch.connect(destPeerInfo).withTimeout(1000.millis)
+      await switch.connect(destPeerInfo)
+      # The dialer can finish before the receiver completes its upgrade. Wait
+      # for admission to settle so the next dial tests the connection limit.
+      checkUntilTimeout:
+        destSwitch.isConnected(switch) and destSwitch.pendingUpgrades == 0
+
+    check destSwitch.connManager.availableSlots(Direction.In) == 0
 
     let switchFail = makeStandardSwitch(TcpAutoAddress)
     switches.add(switchFail)
@@ -830,6 +836,10 @@ suite "Switch":
       await switch.start()
 
       check await switch.connect(destPeerInfo).withTimeout(1000.millis)
+      checkUntilTimeout:
+        destSwitch.isConnected(switch) and destSwitch.pendingUpgrades == 0
+
+    check destSwitch.connManager.availableSlots(Direction.In) == 0
 
     let switchFail = makeStandardSwitch(TcpAutoAddress)
     switches.add(switchFail)
