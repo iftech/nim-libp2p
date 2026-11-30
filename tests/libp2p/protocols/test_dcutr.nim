@@ -3,7 +3,6 @@
 
 {.used.}
 
-import std/tables
 import chronos
 import stew/byteutils
 import ../../../libp2p/protocols/connectivity/dcutr/core as dcore
@@ -15,24 +14,28 @@ import ../../../libp2p/[builders, utils/future]
 import ../../stubs/switchstub
 import ../../tools/[unittest, switch_builder, multiaddress]
 
-var relayClients {.threadvar.}: Table[PeerId, RelayClient]
-
-proc makeSwitch(address: MultiAddress = TcpAutoAddress): Switch =
-  let relayClient = RelayClient.new()
-  let switch = makeStandardSwitchBuilder(address).withCircuitRelay(relayClient).build()
-  relayClients[switch.peerInfo.peerId] = relayClient
-  switch
+proc makeSwitch(
+    address: MultiAddress = TcpAutoAddress, relayClient: RelayClient = nil
+): Switch =
+  makeStandardSwitchBuilder(address)
+    .withCircuitRelay(
+      if relayClient.isNil:
+        RelayClient.new()
+      else:
+        relayClient
+    )
+    .build()
 
 proc connectOverRelay(
-    behindNAT, public: Switch, address: MultiAddress = TcpAutoAddress
+    behindNAT, public: Switch,
+    relayClient: RelayClient,
+    address: MultiAddress = TcpAutoAddress,
 ): Future[Switch] {.async.} =
   ## Connects `public` to `behindNAT` through a new relay, the setting DCUtR upgrades.
   let relay = makeStandardSwitchBuilder(address).withCircuitRelay(Relay.new()).build()
   await relay.start()
   await behindNAT.connect(relay.peerInfo.peerId, relay.peerInfo.addrs)
-  discard await relayClients[behindNAT.peerInfo.peerId].reserve(
-    relay.peerInfo.peerId, relay.peerInfo.addrs
-  )
+  discard await relayClient.reserve(relay.peerInfo.peerId, relay.peerInfo.addrs)
   let circuit = MultiAddress
     .init($relay.peerInfo.addrs[0] & "/p2p/" & $relay.peerInfo.peerId & "/p2p-circuit")
     .get()
@@ -60,7 +63,6 @@ proc waitDirectConnIdentified(
 
 suite "Dcutr":
   teardown:
-    relayClients.clear()
     checkTrackers()
 
   asyncTest "Connect msg Encode / Decode":
@@ -97,7 +99,8 @@ suite "Dcutr":
     check synced.isOk()
 
   asyncTest "DCUtR establishes a new connection":
-    let behindNATSwitch = makeSwitch()
+    let relayClient = RelayClient.new()
+    let behindNATSwitch = makeSwitch(relayClient = relayClient)
     let publicSwitch = makeSwitch()
 
     let dcutrProto = Dcutr.new(publicSwitch)
@@ -110,7 +113,7 @@ suite "Dcutr":
     defer:
       await allFutures(behindNATSwitch.stop(), publicSwitch.stop())
 
-    let relaySwitch = await connectOverRelay(behindNATSwitch, publicSwitch)
+    let relaySwitch = await connectOverRelay(behindNATSwitch, publicSwitch, relayClient)
     defer:
       await relaySwitch.stop()
 
@@ -153,7 +156,8 @@ suite "Dcutr":
       publicSwitch.connManager.connCount(behindNATSwitch.peerInfo.peerId) == 1
 
   asyncTest "DCUtR receiver ignores a Connect once a direct connection exists":
-    let behindNATSwitch = makeSwitch()
+    let relayClient = RelayClient.new()
+    let behindNATSwitch = makeSwitch(relayClient = relayClient)
     let publicSwitch = makeSwitch()
     publicSwitch.mount(Dcutr.new(publicSwitch))
 
@@ -161,7 +165,7 @@ suite "Dcutr":
     defer:
       await allFutures(behindNATSwitch.stop(), publicSwitch.stop())
 
-    let relaySwitch = await connectOverRelay(behindNATSwitch, publicSwitch)
+    let relaySwitch = await connectOverRelay(behindNATSwitch, publicSwitch, relayClient)
     defer:
       await relaySwitch.stop()
     await publicSwitch.connect(
@@ -180,7 +184,8 @@ suite "Dcutr":
       publicSwitch.connManager.connCount(behindNATSwitch.peerInfo.peerId) == 2
 
   asyncTest "DCUtR QUIC initiator uses listener role":
-    let behindNATSwitch = makeSwitch(QuicAutoAddress)
+    let relayClient = RelayClient.new()
+    let behindNATSwitch = makeSwitch(QuicAutoAddress, relayClient)
     let publicSwitch = makeSwitch(QuicAutoAddress)
 
     let dcutrProto = Dcutr.new(publicSwitch)
@@ -190,8 +195,9 @@ suite "Dcutr":
     defer:
       await allFutures(behindNATSwitch.stop(), publicSwitch.stop())
 
-    let relaySwitch =
-      await connectOverRelay(behindNATSwitch, publicSwitch, QuicAutoAddress)
+    let relaySwitch = await connectOverRelay(
+      behindNATSwitch, publicSwitch, relayClient, QuicAutoAddress
+    )
     defer:
       await relaySwitch.stop()
     let initialConnCount =
@@ -208,7 +214,10 @@ suite "Dcutr":
     check synced.isParentErrOf(AsyncTimeoutError)
 
   template ductrClientTest(
-      behindNATSwitch: Switch, publicSwitch: Switch, body: untyped
+      behindNATSwitch: Switch,
+      publicSwitch: Switch,
+      relayClient: RelayClient,
+      body: untyped,
   ) =
     let dcutrProto = Dcutr.new(publicSwitch)
     publicSwitch.mount(dcutrProto)
@@ -220,7 +229,7 @@ suite "Dcutr":
     defer:
       await allFutures(behindNATSwitch.stop(), publicSwitch.stop())
 
-    let relaySwitch = await connectOverRelay(behindNATSwitch, publicSwitch)
+    let relaySwitch = await connectOverRelay(behindNATSwitch, publicSwitch, relayClient)
     defer:
       await relaySwitch.stop()
 
@@ -246,9 +255,10 @@ suite "Dcutr":
     ): Future[void] {.async: (raises: [DialFailedError, CancelledError]).} =
       await sleepAsync(50.millis)
 
-    let behindNATSwitch = SwitchStub.new(makeSwitch())
+    let relayClient = RelayClient.new()
+    let behindNATSwitch = SwitchStub.new(makeSwitch(relayClient = relayClient))
     let publicSwitch = makeSwitch()
-    ductrClientTest(behindNATSwitch, publicSwitch):
+    ductrClientTest(behindNATSwitch, publicSwitch, relayClient):
       # stubbed only now, so the relayed connection is a real one
       behindNATSwitch.connectStub = connectTimeoutProc
       let synced = await DcutrClient.new(connectTimeout = 5.millis).tryStartSync(
@@ -268,9 +278,10 @@ suite "Dcutr":
     ): Future[void] {.async: (raises: [DialFailedError, CancelledError]).} =
       raise newException(DialFailedError, "error")
 
-    let behindNATSwitch = SwitchStub.new(makeSwitch())
+    let relayClient = RelayClient.new()
+    let behindNATSwitch = SwitchStub.new(makeSwitch(relayClient = relayClient))
     let publicSwitch = makeSwitch()
-    ductrClientTest(behindNATSwitch, publicSwitch):
+    ductrClientTest(behindNATSwitch, publicSwitch, relayClient):
       # stubbed only now, so the relayed connection is a real one
       behindNATSwitch.connectStub = connectErrorProc
       let synced = await DcutrClient.new(connectTimeout = 5.millis).tryStartSync(
@@ -279,7 +290,8 @@ suite "Dcutr":
       check synced.isParentErrOf(AllFuturesFailedError)
 
   proc ductrServerTest(connectStub: connectStubType) {.async.} =
-    let behindNATSwitch = makeSwitch()
+    let relayClient = RelayClient.new()
+    let behindNATSwitch = makeSwitch(relayClient = relayClient)
     let publicSwitch = SwitchStub.new(makeSwitch())
 
     let dcutrProto = Dcutr.new(publicSwitch, connectTimeout = 5.millis)
@@ -289,7 +301,7 @@ suite "Dcutr":
     defer:
       await allFutures(behindNATSwitch.stop(), publicSwitch.stop())
 
-    let relaySwitch = await connectOverRelay(behindNATSwitch, publicSwitch)
+    let relaySwitch = await connectOverRelay(behindNATSwitch, publicSwitch, relayClient)
     defer:
       await relaySwitch.stop()
 
