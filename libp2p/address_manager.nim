@@ -196,7 +196,8 @@ func observedAddrs(self: AddressManager): seq[MultiAddress] =
 func firstProtoCode(ma: MultiAddress): MaResult[MultiCodec] =
   ma[0].flatMap(protoCode)
 
-type ObservedWinners = tuple[ip4, ip6: Opt[MultiAddress]]
+type ObservedWinners = object
+  ip4, ip6: Opt[MultiAddress]
 
 func mostObserved(
     self: AddressManager, observations: seq[(MultiAddress, string)]
