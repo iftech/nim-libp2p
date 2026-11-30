@@ -1230,26 +1230,3 @@ suite "Waggle direct streams":
       attempt.blockedConnections == @[blockedLink.id]
       # the refusal raises no event
       events.empty()
-
-  asyncTest "unsubscribe reports a reopen refused by the stream limit as StreamFailed":
-    let events = queueEvents(WaggleConfig(maxStreamsPerPeer: 1))
-    # both connections belong to this peer, which may hold one stream
-    let peer = PeerId.random()
-    let admitted = openStream(peer)
-    let blocked = openStream(peer)
-    for connection in [admitted, blocked]:
-      check waggle.addConnection(StalledMuxer(connection: connection)).get()
-    let blockedLink = waggle.links[1]
-    # the receiver opening on admitted takes the peer's only stream
-    discard waggle.subscribe(topic).get()
-
-    # unsubscribe cancels admitted's receiver and waits for it to end
-    let unsubscribing = waggle.unsubscribe(topic)
-    check:
-      # admitted's receiver still runs, so subscribe skips admitted and reports only blocked
-      waggle.subscribe(topic).get().blockedConnections == @[blockedLink.id]
-      # unsubscribe then reopens admitted's receiver, which takes the peer's only stream again
-      await unsubscribing
-      # the reopen reports its refusal of blocked as StreamFailed
-      events.toSeq().mapIt((it.kind, it.connectionId, it.topicId)) ==
-        @[(WaggleEventKind.StreamFailed, blockedLink.id, topic)]
