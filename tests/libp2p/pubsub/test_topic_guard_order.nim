@@ -16,71 +16,76 @@ import
 import ../../tools/[crypto, unittest]
 import utils
 
-var msgIdCalls = 0
+const
+  topic = "foobar"
+  other = "other"
 
-func countingMsgIdProvider(m: Message): Result[MessageId, ValidationResult] =
-  {.cast(noSideEffect).}:
-    inc msgIdCalls
-  ok(@[byte(m.data.len and 0xff)] & m.topic.toBytes())
+type MsgIdCounter = ref object
+  calls: int
 
-func failingMsgIdProvider(m: Message): Result[MessageId, ValidationResult] =
-  {.cast(noSideEffect).}:
-    inc msgIdCalls
-  err(ValidationResult.Reject)
+func testMsgId(m: Message): MessageId =
+  @[byte(m.data.len and 0xff)] & m.topic.toBytes()
+
+proc provider(counter: MsgIdCounter, fail = false): MsgIdProvider =
+  result = proc(
+      m: Message
+  ): Result[MessageId, ValidationResult] {.noSideEffect, raises: [], gcsafe.} =
+    {.cast(noSideEffect).}:
+      inc counter.calls
+    if fail:
+      err(ValidationResult.Reject)
+    else:
+      ok(testMsgId(m))
 
 proc anonMsg(topic: string, data = "bar"): Message =
   # eth2 / StrictNoSign shape: no from, no seqno, no signature
   Message(topic: topic, data: data.toBytes())
 
 suite "GossipSub topic guard before message id":
-  const
-    topic = "foobar"
-    other = "other"
-
-  setup:
-    msgIdCalls = 0
-
   teardown:
     checkTrackers()
 
   asyncTest "unsubscribed topic: message id not computed, no penalty":
+    let counter = MsgIdCounter()
     let (gossipSub, conns, peers) = setupGossipSubWithPeers(1, topic)
     defer:
       await teardownGossipSub(gossipSub, conns)
     gossipSub.verifySignature = false
-    gossipSub.msgIdProvider = countingMsgIdProvider
+    gossipSub.msgIdProvider = counter.provider()
     let peer = peers[0]
 
     await gossipSub.rpcHandler(peer, RPCMsg.withMessages(anonMsg(other)).encode(false))
 
     check:
-      msgIdCalls == 0
+      counter.calls == 0
       gossipSub.seen.len == 0
       gossipSub.mcache.msgs.len == 0
       gossipSub.getPeerTopicInfo(peer.peerId, other).invalidMessageDeliveries == 0.0
 
   asyncTest "unsubscribed topic, id would fail: not computed, no penalty":
+    let counter = MsgIdCounter()
     let (gossipSub, conns, peers) = setupGossipSubWithPeers(1, topic)
     defer:
       await teardownGossipSub(gossipSub, conns)
     gossipSub.verifySignature = false
-    gossipSub.msgIdProvider = failingMsgIdProvider
+    gossipSub.msgIdProvider = counter.provider(fail = true)
     let peer = peers[0]
 
     await gossipSub.rpcHandler(peer, RPCMsg.withMessages(anonMsg(other)).encode(false))
 
     check:
-      msgIdCalls == 0
+      counter.calls == 0
       gossipSub.getPeerTopicInfo(peer.peerId, other).invalidMessageDeliveries == 0.0
       gossipSub.getPeerTopicInfo(peer.peerId, topic).invalidMessageDeliveries == 0.0
 
   asyncTest "empty topic: rejected when decoding, as before":
+    let counter = MsgIdCounter()
     # an empty topic is not encoded, and the required field is then missing
     let (gossipSub, conns, peers) = setupGossipSubWithPeers(1, topic)
     defer:
       await teardownGossipSub(gossipSub, conns)
     gossipSub.verifySignature = false
-    gossipSub.msgIdProvider = countingMsgIdProvider
+    gossipSub.msgIdProvider = counter.provider()
 
     expect PeerMessageDecodeError:
       await gossipSub.rpcHandler(
@@ -88,44 +93,47 @@ suite "GossipSub topic guard before message id":
       )
 
     check:
-      msgIdCalls == 0
+      counter.calls == 0
       gossipSub.seen.len == 0
 
   asyncTest "subscribed topic: message id computed once and message seen":
+    let counter = MsgIdCounter()
     let (gossipSub, conns, peers) = setupGossipSubWithPeers(1, topic)
     defer:
       await teardownGossipSub(gossipSub, conns)
     gossipSub.verifySignature = false
-    gossipSub.msgIdProvider = countingMsgIdProvider
+    gossipSub.msgIdProvider = counter.provider()
     let msg = anonMsg(topic)
 
     await gossipSub.rpcHandler(peers[0], RPCMsg.withMessages(msg).encode(false))
 
     check:
-      msgIdCalls == 1
-      gossipSub.salt(countingMsgIdProvider(msg).get()) in gossipSub.seen
+      counter.calls == 1
+      gossipSub.salt(testMsgId(msg)) in gossipSub.seen
 
   asyncTest "subscribed topic, id fails: peer still punished":
+    let counter = MsgIdCounter()
     let (gossipSub, conns, peers) = setupGossipSubWithPeers(1, topic)
     defer:
       await teardownGossipSub(gossipSub, conns)
     gossipSub.verifySignature = false
-    gossipSub.msgIdProvider = failingMsgIdProvider
+    gossipSub.msgIdProvider = counter.provider(fail = true)
     let peer = peers[0]
 
     await gossipSub.rpcHandler(peer, RPCMsg.withMessages(anonMsg(topic)).encode(false))
 
     check:
-      msgIdCalls == 1
+      counter.calls == 1
       gossipSub.seen.len == 0
       gossipSub.getPeerTopicInfo(peer.peerId, topic).invalidMessageDeliveries == 1.0
 
   asyncTest "mixed RPC: ids computed only for subscribed topics":
+    let counter = MsgIdCounter()
     let (gossipSub, conns, peers) = setupGossipSubWithPeers(1, topic)
     defer:
       await teardownGossipSub(gossipSub, conns)
     gossipSub.verifySignature = false
-    gossipSub.msgIdProvider = countingMsgIdProvider
+    gossipSub.msgIdProvider = counter.provider()
     let msgs = @[
       anonMsg(other & "1"),
       anonMsg(topic, "a"),
@@ -137,19 +145,12 @@ suite "GossipSub topic guard before message id":
     await gossipSub.rpcHandler(peers[0], RPCMsg.withMessages(msgs).encode(false))
 
     check:
-      msgIdCalls == 2
+      counter.calls == 2
       gossipSub.seen.len == 2
 
 suite "FloodSub topic guard before message id":
-  const
-    topic = "foobar"
-    other = "other"
-
-  setup:
-    msgIdCalls = 0
-
-  proc floodSubWithPeer(): (FloodSub, PubSubPeer) =
-    let node = generateNodes(1, msgIdProvider = countingMsgIdProvider).toFloodSub()[0]
+  proc floodSubWithPeer(counter: MsgIdCounter): (FloodSub, PubSubPeer) =
+    let node = generateNodes(1, msgIdProvider = counter.provider()).toFloodSub()[0]
     node.verifySignature = false
     node.subscribe(topic, voidTopicHandler)
     let peerId = PeerId.random()
@@ -165,20 +166,22 @@ suite "FloodSub topic guard before message id":
     (node, peer)
 
   asyncTest "unsubscribed topic: message id not computed":
-    let (node, peer) = floodSubWithPeer()
+    let counter = MsgIdCounter()
+    let (node, peer) = floodSubWithPeer(counter)
 
     await node.rpcHandler(peer, RPCMsg.withMessages(anonMsg(other)).encode(false))
 
     check:
-      msgIdCalls == 0
+      counter.calls == 0
       node.seen.len == 0
 
   asyncTest "subscribed topic: message id computed once and message seen":
-    let (node, peer) = floodSubWithPeer()
+    let counter = MsgIdCounter()
+    let (node, peer) = floodSubWithPeer(counter)
     let msg = anonMsg(topic)
 
     await node.rpcHandler(peer, RPCMsg.withMessages(msg).encode(false))
 
     check:
-      msgIdCalls == 1
-      node.salt(countingMsgIdProvider(msg).get()) in node.seen
+      counter.calls == 1
+      node.salt(testMsgId(msg)) in node.seen
