@@ -9,7 +9,7 @@ import ./utils
 import
   ../../../../libp2p/[protocols/waggle/state, stream/bufferstream, muxers/muxer, varint]
 import ../../../../libp2p/protocols/waggle {.all.}
-import ../../../tools/[unittest, crypto, bufferstream]
+import ../../../tools/[unittest, crypto, bufferstream, futures]
 
 privateAccess(Waggle)
 privateAccess(WaggleConnection)
@@ -77,6 +77,14 @@ method newStream(
     m: TestStreamMuxer, name: string = "", lazy: bool = false
 ): Future[MuxedStream] {.async: (raises: [CancelledError, LPStreamError, MuxerError]).} =
   return m.stream
+
+type StalledMuxer = ref object of Muxer
+
+method newStream(
+    m: StalledMuxer, name: string = "", lazy: bool = false
+): Future[MuxedStream] {.async: (raises: [CancelledError, LPStreamError, MuxerError]).} =
+  await waitForCancellation()
+  return nil
 
 method readOnce(
     s: TestStream, pbytes: pointer, nbytes: int
@@ -161,15 +169,15 @@ suite "Waggle direct streams":
     )
     events
 
-  proc queueEvents(): AsyncQueue[WaggleEvent] =
+  proc queueEvents(config = WaggleConfig()): AsyncQueue[WaggleEvent] =
     let events = newAsyncQueue[WaggleEvent]()
-    waggle = Waggle.new(
-      onEvent = proc(event: WaggleEvent) {.gcsafe, raises: [].} =
-        try:
-          events.addLastNoWait(event)
-        except AsyncQueueFullError:
-          raiseAssert "an unbounded queue is never full"
-    )
+    proc onEvent(event: WaggleEvent) {.gcsafe, raises: [].} =
+      try:
+        events.addLastNoWait(event)
+      except AsyncQueueFullError:
+        raiseAssert "an unbounded queue is never full"
+
+    waggle = Waggle.new(config = config, onEvent = onEvent)
     events
 
   proc registeredConnection(peer: PeerId = PeerId.random()): TestStream =
@@ -1201,3 +1209,47 @@ suite "Waggle direct streams":
       failure.topicId == topic
       # the failed open is reported once
       events.empty()
+
+  asyncTest "open pending stream count against the total stream limit":
+    let events = queueEvents(WaggleConfig(maxStreams: 2))
+    let admitted = openStream()
+    let blocked = openStream()
+    for connection in [admitted, blocked]:
+      check waggle.addConnection(StalledMuxer(connection: connection)).get()
+    let admittedLink = waggle.links[0]
+    let blockedLink = waggle.links[1]
+    # admitted's peer subscribes to the node, taking the first of the two streams
+    discard await inboundSubscription(admitted)
+    check (await events.popFirst()).kind == WaggleEventKind.Subscribed
+
+    let attempt = waggle.subscribe(topic).get()
+    check:
+      # admitted gets a receiver, which is still opening
+      admittedLink.opening == 1
+      # the inbound subscription and admitted's pending open fill maxStreams, so blocked is refused
+      attempt.blockedConnections == @[blockedLink.id]
+      # the refusal raises no event
+      events.empty()
+
+  asyncTest "unsubscribe reports a reopen refused by the stream limit as StreamFailed":
+    let events = queueEvents(WaggleConfig(maxStreamsPerPeer: 1))
+    # both connections belong to this peer, which may hold one stream
+    let peer = PeerId.random()
+    let admitted = openStream(peer)
+    let blocked = openStream(peer)
+    for connection in [admitted, blocked]:
+      check waggle.addConnection(StalledMuxer(connection: connection)).get()
+    let blockedLink = waggle.links[1]
+    # the receiver opening on admitted takes the peer's only stream
+    discard waggle.subscribe(topic).get()
+
+    # unsubscribe cancels admitted's receiver and waits for it to end
+    let unsubscribing = waggle.unsubscribe(topic)
+    check:
+      # admitted's receiver still runs, so subscribe skips admitted and reports only blocked
+      waggle.subscribe(topic).get().blockedConnections == @[blockedLink.id]
+      # unsubscribe then reopens admitted's receiver, which takes the peer's only stream again
+      await unsubscribing
+      # the reopen reports its refusal of blocked as StreamFailed
+      events.toSeq().mapIt((it.kind, it.connectionId, it.topicId)) ==
+        @[(WaggleEventKind.StreamFailed, blockedLink.id, topic)]
