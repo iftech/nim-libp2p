@@ -71,16 +71,17 @@ type TcpReply = enum
 proc createDnsServers(
     callback: DatagramCallback
 ): Future[tuple[tcp: StreamServer, udp: DatagramTransport]] {.async.} =
+  const maxAttempts = 20
   # TCP and UDP choose ephemeral ports independently. Retry if the TCP port
   # happens to be unavailable for UDP (including on Windows).
-  for attempt in 0 ..< 20:
+  for attempt in 0 ..< maxAttempts:
     let tcp = createStreamServer(initTAddress("127.0.0.1:0"))
     try:
       let udp = newDatagramTransport(callback, local = tcp.local)
       return (tcp, udp)
     except TransportOsError:
       await tcp.closeWait()
-      if attempt == 19:
+      if attempt == maxAttempts - 1:
         raise
 
 proc checkTcpFallback(reply: TcpReply, rejectEdns = false) {.async.} =
