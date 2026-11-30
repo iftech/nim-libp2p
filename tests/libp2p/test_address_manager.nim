@@ -468,25 +468,22 @@ suite "AddressManager wildcard expansion":
       # An empty result must also be cached.
       @[]
 
-    discard expandWildcardAddresses(
-      countingProvider, @[ma("/ip4/127.0.0.1/tcp/4001")]
-    )
+    # for concreate IP, counts should not change
+    discard expandWildcardAddresses(countingProvider, @[ma("/ip4/127.0.0.1/tcp/4001")])
     check calls[AddressFamily.IPv4] == 0
     check calls[AddressFamily.IPv6] == 0
 
+    # for wildcard address, counts should change once per call per family
     let inputs = @[
       ma("/ip4/0.0.0.0/tcp/4001"),
       ma("/ip4/0.0.0.0/tcp/4002"),
       ma("/ip6/::/tcp/4001"),
       ma("/ip6/::/tcp/4002"),
     ]
-    check expandWildcardAddresses(countingProvider, inputs).len == 0
-    check calls[AddressFamily.IPv4] == 1
-    check calls[AddressFamily.IPv6] == 1
-
-    check expandWildcardAddresses(countingProvider, inputs).len == 0
-    check calls[AddressFamily.IPv4] == 2
-    check calls[AddressFamily.IPv6] == 2
+    for iteration in 1 .. 5:
+      check expandWildcardAddresses(countingProvider, inputs).len == 0
+      check calls[AddressFamily.IPv4] == iteration
+      check calls[AddressFamily.IPv6] == iteration
 
   test "an IPv4 wildcard expands to the IPv4 interfaces only":
     check expandWildcardAddresses(provider, @[ma("/ip4/0.0.0.0/tcp/4001")]) ==

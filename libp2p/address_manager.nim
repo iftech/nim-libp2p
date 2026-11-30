@@ -237,9 +237,7 @@ func mostObservedProtosAndPorts*(self: AddressManager): seq[MultiAddress] =
     addresses.add(ip6)
   addresses
 
-func externalAddrFor(
-    listenAddr: MultiAddress, winners: ObservedWinners
-): MultiAddress =
+func externalAddrFor(listenAddr: MultiAddress, winners: ObservedWinners): MultiAddress =
   let
     rest = listenAddr[1 ..^ 1].valueOr:
       return listenAddr
