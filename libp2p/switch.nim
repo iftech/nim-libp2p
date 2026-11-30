@@ -37,12 +37,6 @@ export connmanager, upgrade, dialer, peerstore, address_manager, observedaddrman
 logScope:
   topics = "libp2p switch"
 
-#TODO: General note - use a finite state machine to manage the different
-# steps of connections establishing and upgrading. This makes everything
-# more robust and less prone to ordering attacks - i.e. muxing can come if
-# and only if the channel has been secured (i.e. if a secure manager has been
-# previously provided)
-
 const
   ConcurrentUpgrades* = 32
   MaxRejectedConnectionCloses = ConcurrentUpgrades
@@ -72,6 +66,7 @@ type
     peerStore*: PeerStore
     nameResolver*: NameResolver
     addressManager*: AddressManager
+    forgetObservationHandler: PeerEventHandler
     started: bool
     stopping: bool
     services*: seq[Service]
@@ -172,10 +167,11 @@ method connect*(
     forceDial = false,
     reuseConnection = true,
     dir = Direction.Out,
+    bypassBackoff = false,
 ): Future[void] {.async: (raises: [DialFailedError, CancelledError], raw: true).} =
   ## Connects to a peer without opening a stream to it
 
-  s.dialer.connect(peerId, addrs, forceDial, reuseConnection, dir)
+  s.dialer.connect(peerId, addrs, forceDial, reuseConnection, dir, bypassBackoff)
 
 method connect*(
     s: Switch,
@@ -495,6 +491,17 @@ proc start*(s: Switch) {.async: (raises: [CancelledError, LPError]).} =
 
   if not s.connManager.isRunning():
     s.connManager.start()
+
+  if s.forgetObservationHandler.isNil():
+    s.forgetObservationHandler = proc(
+        peerId: PeerId, event: PeerEvent
+    ) {.async: (raises: [CancelledError]).} =
+      await s.addressManager.forgetObserver(peerId)
+    s.connManager.addPeerEventHandler(s.forgetObservationHandler, PeerEventKind.Left)
+
+  if not s.peerStore.identify.isNil():
+    s.peerStore.identify.observerConnected = proc(peerId: PeerId): bool =
+      peerId in s.connManager
 
   # started first, so that it owns the mapper chain before any service adds one
   doAssert not s.addressManager.isNil(), MissingAddressManager

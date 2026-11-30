@@ -7,6 +7,7 @@ import chronos
 import chronos/transports/osnet
 import ../../../libp2p/[multiaddress, results]
 import ../../../libp2p/utils/future
+import std/sequtils
 import ../../../libp2p/services/mdns/network
 import ../../tools/[unittest, mdns_sender, multiaddress]
 import ./mdns_fixtures
@@ -28,31 +29,38 @@ template requireOpened(network, callback: untyped) =
       checkpoint "mDNS network startup failed: " & $opened.error
     require opened.isOk
 
-var exposeInterfaces = false
-var interfaceQueries = 0
+type TestInterfaceProvider = object
+  current: seq[NetworkInterface]
+  queries: int
 
-proc changingInterfaces(): seq[NetworkInterface] {.gcsafe, raises: [].} =
-  if exposeInterfaces:
-    getInterfaces()
-  else:
-    @[]
+proc setInterfaces(
+    provider: ref TestInterfaceProvider, interfaces: seq[NetworkInterface]
+) =
+  provider.current = interfaces
 
-proc countingInterfaces(): seq[NetworkInterface] {.gcsafe, raises: [].} =
-  inc interfaceQueries
-  @[]
+proc interfaces(
+    provider: ref TestInterfaceProvider
+): proc(): seq[NetworkInterface] {.gcsafe, raises: [].} =
+  proc queryInterfaces(): seq[NetworkInterface] {.gcsafe, raises: [].} =
+    inc provider.queries
+    provider.current
 
-proc cachedInterfaces(): seq[NetworkInterface] {.gcsafe, raises: [].} =
-  inc interfaceQueries
-  if exposeInterfaces:
-    @[
-      NetworkInterface(
-        ifIndex: 1,
-        state: StatusUp,
-        addresses: @[InterfaceAddress.init(LocalSubnet4, 24)],
-      )
-    ]
-  else:
-    @[]
+  queryInterfaces
+
+proc ipv4Interfaces(): seq[NetworkInterface] {.gcsafe, raises: [].} =
+  var interfaces: seq[NetworkInterface]
+  for iface in getInterfaces():
+    if iface.ifIndex <= 0 or
+        (iface.state != StatusUp and iface.ifType != IfSoftwareLoopback):
+      continue
+    var ipv4 = iface
+    ipv4.addresses = @[]
+    for address in iface.addresses:
+      if address.host.family == AddressFamily.IPv4:
+        ipv4.addresses.add(address)
+    if ipv4.addresses.len > 0:
+      interfaces.add(ipv4)
+  interfaces
 
 suite "mDNS network":
   teardown:
@@ -88,23 +96,31 @@ suite "mDNS network":
       not network.isLocalAddress(MulticastMdns4)
 
   test "source subnets are cached until interface refresh":
-    interfaceQueries = 0
-    exposeInterfaces = true
-    let network = MdnsNetwork.new(interfaceProvider = cachedInterfaces)
+    let provider = new TestInterfaceProvider
+    provider.setInterfaces(
+      @[
+        NetworkInterface(
+          ifIndex: 1,
+          state: StatusUp,
+          addresses: @[InterfaceAddress.init(LocalSubnet4, 24)],
+        )
+      ]
+    )
+    let network = MdnsNetwork.new(interfaceProvider = provider.interfaces)
     network.refreshInterfaces()
-    exposeInterfaces = false
+    provider.setInterfaces(@[])
     let remote = SubnetPeer4
     check:
       network.isLocalAddress(remote)
       network.isLocalAddress(remote)
       network.sourceInterfaceIndex(remote) == 1
       network.sourceInterfaceIndex(remote) == 1
-      interfaceQueries == 1
+      provider.queries == 1
     network.refreshInterfaces()
     check:
       not network.isLocalAddress(remote)
       network.sourceInterfaceIndex(remote) == 0
-      interfaceQueries == 2
+      provider.queries == 2
 
   test "invalid sources do not match even broad interface subnets":
     const
@@ -207,38 +223,134 @@ suite "mDNS network":
     await network.close()
     check not network.isOpen
 
-  asyncTest "refresh joins and leaves interfaces after startup":
-    requireMdnsMulticastRoute(ignoreDatagram)
-    let network = MdnsNetwork.new(interfaceProvider = changingInterfaces)
-    exposeInterfaces = false
-    requireOpened(network, ignorePacket)
-    defer:
-      exposeInterfaces = false
-      await network.close()
-    check not (await network.multicast(@[1'u8]))
-    exposeInterfaces = true
-    network.refreshInterfaces()
-    check (await network.multicast(@[1'u8]))
-    network.refreshInterfaces() # Repeated refreshes retain existing memberships.
-    check (await network.multicast(@[1'u8]))
-    exposeInterfaces = false
-    network.refreshInterfaces()
-    check not (await network.multicast(@[1'u8]))
-    exposeInterfaces = true
-    network.refreshInterfaces()
-    check (await network.multicast(@[1'u8]))
+  asyncTest "startup fails when all interface sockets fail and can be retried":
+    var expose = true
+    proc interfaces(): seq[NetworkInterface] {.gcsafe, raises: [].} =
+      if expose:
+        return @[
+          NetworkInterface(
+            ifIndex: high(int32),
+            state: StatusUp,
+            addresses: @[InterfaceAddress.init(MissingInterface4, 24)],
+          )
+        ]
+      else:
+        return @[]
 
-  asyncTest "interfaces are refreshed periodically":
-    interfaceQueries = 0
+    let network = MdnsNetwork.new(interfaceProvider = interfaces)
+    defer:
+      await network.close()
+    let opened = await network.open(ignorePacket)
+    check:
+      opened.isErr
+      not network.isOpen
+      network.ipv4InterfaceIndices().len == 0
+      not (await network.multicast(@[1'u8]))
+    expose = false
+    requireOpened(network, ignorePacket)
+    check network.isOpen
+
+  when defined(linux) or defined(android):
+    # This test relies on Linux UDP bind semantics: a socket without reuse flags
+    # prevents other sockets from sharing its port. Other platforms need their
+    # own setup to reserve the port exclusively.
+    asyncTest "startup reports an occupied port when interfaces exist":
+      requireMdnsMulticastRoute()
+      require ipv4Interfaces().len > 0
+      var blocker: DatagramTransport
+      try:
+        blocker =
+          newDatagramTransport(ignoreDatagram, local = WildcardMdns4, flags = {})
+      except TransportError:
+        checkpoint "Cannot exclusively reserve mDNS port for startup test"
+        skip()
+      if not blocker.isNil:
+        defer:
+          await blocker.closeWait()
+        let network = MdnsNetwork.new(interfaceProvider = ipv4Interfaces)
+        defer:
+          await network.close()
+        let opened = await network.open(ignorePacket)
+        check:
+          opened.isErr
+          not network.isOpen
+          network.ipv4InterfaceIndices().len == 0
+          not (await network.multicast(@[1'u8]))
+        # No-interface startup must still succeed while the port is occupied.
+        let emptyProvider = new TestInterfaceProvider
+        let empty = MdnsNetwork.new(interfaceProvider = emptyProvider.interfaces)
+        defer:
+          await empty.close()
+        requireOpened(empty, ignorePacket)
+        await empty.close()
+        await blocker.closeWait()
+        requireOpened(network, ignorePacket)
+        check network.ipv4InterfaceIndices().len > 0
+
+    asyncTest "refresh retries sockets after the port becomes available":
+      requireMdnsMulticastRoute()
+      require ipv4Interfaces().len > 0
+      var blocker: DatagramTransport
+      try:
+        blocker =
+          newDatagramTransport(ignoreDatagram, local = WildcardMdns4, flags = {})
+      except TransportError:
+        checkpoint "Cannot exclusively reserve mDNS port for refresh test"
+        skip()
+      if not blocker.isNil:
+        defer:
+          await blocker.closeWait()
+        let provider = new TestInterfaceProvider
+        let network = MdnsNetwork.new(interfaceProvider = provider.interfaces)
+        defer:
+          await network.close()
+        requireOpened(network, ignorePacket)
+        provider.setInterfaces(getInterfaces())
+        network.refreshInterfaces()
+        check network.ipv4InterfaceIndices().len == 0
+        await blocker.closeWait()
+        network.refreshInterfaces()
+        check network.ipv4InterfaceIndices().len > 0
+
+  asyncTest "refresh joins and leaves interfaces after startup":
+    requireMdnsMulticastRoute()
+    var refreshed: seq[uint32]
+    proc changed(indices: seq[uint32]) {.gcsafe, raises: [].} =
+      refreshed = indices
+
+    let provider = new TestInterfaceProvider
     let network = MdnsNetwork.new(
-      interfaceProvider = countingInterfaces, refreshInterval = 10.milliseconds
+      interfaceProvider = provider.interfaces, onInterfacesChanged = changed
     )
     requireOpened(network, ignorePacket)
     defer:
       await network.close()
-    check interfaceQueries == 1 # Opening performs the initial refresh.
+    check not (await network.multicast(@[1'u8]))
+    provider.setInterfaces(getInterfaces())
+    network.refreshInterfaces()
+    check (await network.multicast(@[1'u8]))
+    check refreshed.len > 0
+    network.refreshInterfaces() # Repeated refreshes retain existing memberships.
+    check (await network.multicast(@[1'u8]))
+    provider.setInterfaces(@[])
+    network.refreshInterfaces()
+    check not (await network.multicast(@[1'u8]))
+    check refreshed.len == 0
+    provider.setInterfaces(getInterfaces())
+    network.refreshInterfaces()
+    check (await network.multicast(@[1'u8]))
+
+  asyncTest "interfaces are refreshed periodically":
+    let provider = new TestInterfaceProvider
+    let network = MdnsNetwork.new(
+      interfaceProvider = provider.interfaces, refreshInterval = 10.milliseconds
+    )
+    requireOpened(network, ignorePacket)
+    defer:
+      await network.close()
+    check provider.queries == 1 # Opening performs the initial refresh.
     checkUntilTimeout:
-      interfaceQueries >= 2
+      provider.queries >= 2
 
   asyncTest "receive arbitrary bytes and reply to the original sender":
     let
@@ -273,6 +385,9 @@ suite "mDNS network":
     # responder, particularly on Windows. Multicast reaches group members.
     await sender.sendTo(MulticastMdns4, packet)
     check (await receivedReply) == response
+    # Observe a bounded window for duplicate deliveries from wildcard sockets;
+    # an event-loop step alone cannot establish that no datagram will arrive.
+    await sleepAsync(100.milliseconds)
     require contexts.len == 1
     check contexts[0].isLegacyQuery
     let other = MdnsNetwork.new()
@@ -289,8 +404,11 @@ suite "mDNS network":
       not (await network.reply(response, default(MdnsReplyContext), unicast = true))
 
   asyncTest "close drains handlers and packets remain stable across receives":
+    let provider = new TestInterfaceProvider
+    provider.setInterfaces(getInterfaces())
+
     let
-      network = MdnsNetwork.new()
+      network = MdnsNetwork.new(interfaceProvider = provider.interfaces)
       firstEntered = newAsyncEvent()
       secondEntered = newAsyncEvent()
       release = newAsyncEvent()
@@ -327,10 +445,14 @@ suite "mDNS network":
     check:
       not network.isOpen
       not closing.finished
-      network.close() == closing
+      cast[pointer](network.close()) == cast[pointer](closing)
       not completed
       (await network.open(ignorePacket)).isErr
       not (await network.multicast(second))
+    let countBeforeRefresh = provider.queries
+    network.refreshInterfaces()
+    network.refreshInterfaces()
+    check provider.queries == countBeforeRefresh
     release.fire()
     await closing
     check:
@@ -341,7 +463,7 @@ suite "mDNS network":
     check network.isOpen
 
   asyncTest "close waits for queued multicast sends":
-    requireMdnsMulticastRoute(ignoreDatagram)
+    requireMdnsMulticastRoute()
     let network = MdnsNetwork.new()
     requireOpened(network, ignorePacket)
     defer:
@@ -356,21 +478,21 @@ suite "mDNS network":
       not network.isOpen
 
   asyncTest "refreshing interfaces while a multicast send is queued":
-    requireMdnsMulticastRoute(ignoreDatagram)
-    let network = MdnsNetwork.new(interfaceProvider = changingInterfaces)
-    exposeInterfaces = true
+    requireMdnsMulticastRoute()
+    let provider = new TestInterfaceProvider
+    provider.setInterfaces(getInterfaces())
+    let network = MdnsNetwork.new(interfaceProvider = provider.interfaces)
     requireOpened(network, ignorePacket)
     defer:
-      exposeInterfaces = false
       await network.close()
     let sending = network.multicast(@[7'u8, 8, 9])
-    exposeInterfaces = false
+    provider.setInterfaces(@[])
     network.refreshInterfaces()
     check await sending
     check not (await network.multicast(@[7'u8, 8, 9]))
 
   asyncTest "cancelling a queued multicast send keeps its packet alive":
-    requireMdnsMulticastRoute(ignoreDatagram)
+    requireMdnsMulticastRoute()
     let network = MdnsNetwork.new()
     requireOpened(network, ignorePacket)
     defer:
@@ -383,8 +505,70 @@ suite "mDNS network":
     await network.close()
     check not network.isOpen
 
+  asyncTest "multicast replies return on their sending interface":
+    requireMdnsMulticastRoute()
+    var interfaces = ipv4Interfaces()
+    block:
+      proc provider(): seq[NetworkInterface] {.gcsafe, raises: [].} =
+        interfaces
+
+      let
+        network = MdnsNetwork.new(interfaceProvider = provider)
+        query = @[31'u8, 41, 59]
+      var responses: seq[tuple[origin, receivedOn: uint32]]
+      var contexts: seq[MdnsReplyContext]
+      var accepting = true
+      var pending = 0
+      proc received(
+          data: seq[byte], context: MdnsReplyContext
+      ) {.async: (raises: []).} =
+        if data == query and accepting:
+          inc pending
+          contexts.add(context)
+          let index = context.interfaceIndex
+          let response = @[
+            26'u8,
+            byte(index and 255),
+            byte((index shr 8) and 255),
+            byte((index shr 16) and 255),
+            byte(index shr 24),
+          ]
+          check await noCancel network.reply(response, context, unicast = false)
+          dec pending
+        elif data.len == 5 and data[0] == 26:
+          let origin =
+            uint32(data[1]) or (uint32(data[2]) shl 8) or (uint32(data[3]) shl 16) or
+            (uint32(data[4]) shl 24)
+          responses.add((origin, context.interfaceIndex))
+
+      requireOpened(network, received)
+      defer:
+        await network.close()
+
+      let configured = network.ipv4InterfaceIndices()
+      if configured.len == 0 or not network.ipv4IngressPinned():
+        checkpoint "No IPv4 multicast interface is configured or ingress cannot be pinned"
+        skip()
+        return
+
+      check await network.multicast(query)
+      checkUntilTimeout:
+        configured.allIt((it, it) in responses)
+      accepting = false
+      checkUntilTimeout:
+        pending == 0
+      # Removing and re-adding an interface must not revive old reply contexts.
+      interfaces = @[]
+      network.refreshInterfaces()
+      for context in contexts:
+        check not (await network.reply(query, context, unicast = false))
+      interfaces = getInterfaces()
+      network.refreshInterfaces()
+      for context in contexts:
+        check not (await network.reply(query, context, unicast = false))
+
   asyncTest "multicast sends bytes and replies through a multicast context":
-    requireMdnsMulticastRoute(ignoreDatagram)
+    requireMdnsMulticastRoute()
     let
       network = MdnsNetwork.new()
       packet = @[9'u8, 8, 7]
