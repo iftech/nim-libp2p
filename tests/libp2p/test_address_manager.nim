@@ -461,14 +461,14 @@ suite "AddressManager wildcard expansion":
 
   test "interface results are fetched lazily once per family per expansion":
     var calls: array[AddressFamily, int]
+    let interfaces = interfaceProvider(@["192.168.1.22:0", "[fe80::1]:0"])
     let countingProvider: NetworkInterfaceProvider = proc(
         family: AddressFamily
     ): seq[InterfaceAddress] {.gcsafe, raises: [].} =
       calls[family].inc()
-      # An empty result must also be cached.
-      @[]
+      interfaces(family)
 
-    # for concreate IP, counts should not change
+    # for a concrete IP, counts should not change.
     discard expandWildcardAddresses(countingProvider, @[ma("/ip4/127.0.0.1/tcp/4001")])
     check calls[AddressFamily.IPv4] == 0
     check calls[AddressFamily.IPv6] == 0
@@ -480,6 +480,28 @@ suite "AddressManager wildcard expansion":
       ma("/ip6/::/tcp/4001"),
       ma("/ip6/::/tcp/4002"),
     ]
+    let expected = @[
+      ma("/ip4/192.168.1.22/tcp/4001"),
+      ma("/ip4/192.168.1.22/tcp/4002"),
+      ma("/ip6/fe80::1/tcp/4001"),
+      ma("/ip4/192.168.1.22/tcp/4001"),
+      ma("/ip6/fe80::1/tcp/4002"),
+      ma("/ip4/192.168.1.22/tcp/4002"),
+    ]
+    for iteration in 1 .. 5:
+      check expandWildcardAddresses(countingProvider, inputs) == expected
+      check calls[AddressFamily.IPv4] == iteration
+      check calls[AddressFamily.IPv6] == iteration
+
+  test "empty interface results are cached for each expansion":
+    var calls: array[AddressFamily, int]
+    let countingProvider: NetworkInterfaceProvider = proc(
+        family: AddressFamily
+    ): seq[InterfaceAddress] {.gcsafe, raises: [].} =
+      calls[family].inc()
+      @[]
+
+    let inputs = @[ma("/ip6/::/tcp/4001"), ma("/ip6/::/tcp/4002")]
     for iteration in 1 .. 5:
       check expandWildcardAddresses(countingProvider, inputs).len == 0
       check calls[AddressFamily.IPv4] == iteration
