@@ -7,7 +7,7 @@ import std/strutils
 import compiler/ast
 import lint
 
-type TodoSettings* = object ## TODO comments must reference an issue on the same line.
+type TodoSettings* = object ## TODO comments must reference an issue on the same line. #nolint
 
 proc issueNumber(text: string, start: int): bool =
   var index = start
