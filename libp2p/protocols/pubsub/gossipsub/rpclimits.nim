@@ -17,28 +17,34 @@ proc expectFields[T](expected: openArray[string]) {.compileTime.} =
   doAssert actual == @expected, $T & " changed; revise the RPC field walker"
 
 static:
-  expectFields[RPCMsg](@[
-    "subscriptions", "messages", "control", "partialMessageExtension",
-    "testExtension", "pingpongExtension", "preambleExtension",
-  ])
-  expectFields[ControlMessage](@[
-    "ihave", "iwant", "graft", "prune", "idontwant", "extensions",
-  ])
+  expectFields[RPCMsg](
+    @[
+      "subscriptions", "messages", "control", "partialMessageExtension",
+      "testExtension", "pingpongExtension", "preambleExtension",
+    ]
+  )
+  expectFields[ControlMessage](
+    @["ihave", "iwant", "graft", "prune", "idontwant", "extensions"]
+  )
   expectFields[ControlPrune](@["topicID", "peers", "backoff"])
   expectFields[PreambleExtensionRPC](@["preamble", "imreceiving"])
-  expectFields[SubOpts](@["subscribe", "topic", "requestsPartial", "supportsSendingPartial"])
+  expectFields[SubOpts](
+    @["subscribe", "topic", "requestsPartial", "supportsSendingPartial"]
+  )
   expectFields[Message](@["fromPeer", "data", "seqno", "topic", "signature", "key"])
   expectFields[ControlIHave](@["topicID", "messageIDs"])
   expectFields[ControlIWant](@["messageIDs"])
   expectFields[ControlGraft](@["topicID"])
   expectFields[PeerInfoMsg](@["peerId", "signedPeerRecord"])
-  expectFields[ControlExtensions](@[
-    "partialMessageExtension", "testExtension", "topicStreams", "pingpongExtension",
-    "preambleExtension",
-  ])
-  expectFields[PartialMessageExtensionRPC](@[
-    "topicID", "groupID", "partialMessage", "partsMetadata",
-  ])
+  expectFields[ControlExtensions](
+    @[
+      "partialMessageExtension", "testExtension", "topicStreams", "pingpongExtension",
+      "preambleExtension",
+    ]
+  )
+  expectFields[PartialMessageExtensionRPC](
+    @["topicID", "groupID", "partialMessage", "partsMetadata"]
+  )
   expectFields[TestExtensionRPC](@[])
   expectFields[PingPongExtensionRPC](@["ping", "pong"])
   expectFields[Preamble](@["topicID", "messageID", "messageLength"])
@@ -64,10 +70,10 @@ func nestedKind(kind: RpcFieldKind, field: uint64): RpcFieldKind =
   of rfkRpc:
     case field
     of fieldNumberOf(RPCMsg, "subscriptions").uint64,
-      fieldNumberOf(RPCMsg, "messages").uint64,
-      fieldNumberOf(RPCMsg, "partialMessageExtension").uint64,
-      fieldNumberOf(RPCMsg, "pingpongExtension").uint64,
-      fieldNumberOf(RPCMsg, "testExtension").uint64:
+        fieldNumberOf(RPCMsg, "messages").uint64,
+        fieldNumberOf(RPCMsg, "partialMessageExtension").uint64,
+        fieldNumberOf(RPCMsg, "pingpongExtension").uint64,
+        fieldNumberOf(RPCMsg, "testExtension").uint64:
       rfkFlat
     # subscriptions, published messages, extensions
     of fieldNumberOf(RPCMsg, "control").uint64:
@@ -79,10 +85,10 @@ func nestedKind(kind: RpcFieldKind, field: uint64): RpcFieldKind =
   of rfkControl:
     case field
     of fieldNumberOf(ControlMessage, "ihave").uint64,
-      fieldNumberOf(ControlMessage, "iwant").uint64,
-      fieldNumberOf(ControlMessage, "graft").uint64,
-      fieldNumberOf(ControlMessage, "idontwant").uint64,
-      fieldNumberOf(ControlMessage, "extensions").uint64:
+        fieldNumberOf(ControlMessage, "iwant").uint64,
+        fieldNumberOf(ControlMessage, "graft").uint64,
+        fieldNumberOf(ControlMessage, "idontwant").uint64,
+        fieldNumberOf(ControlMessage, "extensions").uint64:
       rfkFlat
     # ihave, iwant, graft, idontwant, extensions
     of fieldNumberOf(ControlMessage, "prune").uint64:
@@ -90,10 +96,7 @@ func nestedKind(kind: RpcFieldKind, field: uint64): RpcFieldKind =
     else:
       rfkLeaf
   of rfkPrune:
-    if field == fieldNumberOf(ControlPrune, "peers").uint64:
-      rfkFlat
-    else:
-      rfkLeaf
+    if field == fieldNumberOf(ControlPrune, "peers").uint64: rfkFlat else: rfkLeaf
   of rfkPreambleExt:
     if field == fieldNumberOf(PreambleExtensionRPC, "preamble").uint64 or
         field == fieldNumberOf(PreambleExtensionRPC, "imreceiving").uint64:
@@ -179,8 +182,7 @@ func checkRpcLimits*(data: openArray[byte]): RpcLimitsCheck =
     var payload = pos
     if not skipValue(data, pos, data.len, key, payload):
       return rpcMalformed
-    let published =
-      key == (fieldNumberOf(RPCMsg, "messages").uint64 shl 3 or 2'u64)
+    let published = key == (fieldNumberOf(RPCMsg, "messages").uint64 shl 3 or 2'u64)
     if published:
       inc messages
       if messages > MaxMessagesPerRpc:

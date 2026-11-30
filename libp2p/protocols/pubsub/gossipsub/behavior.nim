@@ -884,9 +884,7 @@ proc onHeartbeat(g: GossipSub) =
       batch.ihave.add ihave
       fields += ihaveFields
     if batch.ihave.len > 0:
-      g.sendResponse(
-        peer, RPCMsg.withControl(batch), MessagePriority.High
-      )
+      g.sendResponse(peer, RPCMsg.withControl(batch), MessagePriority.High)
 
   g.mcache.shift() # shift the cache
 

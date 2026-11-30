@@ -1051,6 +1051,7 @@ suite "GossipSub":
     proc onSend(p: PubSubPeer, msg: var RPCMsg) {.gcsafe, raises: [].} =
       if msg.messages.len > 0:
         sent.add msg
+
     peer.observers = new(seq[PubSubObserver])
     peer.observers[].add(PubSubObserver(onSend: onSend))
 
@@ -1063,7 +1064,9 @@ suite "GossipSub":
       gossipSub.mcache.put(id, msg)
       peer.sentIHaves[0].incl(id)
 
-    await gossipSub.rpcHandler(peer, RPCMsg.withControl(ControlMessage.withIWant(ids)).encode(false))
+    await gossipSub.rpcHandler(
+      peer, RPCMsg.withControl(ControlMessage.withIWant(ids)).encode(false)
+    )
     check:
       sent.len == 2
       sent[0].messages.len == MaxMessagesPerRpc
