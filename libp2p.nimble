@@ -1,7 +1,7 @@
 mode = ScriptMode.Verbose
 
 packageName = "libp2p"
-version = "2.4.2"
+version = "2.4.3"
 author = "Status Research & Development GmbH"
 description = "LibP2P implementation"
 license = "MIT"
