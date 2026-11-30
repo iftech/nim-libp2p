@@ -112,13 +112,22 @@ proc pruned*(
 
       trace "pruned", peerId = p, topic
 
-proc handleBackingOff*(t: var BackoffTable, topic: string) =
+# Read backoffs in place to avoid copying the peer table.
+proc backoffExpiry(g: GossipSub, topic: string, peerId: PeerId): Moment =
+  ## Returns `default(Moment)` when no backoff exists.
+  g.backingOff.withValue(topic, v):
+    return v[].getOrDefault(peerId)
+  default(Moment)
+
+proc expiredPeers(backoffs: Table[PeerId, Moment]): seq[PeerId] =
   let now = Moment.now()
-  var expired = toSeq(t.getOrDefault(topic).pairs())
-  expired.keepIf do(pair: tuple[peer: PeerId, expire: Moment]) -> bool:
-    now >= pair.expire
-  for (peer, _) in expired:
-    t.withValue(topic, v):
+  for peer, expire in backoffs:
+    if now >= expire:
+      result.add peer
+
+proc handleBackingOff*(t: var BackoffTable, topic: string) =
+  t.withValue(topic, v):
+    for peer in expiredPeers(v[]):
       v[].del(peer)
 
 proc peerExchangeList*(g: GossipSub, topic: string): seq[PeerInfoMsg] =
@@ -181,8 +190,8 @@ proc handleGraft*(
     # Ignore BackoffSlackTime here, since this only for outbound activity
     # and subtract a second time to avoid race conditions
     # (peers may wait to graft us as the exact instant they're allowed to)
-    if g.backingOff.getOrDefault(topic).getOrDefault(peer.peerId) -
-        (BackoffSlackTime * 2).seconds > Moment.now():
+    if g.backoffExpiry(topic, peer.peerId) - (BackoffSlackTime * 2).seconds >
+        Moment.now():
       debug "a backingOff peer attempted to graft us", peer, topic
       # and such an attempt should be logged and rejected with a PRUNE
       prunes.add(
@@ -276,7 +285,7 @@ proc recordPruneBackoff(
         backoffSeconds
     clamped = min(requested, MaxPruneBackoff) + BackoffSlackTime
     backoff = Moment.fromNow(clamped.int64.seconds)
-    current = g.backingOff.getOrDefault(topic).getOrDefault(peer.peerId)
+    current = g.backoffExpiry(topic, peer.peerId)
   if backoff > current:
     g.backingOff.mgetOrPut(topic)[peer.peerId] = backoff
 
@@ -469,7 +478,7 @@ proc rebalanceMesh*(g: GossipSub, topic: string, metrics: ptr MeshMetrics = nil)
     npeers = g.mesh.peers(topic)
     nOutPeers = g.mesh.outboundPeers(topic)
     defaultMesh: HashSet[PubSubPeer]
-    backingOff = g.backingOff.getOrDefault(topic)
+    defaultBackoff: Table[PeerId, Moment]
 
   if npeers < g.parameters.dLow:
     trace "replenishing mesh", peers = npeers
@@ -478,8 +487,11 @@ proc rebalanceMesh*(g: GossipSub, topic: string, metrics: ptr MeshMetrics = nil)
     var
       candidates: seq[PubSubPeer]
       currentMesh = addr defaultMesh
+      backingOff = addr defaultBackoff
     g.mesh.withValue(topic, v):
       currentMesh = v
+    g.backingOff.withValue(topic, v):
+      backingOff = v
     g.gossipsub.withValue(topic, peerList):
       for it in peerList[]:
         if it.connected and
@@ -488,7 +500,7 @@ proc rebalanceMesh*(g: GossipSub, topic: string, metrics: ptr MeshMetrics = nil)
             # don't pick direct peers
             it.peerId notin g.parameters.directPeers and
             # and avoid peers we are backing off
-            it.peerId notin backingOff:
+            it.peerId notin backingOff[]:
           candidates.add(it)
 
     # shuffle anyway, score might be not used
@@ -514,8 +526,11 @@ proc rebalanceMesh*(g: GossipSub, topic: string, metrics: ptr MeshMetrics = nil)
     var
       candidates: seq[PubSubPeer]
       currentMesh = addr defaultMesh
+      backingOff = addr defaultBackoff
     g.mesh.withValue(topic, v):
       currentMesh = v
+    g.backingOff.withValue(topic, v):
+      backingOff = v
     g.gossipsub.withValue(topic, peerList):
       for it in peerList[]:
         if it.connected and
@@ -526,7 +541,7 @@ proc rebalanceMesh*(g: GossipSub, topic: string, metrics: ptr MeshMetrics = nil)
             # don't pick direct peers
             it.peerId notin g.parameters.directPeers and
             # and avoid peers we are backing off
-            it.peerId notin backingOff:
+            it.peerId notin backingOff[]:
           candidates.add(it)
 
     # shuffle anyway, score might be not used
@@ -608,8 +623,6 @@ proc rebalanceMesh*(g: GossipSub, topic: string, metrics: ptr MeshMetrics = nil)
         g.pruned(peer, topic)
         g.mesh.removePeer(topic, peer)
 
-      backingOff = g.backingOff.getOrDefault(topic)
-
   # opportunistic grafting, by spec mesh should not be empty...
   if g.mesh.peers(topic) > 1:
     var peers = toSeq(
@@ -628,8 +641,11 @@ proc rebalanceMesh*(g: GossipSub, topic: string, metrics: ptr MeshMetrics = nil)
       var
         avail: seq[PubSubPeer]
         currentMesh = addr defaultMesh
+        backingOff = addr defaultBackoff
       g.mesh.withValue(topic, v):
         currentMesh = v
+      g.backingOff.withValue(topic, v):
+        backingOff = v
       g.gossipsub.withValue(topic, peerList):
         for it in peerList[]:
           if it.score >= median.score and # avoid negative score peers
@@ -637,7 +653,7 @@ proc rebalanceMesh*(g: GossipSub, topic: string, metrics: ptr MeshMetrics = nil)
               # don't pick direct peers
               it.peerId notin g.parameters.directPeers and
               # and avoid peers we are backing off
-              it.peerId notin backingOff:
+              it.peerId notin backingOff[]:
             avail.add(it)
 
             # by spec, grab only up to MaxOpportunisticGraftPeers
