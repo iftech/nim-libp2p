@@ -119,14 +119,15 @@ proc backoffExpiry(g: GossipSub, topic: string, peerId: PeerId): Moment =
     return v[].getOrDefault(peerId)
   default(Moment)
 
-proc handleBackingOff*(t: var BackoffTable, topic: string) =
+proc expiredPeers(backoffs: Table[PeerId, Moment]): seq[PeerId] =
   let now = Moment.now()
+  for peer, expire in backoffs:
+    if now >= expire:
+      result.add peer
+
+proc handleBackingOff*(t: var BackoffTable, topic: string) =
   t.withValue(topic, v):
-    var expired: seq[PeerId]
-    for peer, expire in v[]:
-      if now >= expire:
-        expired.add peer
-    for peer in expired:
+    for peer in expiredPeers(v[]):
       v[].del(peer)
 
 proc peerExchangeList*(g: GossipSub, topic: string): seq[PeerInfoMsg] =
