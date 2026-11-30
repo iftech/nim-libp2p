@@ -3,10 +3,9 @@
 
 ## Linter for unittest2 usage.
 ##
-## The checks here encode one policy: a test that cannot fail is worse than no
-## test, because it reports success. `check false` is the shape that happens
-## when a test is stubbed out or a condition is temporarily disabled, and it
-## stays in the suite silently passing.
+## Prefer an explicit failure with an explanation over `check false`.
+## The latter always fails, but does not explain why execution reached an
+## unexpected path or why the test is intended to fail.
 
 import compiler/ast
 
@@ -15,10 +14,8 @@ import lint
 type CheckFalseSettings* = object
   ## Settings for the check that forbids `check false`.
   ##
-  ## `check false` is always a mistake: it either marks a test that was never
-  ## finished or one whose condition was disabled to make it pass. A test
-  ## that is meant to fail should say so with `raiseAssert` and a message
-  ## explaining why.
+  ## Use `raiseAssert` with a message explaining an intentional failure or
+  ## unexpected execution path, rather than an unconditional false check.
 
 # --- AST helpers ----------------------------------------------------------
 
