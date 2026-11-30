@@ -55,4 +55,3 @@ proc runTodoWithIssue(
 
 let comments* = Linter()
 let todoWithIssue* = comments.addCheck(runTodoWithIssue)
-
