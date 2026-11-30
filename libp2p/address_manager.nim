@@ -72,6 +72,10 @@ type
     mapper: AddressMapper
     source: AddrSource
 
+  InterfaceAddressCache = object
+    addresses: array[AddressFamily, seq[InterfaceAddress]]
+    loadedFamilies: set[AddressFamily]
+
   RefutedGuess = object
     address: MultiAddress
     runsLeft: int
@@ -374,8 +378,13 @@ func isLoopbackOrUp(networkInterface: NetworkInterface): bool =
 
 proc getAddresses*(addrFamily: AddressFamily): seq[InterfaceAddress] =
   ## The addresses of every loopback or running interface of `addrFamily`.
-  let interfaces = getInterfaces().filterIt(it.isLoopbackOrUp())
-  concat(interfaces.mapIt(it.addresses)).filterIt(it.host.family == addrFamily)
+  var addresses: seq[InterfaceAddress]
+  for networkInterface in getInterfaces():
+    if networkInterface.isLoopbackOrUp():
+      for address in networkInterface.addresses:
+        if address.host.family == addrFamily:
+          addresses.add(address)
+  addresses
 
 proc isWildcardIp(ip: IpAddress): bool =
   case ip.family
@@ -384,6 +393,16 @@ proc isWildcardIp(ip: IpAddress): bool =
   of IpAddressFamily.IPv6:
     ip.address_v6 == AnyAddress6.address_v6
 
+proc getAddresses(
+    cache: var InterfaceAddressCache,
+    family: AddressFamily,
+    provider: NetworkInterfaceProvider,
+): seq[InterfaceAddress] =
+  if family notin cache.loadedFamilies:
+    cache.addresses[family] = provider(family)
+    cache.loadedFamilies.incl(family)
+  cache.addresses[family]
+
 proc expandWildcardAddresses*(
     networkInterfaceProvider: NetworkInterfaceProvider, listenAddrs: seq[MultiAddress]
 ): seq[MultiAddress] =
@@ -391,6 +410,7 @@ proc expandWildcardAddresses*(
   ## per matching network interface, keeping the port and any suffix (e.g.
   ## ``/quic-v1``, ``/ws``, ``/tls/ws``). The others pass through unchanged.
   var addresses: seq[MultiAddress]
+  var interfaceCache: InterfaceAddressCache
   for listenAddr in listenAddrs:
     let listenIp = listenAddr.getIp().valueOr:
       addresses.add(listenAddr)
@@ -409,7 +429,7 @@ proc expandWildcardAddresses*(
         @[AddressFamily.IPv6, AddressFamily.IPv4]
 
     for family in families:
-      for ifaddr in networkInterfaceProvider(family):
+      for ifaddr in interfaceCache.getAddresses(family, networkInterfaceProvider):
         listenAddr.replaceIp(ifaddr.host.toIpAddress()).ifValue(remapped):
           addresses.add(remapped)
   addresses
