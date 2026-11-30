@@ -74,7 +74,7 @@ proc createDnsServers(
   # TCP and UDP choose ephemeral ports independently. Retry if the TCP port
   # happens to be unavailable for UDP (including on Windows).
   var err: ref TransportOsError
-  for attempt in 0 ..< 20:
+  for _ in 0 ..< 20:
     let tcp = createStreamServer(initTAddress("127.0.0.1:0"))
     try:
       let udp = newDatagramTransport(callback, local = tcp.local)
