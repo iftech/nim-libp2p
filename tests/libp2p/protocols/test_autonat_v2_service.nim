@@ -91,6 +91,7 @@ proc awaitReachability(
   fut
 
 suite "AutonatV2 Service":
+  var observerAddress: ObserverAddress
   teardown:
     checkTrackers()
 
@@ -265,7 +266,7 @@ suite "AutonatV2 Service":
     let observedAddr = ma("/ip4/8.8.8.8/tcp/4040")
     for _ in 0 ..< 3:
       check switch.addressManager.addObservation(
-        PeerId.random(), observedAddr, observerAddr()
+        PeerId.random(), observedAddr, observerAddress.observerAddr()
       )
 
     await notified
@@ -288,7 +289,7 @@ suite "AutonatV2 Service":
     let observedAddr = ma("/ip4/8.8.8.8/tcp/4040")
     for _ in 0 ..< 3:
       check switch.addressManager.addObservation(
-        PeerId.random(), observedAddr, observerAddr()
+        PeerId.random(), observedAddr, observerAddress.observerAddr()
       )
 
     await notified

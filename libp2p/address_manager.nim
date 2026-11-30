@@ -136,14 +136,11 @@ func observerGroup(observerAddr: MultiAddress): Opt[string] =
     return Opt.none(string)
   case ip.family
   of IpAddressFamily.IPv4:
-    Opt.some("ip4/" & $ip.address_v4)
+    Opt.some("ip4/" & $ip.address_v4[0 .. 3])
   of IpAddressFamily.IPv6:
     if ip.address_v6[0 .. 9] == [0'u8, 0, 0, 0, 0, 0, 0, 0, 0, 0] and
         ip.address_v6[10 .. 11] == [0xff'u8, 0xff]:
-      Opt.some(
-        "ip4/" &
-          $[ip.address_v6[12], ip.address_v6[13], ip.address_v6[14], ip.address_v6[15]]
-      )
+      Opt.some("ip4/" & $ip.address_v6[12 .. 15])
     else:
       Opt.some("ip6/" & $ip.address_v6[0 .. 6])
 
