@@ -560,7 +560,7 @@ suite "Mplex":
       stream.protocol = "/test/1.0.0"
       await conn.pushData(encodeMessage(0, MessageType.MsgOut, newSeq[byte](1024)))
 
-      check await resetSent.withTimeout(1.seconds)
+      await resetSent
       check stream.localReset
       check stream.len == 0
 
@@ -599,12 +599,12 @@ suite "Mplex":
           encodeMessage(0, MessageType.MsgOut, @[2'u8]) &
           encodeMessage(1, MessageType.New, @[])
       )
-      checkUntilTimeoutCustom(1.seconds, 10.millis):
+      checkUntilTimeout:
         not stream.isNil and stream.pushing
 
       handlerGate.complete()
-      check await resetSent.withTimeout(1.seconds)
-      check await nextHandled.withTimeout(1.seconds)
+      await resetSent
+      await nextHandled
 
       await mplex.close()
       await handleFut

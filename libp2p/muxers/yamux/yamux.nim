@@ -233,7 +233,9 @@ proc clearQueues(channel: YamuxChannel, error: ref LPStreamEOFError = nil) =
   channel.sendQueue = @[]
   channel.recvQueue.clear()
 
-proc reset(channel: YamuxChannel, isLocal: bool = false) {.async: (raises: []).} =
+proc reset(
+    channel: YamuxChannel, isLocal: bool = false, forceRst: bool = false
+) {.async: (raises: []).} =
   # If we reset locally, we want to flush up to a maximum of recvWindow
   # bytes. It's because the peer we're connected to can send us data before
   # it receives the reset.
@@ -246,7 +248,7 @@ proc reset(channel: YamuxChannel, isLocal: bool = false) {.async: (raises: []).}
   channel.clearQueues(newLPStreamEOFError())
 
   channel.sendWindow = 0
-  if isLocal and not channel.isSending:
+  if isLocal and not channel.isSending and (forceRst or not channel.closedLocally):
     try:
       await channel.conn.write(YamuxHeader.data(channel.id, 0, {Rst}))
     except CancelledError, LPStreamError:
@@ -730,7 +732,7 @@ method handle*(m: Yamux) {.async: (raises: []).} =
               channel = $channel
             await m.connection.discardData(header.length)
             channel.recvWindow -= int(header.length)
-            await channel.reset(isLocal = true)
+            await channel.reset(isLocal = true, forceRst = true)
           elif header.length > 0:
             var buffer = newSeqUninit[byte](header.length)
             await m.connection.readExactly(addr buffer[0], int(header.length))
