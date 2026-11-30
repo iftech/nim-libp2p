@@ -25,7 +25,7 @@ import
   ../../utils/[opt, shortlog, collections],
   ../../switch
 import
-  ./gossipsub/[types, scoring, behavior, preamblestore, extensions],
+  ./gossipsub/[types, scoring, behavior, preamblestore, extensions, rpclimits],
   ../../utils/heartbeat,
   ../../utils/future
 
@@ -932,6 +932,31 @@ method rpcHandler*(
     libp2p_gossipsub_graylisted_rpcs.inc(labelValues = [peer.getAgent()])
     if not g.extensionsState.negotiationPending(peer.peerId):
       return
+
+  # Decoding and handling work grows with the number of fields in the RPC,
+  # not with its size, so bound the fields before decoding
+  case checkRpcLimits(data)
+  of rpcWithinLimits:
+    discard
+  of rpcOverLimits:
+    # Dropped whole and not penalized, as other implementations do: an honest
+    # peer may batch more messages into one RPC than we accept
+    if graylisted:
+      return
+    trace "PubSub RPC dropped, over the per-RPC limits",
+      peerId = peer.peerId,
+      messageSize = msgSize,
+      maxMessages = MaxMessagesPerRpc,
+      maxFields = MaxFieldsPerRpc
+    await rateLimit(g, peer, msgSize)
+    return
+  of rpcMalformed:
+    if graylisted:
+      return
+    trace "PubSub RPC malformed", peerId = peer.peerId, messageSize = msgSize
+    await rateLimit(g, peer, msgSize)
+    peer.behaviourPenalty += 0.1
+    raise newException(PeerMessageDecodeError, "Peer msg couldn't be decoded")
 
   var rpcMsg = RPCMsg.decode(move(data)).valueOr:
     if graylisted:

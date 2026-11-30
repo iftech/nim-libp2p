@@ -909,6 +909,112 @@ suite "GossipSub":
     check:
       peer.behaviourPenalty == 0.1
 
+  asyncTest "rpcHandler - more than MaxMessagesPerRpc messages is dropped whole without penalty":
+    let
+      (gossipSub, conns, peers) = setupGossipSubWithPeers(1, topic)
+      peer = peers[0]
+    defer:
+      await teardownGossipSub(gossipSub, conns)
+    gossipSub.verifySignature = false
+
+    proc seen(msg: Message): bool =
+      gossipSub.salt(gossipSub.msgIdProvider(msg).get()) in gossipSub.seen
+
+    var msgs: seq[Message]
+    for i in 0 .. MaxMessagesPerRpc:
+      msgs.add Message.init(peer.peerId, ("m" & $i).toBytes, topic, Opt.some(i.uint64))
+
+    # one message too many: nothing is handled, nothing raised, no penalty
+    await gossipSub.rpcHandler(peer, RPCMsg.withMessages(msgs).encode(false))
+    check:
+      peer.behaviourPenalty == 0.0
+      not seen(msgs[0])
+      not seen(msgs[^1])
+
+    msgs.setLen(MaxMessagesPerRpc)
+    await gossipSub.rpcHandler(peer, RPCMsg.withMessages(msgs).encode(false))
+    check:
+      peer.behaviourPenalty == 0.0
+      seen(msgs[0])
+      seen(msgs[^1])
+
+  asyncTest "rpcHandler - message with too many fields is dropped whole without penalty":
+    let
+      (gossipSub, conns, peers) = setupGossipSubWithPeers(1, topic)
+      peer = peers[0]
+    defer:
+      await teardownGossipSub(gossipSub, conns)
+    gossipSub.verifySignature = false
+
+    proc field(num: int, payload: openArray[byte]): seq[byte] =
+      var encoded = @[byte(num shl 3 or 2)]
+      var len = payload.len
+      while len >= 0x80:
+        encoded.add(byte(len and 0x7f) or 0x80)
+        len = len shr 7
+      encoded.add byte(len)
+      encoded.add payload
+      encoded
+
+    # a message whose non-repeated `data` field is written again and again:
+    # with the message field itself, `dataFields + 4` fields
+    proc rpc(seqno: byte, dataFields: int): (Message, seq[byte]) =
+      let msg = Message(
+        fromPeer: peer.peerId, seqno: @[0'u8, 0, 0, 0, 0, 0, 0, seqno], topic: topic
+      )
+      var inner =
+        field(1, peer.peerId.data) & field(3, msg.seqno) & field(4, topic.toBytes)
+      for i in 0 ..< dataFields:
+        inner.add field(2, [byte(i and 0xff)])
+      (msg, field(2, inner))
+
+    proc seen(msg: Message): bool =
+      gossipSub.salt(gossipSub.msgIdProvider(msg).get()) in gossipSub.seen
+
+    let (over, overBytes) = rpc(1, MaxFieldsPerRpc - 3)
+    await gossipSub.rpcHandler(peer, overBytes)
+    check:
+      peer.behaviourPenalty == 0.0
+      not seen(over)
+
+    let (within, withinBytes) = rpc(2, MaxFieldsPerRpc - 4)
+    await gossipSub.rpcHandler(peer, withinBytes)
+    check:
+      peer.behaviourPenalty == 0.0
+      seen(within)
+
+  asyncTest "rpcHandler - control past MaxFieldsPerRpc drops the whole RPC without penalty":
+    let
+      (gossipSub, conns, peers) = setupGossipSubWithPeers(1, topic)
+      peer = peers[0]
+    defer:
+      await teardownGossipSub(gossipSub, conns)
+    gossipSub.verifySignature = false
+
+    proc idontwant(n: int): ControlMessage =
+      var ids: seq[MessageId]
+      for i in 0 ..< n:
+        ids.add @[byte(i shr 16), byte(i shr 8), byte(i)]
+      ControlMessage.withIDontWant(ids)
+
+    # 1 control + 1 idontwant entry + ids: exactly the budget, decoded
+    var rpc = RPCMsg.withControl(idontwant(MaxFieldsPerRpc - 2))
+    await gossipSub.rpcHandler(peer, rpc.encode(false))
+    check:
+      peer.behaviourPenalty == 0.0
+      peer.iDontWants[0].len == IDontWantMaxCount
+
+    # one field more, next to a message: nothing is handled
+    peer.iDontWants[0].clear()
+    let msg = Message.init(peer.peerId, "bar".toBytes, topic, Opt.some(1'u64))
+    rpc = RPCMsg.withControl(idontwant(MaxFieldsPerRpc - 1))
+    rpc.messages = @[msg]
+    await gossipSub.rpcHandler(peer, rpc.encode(false))
+    check:
+      peer.behaviourPenalty == 0.0
+      peer.iDontWants[0].len == 0
+      gossipSub.salt(gossipSub.msgIdProvider(msg).get()) notin gossipSub.seen
+
   asyncTest "rpcHandler - message already seen - valid message dropped when ID already in seenMsgs":
     # Given a GossipSub instance with one peer
     let

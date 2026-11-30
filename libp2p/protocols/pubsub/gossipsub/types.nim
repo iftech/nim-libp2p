@@ -54,6 +54,16 @@ const
   IHaveMaxLength* = 5000
   IDontWantMaxCount* = 1000
     # maximum number of IDontWant messages in one slot of the history
+  MaxMessagesPerRpc* = 5000
+    # maximum number of published messages in one RPC, checked on the wire
+    # before decoding; a larger RPC is dropped whole, without penalty. As in
+    # rust-libp2p and js-libp2p; jvm-libp2p batches up to its configured
+    # limit (Teku: 1000) into one RPC
+  MaxFieldsPerRpc* = 65536
+    # maximum number of protobuf fields in one RPC, nested ones included,
+    # checked before decoding; a larger RPC is dropped whole, without penalty.
+    # An honest RPC stays below it: 5000 messages of 6 fields each (35,000
+    # fields) plus an IHAVE of 5000 ids
   MaxOpportunisticGraftPeers* = 2
   IWantHistoryLen* = 3 # number of heartbeats that an IWANT request stays in flight
   DefaultMaxIWantsPerMessage* = 2
