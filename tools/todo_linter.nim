@@ -7,7 +7,8 @@ import std/strutils
 import compiler/ast
 import lint
 
-type TodoSettings* = object ## TODO comments must reference an issue on the same line. #nolint
+type TodoSettings* = object
+  ## TODO comments must reference an issue on the same line. #nolint
 
 proc issueNumber(text: string, start: int): bool =
   var index = start
@@ -54,3 +55,4 @@ proc runTodoWithIssue(
 
 let comments* = Linter()
 let todoWithIssue* = comments.addCheck(runTodoWithIssue)
+
