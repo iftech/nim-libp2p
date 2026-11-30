@@ -66,3 +66,14 @@ proc countAddressesWithPattern*(addrs: seq[MultiAddress], pattern: MaPattern): i
     if pattern.match(a):
       count.inc
   count
+
+type ObserverAddress* = object
+  callCount: int
+
+proc observerAddr*(o: var ObserverAddress): MultiAddress =
+  ## A fresh observer IPv4 address per call, so each call is a separate vote.
+  inc o.callCount
+  ma(
+    "/ip4/198.18." & $(o.callCount div 256 mod 256) & "." & $(o.callCount mod 256) &
+      "/tcp/4001"
+  )
