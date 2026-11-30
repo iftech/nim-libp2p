@@ -38,11 +38,12 @@ proc runTodoWithIssue(
   var lineNumber = 0
   for line in source.splitLines():
     inc lineNumber
-    let comment = line.strip(leading = true, trailing = false)
-    let lower = comment.toLowerAscii()
-    if not comment.startsWith("#") or not lower.contains("todo"):
+    let commentStart = line.find('#')
+    if commentStart < 0:
       continue
-    let column = line.toLowerAscii().find("todo")
+    let column = line.toLowerAscii().find("todo", commentStart + 1)
+    if column < 0:
+      continue
     if not hasIssue(line[column + 4 .. ^1]):
       findings.add Finding(
         line: lineNumber,
