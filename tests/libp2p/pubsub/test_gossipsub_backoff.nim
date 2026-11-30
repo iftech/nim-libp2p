@@ -8,6 +8,9 @@ import ../../../libp2p/protocols/pubsub/[gossipsub, peertable, rpc/messages]
 import ../../tools/[unittest]
 import ./utils
 
+when defined(gcDestructors):
+  {.warning: "GossipSub backoff allocation checks are disabled under ARC/ORC".}
+
 const
   topic = "foobar"
   departed = 10_000
@@ -32,15 +35,17 @@ template bytesAllocated(body: untyped): int =
   ## collection runs, and none runs while the collector is disabled (under
   ## ARC/ORC freed memory is returned at once and this measures less)
   when defined(gcDestructors):
-    # ARC/ORC: no GC_disable, and freed memory is returned at once
     body
     0
   else:
     GC_disable()
-    let before = getOccupiedMem()
-    body
-    let allocated = getOccupiedMem() - before
-    GC_enable()
+    var allocated: int
+    try:
+      let before = getOccupiedMem()
+      body
+      allocated = getOccupiedMem() - before
+    finally:
+      GC_enable()
     allocated
 
 suite "GossipSub backoff table":
@@ -60,10 +65,12 @@ suite "GossipSub backoff table":
     let rebalanced = bytesAllocated:
       gossipSub.rebalanceMesh(topic)
 
-    checkpoint "sweep " & $swept & " bytes, rebalanceMesh " & $rebalanced & " bytes"
+    when not defined(gcDestructors):
+      checkpoint "sweep " & $swept & " bytes, rebalanceMesh " & $rebalanced & " bytes"
+      check:
+        swept < copied
+        rebalanced < copied
     check:
-      swept < copied
-      rebalanced < copied
       gossipSub.backingOff[topic].len == departed
       gossipSub.mesh[topic].len == 8
 
@@ -95,10 +102,12 @@ suite "GossipSub backoff table":
         peers[1], @[ControlPrune(topicID: topic, peers: @[], backoff: 60)]
       )
 
-    checkpoint "GRAFT " & $grafted & " bytes, PRUNE " & $pruned & " bytes"
+    when not defined(gcDestructors):
+      checkpoint "GRAFT " & $grafted & " bytes, PRUNE " & $pruned & " bytes"
+      check:
+        grafted < copied
+        pruned < copied
     check:
-      grafted < copied
-      pruned < copied
       prunes.len == 0
       peers[0] in gossipSub.mesh[topic]
       peers[1] notin gossipSub.mesh[topic]
@@ -174,10 +183,11 @@ suite "GossipSub backoff table":
     let rebalanced = bytesAllocated:
       gossipSub.rebalanceMesh(topic)
 
-    checkpoint "rebalanceMesh above dHigh " & $rebalanced & " bytes"
+    when not defined(gcDestructors):
+      checkpoint "rebalanceMesh above dHigh " & $rebalanced & " bytes"
+      check rebalanced < copied
     check:
       gossipSub.mesh[topic].len < before
-      rebalanced < copied
 
   asyncTest "rebalanceMesh - opportunistic grafting skips just-pruned peers":
     let (gossipSub, conns, peers) =
