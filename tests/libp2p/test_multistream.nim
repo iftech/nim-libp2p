@@ -929,18 +929,23 @@ suite "Multistream :: optimistic selection":
     expectMsg LPStreamClosedError, "Stream Closed!":
       discard await selected.readLp(1024)
 
-  asyncTest "a cancelled close resets the stream instead of cancelling later reads":
+  asyncTest "a cancelled close resets the stream without cancelling readers":
     let (client, server) = bufferedPair(closeTogether = false)
     let selected = await MultistreamSelect.selectOptimistic(client, codec)
     defer:
       await server.close()
+    let reading = selected.readLp(1024)
     let closing = selected.close()
-    check not closing.finished()
+    check:
+      not reading.finished()
+      not closing.finished()
     await closing.cancelAndWait()
 
     check:
       selected.wasResetLocally
       client.wasResetLocally
+    expect LPStreamError:
+      discard await reading
     expectMsg LPStreamClosedError, "Stream Closed!":
       discard await selected.readLp(1024)
 
