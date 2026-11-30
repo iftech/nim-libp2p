@@ -395,7 +395,7 @@ proc getAddresses(
     cache: var InterfaceAddressCache,
     family: AddressFamily,
     provider: NetworkInterfaceProvider,
-): seq[InterfaceAddress] =
+): lent seq[InterfaceAddress] =
   if family notin cache.loadedFamilies:
     cache.addresses[family] = provider(family)
     cache.loadedFamilies.incl(family)
