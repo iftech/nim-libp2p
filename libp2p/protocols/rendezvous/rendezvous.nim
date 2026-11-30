@@ -131,8 +131,6 @@ type
     salt*: string
     expiredDT*: Moment
     registerDeletionLoop*: Future[void]
-    #registerEvent: AsyncEvent # TODO: to raise during the heartbeat
-    # + make the heartbeat sleep duration "smarter"
     sema*: AsyncSemaphore
     peers*: seq[PeerId]
     cookiesSaved*: Table[PeerId, Table[string, seq[byte]]]
