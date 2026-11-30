@@ -79,10 +79,10 @@ proc createDnsServers(
     try:
       let udp = newDatagramTransport(callback, local = tcp.local)
       return (tcp, udp)
-    except TransportOsError:
+    except TransportOsError as e:
       await tcp.closeWait()
       if attempt == maxAttempts - 1:
-        raise
+        raise e
 
 proc checkTcpFallback(reply: TcpReply, rejectEdns = false) {.async.} =
   var udpQuery: seq[byte]
