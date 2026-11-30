@@ -821,6 +821,12 @@ template processRPC(
     template topic(): string =
       msg.topic
 
+    # avoid processing messages we are not interested in
+    if topic notin g.topics:
+      trace "Dropping message of topic without subscription",
+        topic = shortLog(topic), peer
+      continue
+
     let msgIdResult = g.msgIdProvider(msg)
 
     if msgIdResult.isErr:
@@ -831,12 +837,6 @@ template processRPC(
     let
       msgId = msgIdResult.get
       msgIdSalted = g.salt(msgId)
-
-    # avoid processing messages we are not interested in
-    if topic notin g.topics:
-      trace "Dropping message of topic without subscription",
-        msgId = shortLog(msgId), peer
-      continue
 
     # release before validation, so a bad copy cannot block the retry
     g.requestedIWants.del(msgIdSalted)
@@ -1025,7 +1025,7 @@ proc makePeersForPublishDefault(
       if g.parameters.bandwidthEstimatebps > 0:
         let
           bandwidth = (g.parameters.bandwidthEstimatebps) div 8 div 1000
-            # Divisions are to convert it to Bytes per ms TODO replace with bandwidth estimate
+            # Divisions are to convert it to Bytes per ms TODO #3582: use measured bandwidth
           msToTransmit = max(dataLen div bandwidth, 1)
         max(
           g.parameters.heartbeatInterval.milliseconds div msToTransmit,

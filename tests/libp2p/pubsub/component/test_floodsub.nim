@@ -488,6 +488,8 @@ suite "FloodSub Component", timeout = 120.seconds:
       node = generateNodes(1).toFloodSub()[0]
       peer = node.addRateLimitedPeer(TokenBucket.new(budget, 1.hours))
 
+    # a message on a topic without subscription is dropped before its id is computed
+    node.subscribe(topic, voidTopicHandler)
     node.msgIdProvider = failingMsgIdProvider
 
     let msg = Message.init(peer.peerId, "bar".toBytes(), topic, Opt.some(1'u64))
@@ -503,6 +505,7 @@ suite "FloodSub Component", timeout = 120.seconds:
       node = generateNodes(1).toFloodSub()[0]
       peer = node.addRateLimitedPeer(TokenBucket.new(1, 1.millis))
 
+    node.subscribe(topic, voidTopicHandler)
     node.msgIdProvider = failingMsgIdProvider
     node.disconnectPeerAboveRateLimit = true
 
