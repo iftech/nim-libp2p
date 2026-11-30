@@ -46,7 +46,6 @@ runLint:
         license = """# SPDX-License-Identifier: Apache-2.0 OR MIT
 # Copyright (c) Status Research & Development GmbH
 """
-  
   step "Check TODO issue references":
     check todoWithIssue:
       severity = error
