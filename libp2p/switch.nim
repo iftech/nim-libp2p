@@ -65,6 +65,7 @@ type
     peerStore*: PeerStore
     nameResolver*: NameResolver
     addressManager*: AddressManager
+    forgetObservationHandler: PeerEventHandler
     started: bool
     stopping: bool
     services*: seq[Service]
@@ -457,6 +458,17 @@ proc start*(s: Switch) {.async: (raises: [CancelledError, LPError]).} =
 
   if not s.connManager.isRunning():
     s.connManager.start()
+
+  if s.forgetObservationHandler.isNil():
+    s.forgetObservationHandler = proc(
+        peerId: PeerId, event: PeerEvent
+    ) {.async: (raises: [CancelledError]).} =
+      await s.addressManager.forgetObserver(peerId)
+    s.connManager.addPeerEventHandler(s.forgetObservationHandler, PeerEventKind.Left)
+
+  if not s.peerStore.identify.isNil():
+    s.peerStore.identify.observerConnected = proc(peerId: PeerId): bool =
+      peerId in s.connManager
 
   # started first, so that it owns the mapper chain before any service adds one
   doAssert not s.addressManager.isNil(), MissingAddressManager
