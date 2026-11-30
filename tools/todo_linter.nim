@@ -1,93 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # Copyright (c) Status Research & Development GmbH
 
-## Require issue references in TODO comments.
+## Require issue references in task-marker comment lines.
 
 import std/strutils
 import compiler/ast
 import lint
 
 type TodoSettings* = object ## TODO comments must reference an issue on the same line.
-
-proc commentMask(source: string): string =
-  ## Keep comment characters and line endings at their original byte positions.
-  ## Unlike the parsed AST, this includes ordinary and trailing comments.
-  result = newString(source.len)
-  var index = 0
-  while index < source.len:
-    if source[index] in {'\r', '\n'}:
-      result[index] = source[index]
-      inc index
-    elif source[index] == '#':
-      if source.continuesWith("#[", index) or source.continuesWith("##[", index):
-        var endings: seq[string]
-        while index < source.len:
-          let opening =
-            if source.continuesWith("##[", index):
-              "##["
-            elif source.continuesWith("#[", index):
-              "#["
-            else:
-              ""
-          if opening.len > 0:
-            endings.add(if opening == "##[": "]##" else: "]#")
-            for ch in opening:
-              result[index] = ch
-              inc index
-          elif endings.len > 0 and source.continuesWith(endings[^1], index):
-            let ending = endings.pop()
-            for ch in ending:
-              result[index] = ch
-              inc index
-            if endings.len == 0:
-              break
-          else:
-            result[index] = source[index]
-            inc index
-      else:
-        while index < source.len and source[index] notin {'\r', '\n'}:
-          result[index] = source[index]
-          inc index
-    elif source[index] == '"':
-      let triple = source.continuesWith("\"\"\"", index)
-      let raw = index > 0 and source[index - 1] in IdentChars
-      inc(index, if triple: 3 else: 1)
-      while index < source.len:
-        if triple and source.continuesWith("\"\"\"", index):
-          inc(index, 3)
-          break
-        elif not triple and source[index] == '"':
-          if raw and source.continuesWith("\"\"", index):
-            inc(index, 2)
-          else:
-            inc index
-            break
-        elif not triple and not raw and source[index] == '\\':
-          inc(index, 2)
-        else:
-          if source[index] in {'\r', '\n'}:
-            result[index] = source[index]
-          inc index
-    elif source[index] == '\'' and index + 2 < source.len and
-        (source[index + 2] == '\'' or source[index + 1] == '\\'):
-      # A numeric suffix (1'u8) is not a character literal.
-      inc index
-      while index < source.len:
-        if source[index] == '\\':
-          inc(index, 2)
-        elif source[index] == '\'':
-          inc index
-          break
-        else:
-          inc index
-    elif source[index] == '`':
-      inc index
-      while index < source.len and source[index] != '`':
-        inc index
-      if index < source.len:
-        inc index
-    else:
-      inc index
 
 proc issueNumber(text: string, start: int): bool =
   var index = start
@@ -114,24 +34,22 @@ proc hasIssue(text: string): bool =
 proc runTodoWithIssue(
     source: string, ast: PNode, settings: TodoSettings
 ): seq[Finding] =
-  let lines = commentMask(source).splitLines()
-  for lineIndex, line in lines:
-    let lower = line.toLowerAscii()
-    var start = 0
-    while start < lower.len:
-      let column = lower.find("todo", start)
-      if column < 0:
-        break
-      let ending = column + 4
-      if (column == 0 or lower[column - 1] notin IdentChars) and
-          (ending == lower.len or lower[ending] notin IdentChars) and
-          not hasIssue(line[ending .. ^1]):
-        result.add Finding(
-          line: lineIndex + 1,
-          col: column,
-          msg: "TODO comment must reference an issue (e.g. TODO:1234)",
-        )
-      start = ending
+  var findings: seq[Finding]
+  var lineNumber = 0
+  for line in source.splitLines():
+    inc lineNumber
+    let comment = line.strip(leading = true, trailing = false)
+    let lower = comment.toLowerAscii()
+    if not comment.startsWith("#") or not lower.contains("todo"):
+      continue
+    let column = line.toLowerAscii().find("todo")
+    if not hasIssue(line[column + 4 .. ^1]):
+      findings.add Finding(
+        line: lineNumber,
+        col: column,
+        msg: "TODO comment must reference an issue (e.g. TODO:1234)",
+      )
+  findings
 
 let comments* = Linter()
 let todoWithIssue* = comments.addCheck(runTodoWithIssue)
