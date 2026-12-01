@@ -762,7 +762,13 @@ suite "Switch":
       switches.add(switch)
       await switch.start()
 
-      check await switch.connect(destPeerInfo).withTimeout(1000.millis)
+      await switch.connect(destPeerInfo)
+      # The dialer can finish before the receiver completes its upgrade. Wait
+      # for admission to settle so the next dial tests the connection limit.
+      checkUntilTimeout:
+        destSwitch.isConnected(switch) and destSwitch.pendingUpgrades == 0
+
+    check destSwitch.connManager.availableSlots(Direction.In) == 0
 
     let switchFail = makeStandardSwitch(TcpAutoAddress)
     switches.add(switchFail)
@@ -801,18 +807,19 @@ suite "Switch":
       .withConnectionLimits(ConnectionLimits.maxTotal(3))
       .build()
     await srcSwitch.start()
-    switches.add(srcSwitch)
 
     let dstSwitch = makeStandardSwitch(TcpAutoAddress)
     await dstSwitch.start()
-    switches.add(dstSwitch)
 
     for s in switches:
-      check await srcSwitch.connect(s).withTimeout(1000.millis)
+      await srcSwitch.connect(s)
 
+    check srcSwitch.connManager.availableSlots(Direction.Out) == 0
     expect DialFailedError:
       await srcSwitch.connect(dstSwitch)
 
+    switches.add(srcSwitch)
+    switches.add(dstSwitch)
     await allFuturesRaising(switches.mapIt(it.stop()))
 
   asyncTest "e2e max incoming connection limits":
@@ -829,7 +836,11 @@ suite "Switch":
       switches.add(switch)
       await switch.start()
 
-      check await switch.connect(destPeerInfo).withTimeout(1000.millis)
+      await switch.connect(destPeerInfo)
+      checkUntilTimeout:
+        destSwitch.isConnected(switch) and destSwitch.pendingUpgrades == 0
+
+    check destSwitch.connManager.availableSlots(Direction.In) == 0
 
     let switchFail = makeStandardSwitch(TcpAutoAddress)
     switches.add(switchFail)
@@ -855,7 +866,7 @@ suite "Switch":
     await dstSwitch.start()
 
     for s in switches:
-      check await srcSwitch.connect(s).withTimeout(1000.millis)
+      await srcSwitch.connect(s)
 
     expect DialFailedError:
       await srcSwitch.connect(dstSwitch)

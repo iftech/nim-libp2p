@@ -908,6 +908,47 @@ suite "Multistream :: optimistic selection":
     check client.closed
     check server.closed
 
+  asyncTest "close resets the stream when the acknowledgement does not arrive":
+    let (client, server) = bufferedPair(closeTogether = false)
+    let selected = await MultistreamSelect.selectOptimistic(
+      client, codec, closeTimeout = 50.milliseconds
+    )
+    defer:
+      await server.close()
+    await selected.writeLp("request")
+    let reading = selected.readLp(1024)
+
+    # the responder never acknowledges
+    check await selected.close().withTimeout(5.seconds)
+    check:
+      selected.wasResetLocally
+      client.wasResetLocally
+    # a read that shared the confirmation fails, it is not cancelled
+    expect LPStreamError:
+      discard await reading
+    expectMsg LPStreamClosedError, "Stream Closed!":
+      discard await selected.readLp(1024)
+
+  asyncTest "a cancelled close resets the stream without cancelling readers":
+    let (client, server) = bufferedPair(closeTogether = false)
+    let selected = await MultistreamSelect.selectOptimistic(client, codec)
+    defer:
+      await server.close()
+    let reading = selected.readLp(1024)
+    let closing = selected.close()
+    check:
+      not reading.finished()
+      not closing.finished()
+    await closing.cancelAndWait()
+
+    check:
+      selected.wasResetLocally
+      client.wasResetLocally
+    expect LPStreamError:
+      discard await reading
+    expectMsg LPStreamClosedError, "Stream Closed!":
+      discard await selected.readLp(1024)
+
   asyncTest "read and close share acknowledgement confirmation":
     let (client, server) = bufferedPair(closeTogether = false)
     let selected = await MultistreamSelect.selectOptimistic(client, codec)
