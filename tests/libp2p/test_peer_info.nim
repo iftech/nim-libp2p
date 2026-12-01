@@ -5,7 +5,7 @@
 
 import
   ../../libp2p/crypto/crypto,
-  ../../libp2p/address_manager,
+  ../../libp2p/address_types,
   ../../libp2p/multicodec,
   ../../libp2p/peerinfo,
   ../../libp2p/peerid,

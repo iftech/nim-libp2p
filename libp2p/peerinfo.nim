@@ -14,7 +14,7 @@ import
   routing_record,
   peeraddrpolicy,
   errors,
-  address_manager,
+  address_types,
   utils/shortlog
 
 export peerid, multiaddress, crypto, routing_record, peeraddrpolicy, errors, results

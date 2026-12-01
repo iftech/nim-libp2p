@@ -12,6 +12,7 @@ import std/[sequtils, sets, tables]
 import chronos, chronos/transports/[osnet, ipnet]
 import
   multiaddress,
+  address_types,
   multicodec,
   peerid,
   peeraddrpolicy,
@@ -19,7 +20,7 @@ import
   utils/[future, heartbeat, lock]
 import protocols/connectivity/autonat/types
 
-export NetworkReachability, peeraddrpolicy
+export NetworkReachability, peeraddrpolicy, address_types
 
 logScope:
   topics = "libp2p address-manager"
@@ -36,15 +37,6 @@ const
     ## The runs a refuted guess stays out. A wrong refutation heals after them.
 
 type
-  AddressResolution* = object
-    revision*: uint64 ## Input revision captured when resolve was called.
-    addrs*: seq[MultiAddress] ## Publishable only when stale is false.
-    stale*: bool ## Inputs or lifecycle changed before resolution finished.
-
-  AddressMapper* = proc(listenAddrs: seq[MultiAddress]): Future[seq[MultiAddress]] {.
-    gcsafe, async: (raises: [CancelledError])
-  .}
-
   AddressChangeHandler* = proc() {.gcsafe, raises: [].}
 
   NetworkInterfaceProvider* =
