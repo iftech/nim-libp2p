@@ -530,20 +530,17 @@ proc handleControl(g: GossipSub, peer: PubSubPeer, control: ControlMessage) =
     # So receiver will send IMReciving only for preambles received from mesh members
     const maxPreambles = (MaxNonMessageFieldsPerRpc - 1) div 4
       # one extension field, then one wrapper and three fields per preamble
-    for start in countup(0, messages.high, maxPreambles):
-      let last = min(start + maxPreambles, messages.len)
+    for (msgs, ids) in zip(
+      messages.toChunks(maxPreambles), msgIDs.toChunks(maxPreambles)
+    ):
       g.extensionsState.preambleBroadcast(
-        RPCMsg.withPreamble(messages[start ..< last], msgIDs[start ..< last]),
-        @[peer.peerId],
+        RPCMsg.withPreamble(msgs, ids), @[peer.peerId]
       )
 
     # iwant replies have lower priority
     trace "sending iwant reply messages", peer
-    for start in countup(0, messages.high, MaxMessagesPerRpc):
-      let last = min(start + MaxMessagesPerRpc, messages.len)
-      g.sendResponse(
-        peer, RPCMsg.withMessages(messages[start ..< last]), MessagePriority.Low
-      )
+    for chunk in messages.toChunks(MaxMessagesPerRpc):
+      g.sendResponse(peer, RPCMsg.withMessages(chunk), MessagePriority.Low)
 
 proc sendIDontWant(
     g: GossipSub,

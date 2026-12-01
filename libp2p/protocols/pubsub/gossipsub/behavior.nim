@@ -881,7 +881,7 @@ proc onHeartbeat(g: GossipSub) =
         g.sendResponse(peer, RPCMsg.withControl(batch), MessagePriority.High)
         batch = ControlMessage()
         fields = 1
-      batch.ihave.add ihave
+      batch.ihave.add(ihave)
       fields += ihaveFields
     if batch.ihave.len > 0:
       g.sendResponse(peer, RPCMsg.withControl(batch), MessagePriority.High)
