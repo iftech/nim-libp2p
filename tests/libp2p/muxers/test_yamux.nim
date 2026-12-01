@@ -105,6 +105,30 @@ suite "Yamux":
         YamuxChannel(streamA).remoteReset
       await streamA.close()
 
+    asyncTest "Data left unread when the stream handler returns is dropped":
+      mSetup()
+
+      var channelB: YamuxChannel
+      let handlerStarted = newFuture[void]("test_yamux.handlerStarted")
+      yamuxb.streamHandler = proc(stream: MuxedStream) {.async: (raises: []).} =
+        channelB = YamuxChannel(stream)
+        handlerStarted.complete()
+        var buf: array[1, byte]
+        try:
+          discard await stream.readOnce(addr buf[0], buf.len)
+        except CancelledError, LPStreamError:
+          discard
+        await stream.close()
+
+      let streamA = await yamuxa.newStream()
+      await streamA.write(fromHex("00010203"))
+      await handlerStarted
+      await channelB.handlerFut
+      check:
+        channelB.recvQueue.len == 0
+        not channelB.isReset
+      await streamA.close()
+
     asyncTest "Continuing read after close":
       mSetup()
       let

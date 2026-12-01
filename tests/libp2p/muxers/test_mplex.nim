@@ -609,6 +609,57 @@ suite "Mplex":
       await mplex.close()
       await handleFut
 
+    asyncTest "drops data left unread when the stream handler returns":
+      let
+        conn = TestBufferStream.new(noopWriteHandler)
+        mplex = Mplex.new(conn)
+        gate = Future[void].Raising([]).init(
+            "test_mplex.gate", {FutureFlag.OwnCancelSchedule}
+          )
+        queued = newFuture[void]("test_mplex.queued")
+      var streams: array[3, LPChannel]
+      mplex.streamHandler = proc(s: MuxedStream) {.async: (raises: []).} =
+        let id = LPChannel(s).id
+        streams[id] = LPChannel(s)
+        case id
+        of 0:
+          # reads 1 byte of a 1024-byte frame
+          var buf: array[1, byte]
+          try:
+            discard await s.readOnce(addr buf[0], buf.len)
+          except CancelledError, LPStreamError:
+            discard
+        of 1:
+          # reads nothing while a 1024-byte frame is queued
+          await gate
+        else:
+          queued.complete()
+        await s.close()
+
+      let handleFut = mplex.handle()
+      await conn.pushData(
+        encodeMessage(0, MessageType.New, @[]) &
+          encodeMessage(0, MessageType.MsgOut, newSeq[byte](1024)) &
+          encodeMessage(1, MessageType.New, @[]) &
+          encodeMessage(1, MessageType.MsgOut, newSeq[byte](1024)) &
+          encodeMessage(2, MessageType.New, @[])
+      )
+      await queued # all frames above were handled
+      await streams[0].handlerFut
+      check:
+        streams[0].len == 0
+        not streams[0].localReset
+
+      check streams[1].len == 1024
+      gate.complete()
+      await streams[1].handlerFut
+      check:
+        streams[1].len == 0
+        not streams[1].localReset
+
+      await mplex.close()
+      await handleFut
+
     asyncTest "does not limit negotiated stream buffers":
       let
         conn = TestBufferStream.new(noopWriteHandler)

@@ -608,6 +608,8 @@ proc handleStream(m: Yamux, channel: YamuxChannel) {.async: (raises: []).} =
   await m.streamHandler(channel)
   trace "Yamux stream handler completed", channel = $channel
   doAssert(channel.isClosed, "connection not closed by handler!")
+  # Nobody will read the data the handler left behind.
+  channel.recvQueue.clear()
 
 func openStreamProtocols(m: Yamux): seq[string] =
   ## Distinct negotiated protocols of the still-open streams, bounded for logs
