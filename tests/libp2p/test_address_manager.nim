@@ -459,6 +459,54 @@ suite "AddressManager wildcard expansion":
   let provider =
     interfaceProvider(@["127.0.0.1:0", "192.168.1.22:0", "[::1]:0", "[fe80::1]:0"])
 
+  test "interface results are fetched lazily once per family per expansion":
+    var calls: array[AddressFamily, int]
+    let interfaces = interfaceProvider(@["192.168.1.22:0", "[fe80::1]:0"])
+    let countingProvider: NetworkInterfaceProvider = proc(
+        family: AddressFamily
+    ): seq[InterfaceAddress] {.gcsafe, raises: [].} =
+      calls[family].inc()
+      interfaces(family)
+
+    # for a concrete IP, counts should not change.
+    discard expandWildcardAddresses(countingProvider, @[ma("/ip4/127.0.0.1/tcp/4001")])
+    check calls[AddressFamily.IPv4] == 0
+    check calls[AddressFamily.IPv6] == 0
+
+    # for wildcard address, counts should change once per call per family
+    let inputs = @[
+      ma("/ip4/0.0.0.0/tcp/4001"),
+      ma("/ip4/0.0.0.0/tcp/4002"),
+      ma("/ip6/::/tcp/4001"),
+      ma("/ip6/::/tcp/4002"),
+    ]
+    let expected = @[
+      ma("/ip4/192.168.1.22/tcp/4001"),
+      ma("/ip4/192.168.1.22/tcp/4002"),
+      ma("/ip6/fe80::1/tcp/4001"),
+      ma("/ip4/192.168.1.22/tcp/4001"),
+      ma("/ip6/fe80::1/tcp/4002"),
+      ma("/ip4/192.168.1.22/tcp/4002"),
+    ]
+    for iteration in 1 .. 5:
+      check expandWildcardAddresses(countingProvider, inputs) == expected
+      check calls[AddressFamily.IPv4] == iteration
+      check calls[AddressFamily.IPv6] == iteration
+
+  test "empty interface results are cached for each expansion":
+    var calls: array[AddressFamily, int]
+    let countingProvider: NetworkInterfaceProvider = proc(
+        family: AddressFamily
+    ): seq[InterfaceAddress] {.gcsafe, raises: [].} =
+      calls[family].inc()
+      @[]
+
+    let inputs = @[ma("/ip6/::/tcp/4001"), ma("/ip6/::/tcp/4002")]
+    for iteration in 1 .. 5:
+      check expandWildcardAddresses(countingProvider, inputs).len == 0
+      check calls[AddressFamily.IPv4] == iteration
+      check calls[AddressFamily.IPv6] == iteration
+
   test "an IPv4 wildcard expands to the IPv4 interfaces only":
     check expandWildcardAddresses(provider, @[ma("/ip4/0.0.0.0/tcp/4001")]) ==
       @[ma("/ip4/127.0.0.1/tcp/4001"), ma("/ip4/192.168.1.22/tcp/4001")]
