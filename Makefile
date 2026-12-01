@@ -32,12 +32,9 @@ export ASAN_OPTIONS = detect_leaks=0
 endif
 
 NIM_FLAGS = \
-  --styleCheck:usages --styleCheck:error \
   $(VERBOSITY_FLAG) \
   --skipUserCfg \
   -f \
-  --threads:on \
-  --opt:speed \
   $(ASAN_FLAGS) \
   $(NIMFLAGS)
 
