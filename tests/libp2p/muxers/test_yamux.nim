@@ -4,7 +4,9 @@
 {.used.}
 
 import sugar
-import ../../../libp2p/[stream/bridgestream, muxers/yamux/yamux, utils/future]
+import
+  ../../../libp2p/
+    [stream/bridgestream, stream/bufferstream, muxers/yamux/yamux, utils/future]
 import ../../tools/unittest
 
 include ../../../libp2p/muxers/yamux/yamux
@@ -100,6 +102,63 @@ suite "Yamux":
       check channelB.recvWindow == YamuxDefaultWindowSize - 2
       checkUntilTimeoutCustom(1.seconds, 10.millis):
         YamuxChannel(streamA).remoteReset
+      await streamA.close()
+
+    asyncTest "Data left unread when the stream handler returns is dropped":
+      mSetup()
+
+      var channelB: YamuxChannel
+      let handlerStarted = newFuture[void]("test_yamux.handlerStarted")
+      yamuxb.streamHandler = proc(stream: MuxedStream) {.async: (raises: []).} =
+        channelB = YamuxChannel(stream)
+        handlerStarted.complete()
+        var buf: array[1, byte]
+        try:
+          discard await stream.readOnce(addr buf[0], buf.len)
+        except CancelledError, LPStreamError:
+          raiseAssert(getCurrentExceptionMsg())
+        await stream.close()
+
+      let streamA = await yamuxa.newStream()
+      await streamA.write(fromHex("00010203"))
+      await handlerStarted
+      await channelB.handlerFut
+      check:
+        channelB.recvQueue.len == 0
+        not channelB.isReset
+      await streamA.close()
+
+    asyncTest "Handler returning during a data body read drops the frame":
+      mSetup()
+
+      let
+        handlerStarted = newBlockerFut()
+        handlerBlocker = newBlockerFut()
+      var channelB: YamuxChannel
+      yamuxb.streamHandler = proc(stream: MuxedStream) {.async: (raises: []).} =
+        channelB = YamuxChannel(stream)
+        handlerStarted.complete()
+        await handlerBlocker
+        await stream.close()
+
+      let streamA = await yamuxa.newStream()
+      await streamA.write(fromHex("00"))
+      await handlerStarted
+      let header = YamuxHeader.data(channelB.id, 2).encode()
+      await conna.write(@header & @[1'u8])
+      # Wait until the body read is blocked on its missing second byte.
+      checkUntilTimeoutCustom(1.seconds, 10.millis):
+        connb.len == 1 and connb.readQueue.empty() and connb.reading
+      handlerBlocker.complete()
+      await channelB.handlerFut
+      check channelB.recvQueue.len == 0
+
+      await conna.write(@[2'u8])
+      await channelB.closedRemotely.wait()
+      check:
+        channelB.isReset
+        channelB.recvQueue.len == 0
+        channelB.recvWindow == YamuxDefaultWindowSize - 3
       await streamA.close()
 
     asyncTest "Continuing read after close":
