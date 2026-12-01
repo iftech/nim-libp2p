@@ -44,8 +44,7 @@ suite "KadDHT Bootstrap":
     let kad = setupMockKad()
     startAndDeferStop(@[kad])
 
-    # Add multiple peers to create multiple buckets
-    kad.populateRoutingTable(20)
+    kad.populateMultipleBuckets(20)
 
     # Make all buckets stale
     let bucketIndices = kad.nonEmptyBuckets()
@@ -64,7 +63,7 @@ suite "KadDHT Bootstrap":
     let kad = setupMockKad()
     startAndDeferStop(@[kad])
 
-    kad.populateRoutingTable(20)
+    kad.populateMultipleBuckets(20)
 
     # Get non-empty bucket indices
     let bucketIndices = kad.nonEmptyBuckets()

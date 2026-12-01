@@ -469,6 +469,18 @@ proc makeBucketStale*(rtable: RoutingTable, bucketIdx: int) =
     rtable.registry.withRecord(nodeId, record):
       record[].lastSeen = past
 
+proc populateMultipleBuckets*(kad: KadDHT, count: int) =
+  ## A random id picks its bucket, so draw until two buckets are non-empty.
+  const maxRetries = 1000
+  kad.populateRoutingTable(count)
+  for _ in 0 ..< maxRetries:
+    if kad.nonEmptyBuckets().len >= 2:
+      break
+    kad.populateRoutingTable(1)
+
+  doAssert kad.nonEmptyBuckets().len >= 2,
+    "routing table filled only one bucket after " & $maxRetries & " extra peers"
+
 proc agePeerPastLivenessGrace*(
     rtable: RoutingTable, key: Key, gracePeriod: Duration = DefaultLivenessGracePeriod
 ) =
