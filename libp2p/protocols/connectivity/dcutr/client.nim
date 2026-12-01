@@ -40,7 +40,11 @@ proc connectDirectly(
     addresses = peerDialableAddrs, connectTimeout = self.connectTimeout
   let dialFuts = peerDialableAddrs.mapIt(
     switch.connect(
-      remotePeerId, @[it], forceDial = true, reuseConnection = false, dir = Direction.In
+      remotePeerId,
+      @[it],
+      reuseConnection = false,
+      dir = Direction.In,
+      bypassBackoff = true,
     )
   )
   var futs = dialFuts
@@ -99,7 +103,8 @@ proc tryStartSync*(
       await stream.close()
 
   try:
-    let ourDialableAddrs = getHolePunchableAddrs(addrs)
+    let ourDialableAddrs =
+      getHolePunchableAddrs(addrs).filterIt(not DNS.matchPartial(it))
     if ourDialableAddrs.len == 0:
       trace "Aborting Dcutr because the initiator has no supported dialable addresses",
         addresses = addrs
@@ -117,7 +122,7 @@ proc tryStartSync*(
       )
 
     var peerDialableAddrs = switch.peerStore.addressPolicy.filterAddrs(
-      getHolePunchableAddrs(connectAnswer.addrs)
+      getHolePunchableAddrs(connectAnswer.addrs).filterIt(not DNS.matchPartial(it))
     )
     if peerDialableAddrs.len == 0:
       trace "Aborting Dcutr because the receiver has no supported dialable addresses",

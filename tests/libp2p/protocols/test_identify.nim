@@ -136,6 +136,46 @@ suite "Identify":
       check id.protos == @["/test/proto1/1.0.0", "/test/proto2/1.0.0"]
       check id.signedPeerRecord.isNone()
 
+    asyncTest "a disconnected peer's observation is ignored":
+      let manager = AddressManager.new(AddressManagerConfig(minCount: 1))
+      manager.start()
+      defer:
+        manager.stop()
+      identifyProto2.addressManager = manager
+      var checkedConnection = false
+      identifyProto2.observerConnected = proc(peerId: PeerId): bool =
+        checkedConnection = true
+        false
+
+      proc reportObservation(
+          stream: Stream, proto: string
+      ) {.async: (raises: [CancelledError]).} =
+        let msg = IdentifyMsg(
+          publicKey: Opt.some(remoteSecKey.getPublicKey().get()),
+          observedAddr: Opt.some(ma("/ip4/1.2.3.4/tcp/1")),
+        )
+        try:
+          await stream.writeLp(msg.encode())
+        except LPError as e:
+          raiseAssert "failed to write identify observation: " & e.msg
+        finally:
+          await stream.closeWithEOF()
+
+      msListen.addHandler(LPProtocol.new(@[IdentifyCodec], reportObservation))
+      proc acceptHandler(): Future[void] {.async.} =
+        let c = await transport1.accept()
+        await msListen.handle(c)
+
+      acceptFut = acceptHandler()
+      conn = await transport2.dial(transport1.addrs[0])
+      conn.observedAddr = Opt.some(ma("/ip4/203.0.113.9/tcp/4001"))
+
+      discard await msDial.select(conn, IdentifyCodec)
+      discard await identifyProto2.identify(conn, remotePeerInfo.peerId)
+      check:
+        checkedConnection
+        manager.mostObservedProtosAndPorts().len == 0
+
     asyncTest "custom agent and proto version":
       const customAgentVersion = "MY CUSTOM AGENT STRING"
       const customProtoVersion = "my-proto/1.0.0"
