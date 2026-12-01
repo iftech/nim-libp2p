@@ -144,20 +144,19 @@ method rpcHandler*(
     f.handleSubscribe(peer, sub.topic.get(), sub.isSubscribe)
 
   for msg in rpcMsg.messages: # for every message
+    let topic = msg.topic
+
+    if topic notin f.topics:
+      trace "Dropping message due to topic not in floodsub topics", topic, peer
+      continue
+
     let msgIdResult = f.msgIdProvider(msg)
     if msgIdResult.isErr:
       trace "Message dropped after ID generation failed", err = msgIdResult.error
       f.chargeOverhead(peer, msg.byteSize())
       continue
 
-    let
-      msgId = msgIdResult.get
-      saltedId = f.salt(msgId)
-      topic = msg.topic
-
-    if topic notin f.topics:
-      trace "Dropping message due to topic not in floodsub topics", topic, msgId, peer
-      continue
+    let msgId = msgIdResult.get
 
     if (msg.signature.len > 0 or f.verifySignature) and not msg.verify():
       # always validate if signature is present or required
@@ -171,6 +170,7 @@ method rpcHandler*(
       f.chargeOverhead(peer, msg.byteSize())
       continue
 
+    let saltedId = f.salt(msgId)
     if f.addSeen(saltedId):
       trace "Dropping already-seen message", msgId, peer
       continue
