@@ -491,6 +491,13 @@ suite "MultiAddress test suite":
       let res = MultiAddress.init(hexToSeqByte(item))
       check res.isErr()
 
+  test "protocol codes that do not fit in a 32-bit int are rejected":
+    check:
+      # code 2^31 + 4
+      MultiAddress.init(@[byte 0x84, 0x80, 0x80, 0x80, 0x08]).isErr()
+      # code 2^32 + 4, ip4 in the low 32 bits
+      MultiAddress.init(@[byte 0x84, 0x80, 0x80, 0x80, 0x10, 1, 2, 3, 4]).isErr()
+
   test "areAddrsConsistent":
     # same address should be consistent
     check areAddrsConsistent(

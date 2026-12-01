@@ -114,6 +114,14 @@ proc codec*(mt: typedesc[MultiCodec], code: int): MultiCodec =
   else:
     MultiCodec(code)
 
+proc toMultiCodec*(code: uint64): MultiCodec =
+  ## Convert a decoded varint, returning ``InvalidMultiCodec`` if it cannot fit
+  ## in ``int``. Codec support is checked by the caller.
+  if code > uint64(high(int)):
+    InvalidMultiCodec
+  else:
+    MultiCodec(int(code))
+
 proc write*(vb: var VBuffer, mc: MultiCodec) =
   ## Write MultiCodec to buffer ``vb``.
   vb.writeVarint(cast[uint](mc))

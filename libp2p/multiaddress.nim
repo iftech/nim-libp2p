@@ -549,7 +549,7 @@ proc protoCode*(ma: MultiAddress): MaResult[MultiCodec] =
   if cursor.readVarint(header) == -1:
     err("multiaddress: Malformed binary address!")
   else:
-    let proto = CodeAddresses.getOrDefault(MultiCodec(header))
+    let proto = CodeAddresses.getOrDefault(toMultiCodec(header))
     if proto.kind == None:
       err($header, "multiaddress: Unsupported protocol")
     else:
@@ -562,7 +562,7 @@ proc protoName*(ma: MultiAddress): MaResult[string] =
   if cursor.readVarint(header) == -1:
     err("multiaddress: Malformed binary address!")
   else:
-    let proto = CodeAddresses.getOrDefault(MultiCodec(header))
+    let proto = CodeAddresses.getOrDefault(toMultiCodec(header))
     if proto.kind == None:
       err($header, "multiaddress: Unsupported protocol")
     else:
@@ -578,7 +578,7 @@ proc protoArgument*(ma: MultiAddress, value: var openArray[byte]): MaResult[int]
   if cursor.readVarint(header) == -1:
     err("multiaddress: Malformed binary address!")
   else:
-    let proto = CodeAddresses.getOrDefault(MultiCodec(header))
+    let proto = CodeAddresses.getOrDefault(toMultiCodec(header))
     if proto.kind == None:
       err($header, "multiaddress: Unsupported protocol")
     else:
@@ -635,7 +635,7 @@ proc getPart(ma: MultiAddress, index: int): MaResult[MultiAddress] =
     if cursor.readVarint(header) == -1:
       return err("multiaddress: Malformed binary address!")
 
-    let proto = CodeAddresses.getOrDefault(MultiCodec(header))
+    let proto = CodeAddresses.getOrDefault(toMultiCodec(header))
     if proto.kind == None:
       return err($header, "multiaddress: Unsupported protocol")
     elif proto.kind == Fixed:
@@ -720,7 +720,7 @@ iterator items*(ma: MultiAddress): MaResult[MultiAddress] =
       yield err(MaResult[MultiAddress], "Malformed binary address!")
       break
 
-    let proto = CodeAddresses.getOrDefault(MultiCodec(header))
+    let proto = CodeAddresses.getOrDefault(toMultiCodec(header))
     if proto.kind == None:
       yield unsupportedProtocol(header)
       break
@@ -785,7 +785,7 @@ proc toString*(value: MultiAddress): MaResult[string] =
       break
     if cursor.readVarint(header) == -1:
       return err("multiaddress: Malformed binary address!")
-    let proto = CodeAddresses.getOrDefault(MultiCodec(header))
+    let proto = CodeAddresses.getOrDefault(toMultiCodec(header))
     if proto.kind == None:
       return err($header, "multiaddress: Unsupported protocol")
     res.add('/')
@@ -847,7 +847,7 @@ proc validate*(ma: MultiAddress): bool =
       return false
     if cursor.readVarint(header) == -1:
       return false
-    let proto = CodeAddresses.getOrDefault(MultiCodec(header))
+    let proto = CodeAddresses.getOrDefault(toMultiCodec(header))
     if proto.kind == None:
       return false
     if proto.kind in {Fixed, Length, Path}:
@@ -1290,7 +1290,7 @@ proc getIp*(ma: MultiAddress): Opt[IpAddress] =
     if cursor.readVarint(header) == -1:
       return Opt.none(IpAddress)
 
-    let proto = CodeAddresses.getOrDefault(MultiCodec(header))
+    let proto = CodeAddresses.getOrDefault(toMultiCodec(header))
     if proto.kind == None:
       return Opt.none(IpAddress)
 
