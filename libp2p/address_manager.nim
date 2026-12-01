@@ -105,7 +105,6 @@ type
     policy: PeerAddressPolicy
     hasBoundAddrs: bool
     revision: uint64
-    dirty: bool
     shuttingDown: bool
     batchDepth: int
     resolutionLock: AsyncLock
@@ -130,7 +129,6 @@ type
 proc invalidate*(self: AddressManager) =
   ## Call when external mapper inputs change without a manager setter.
   inc self.revision
-  self.dirty = true
   if self.started and not self.shuttingDown and self.batchDepth == 0 and
       not self.onAddressChange.isNil():
     self.onAddressChange()
@@ -140,9 +138,6 @@ func isRunning*(self: AddressManager): bool =
 
 func revision*(self: AddressManager): uint64 =
   self.revision
-
-func dirty*(self: AddressManager): bool =
-  self.dirty
 
 func batching*(self: AddressManager): bool =
   self.batchDepth > 0
@@ -719,7 +714,6 @@ proc resolve*(
     if invalidated():
       return AddressResolution(revision: revision, stale: true)
     self.track(produced, addrs & announced)
-    self.dirty = false
     let resolved =
       if announced.len > 0:
         announced

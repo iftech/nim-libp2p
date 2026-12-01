@@ -79,7 +79,6 @@ suite "Explicit address resolution":
     check:
       service.calls == 0
       manager.revision == revision + 3
-      manager.dirty
     check (await manager.endBatchAndRefresh()).stale
     check service.calls == 0
     let resolution = await manager.endBatchAndRefresh()
@@ -88,7 +87,6 @@ suite "Explicit address resolution":
       resolution.revision == manager.revision
       resolution.addrs == @[ma("/ip4/127.0.0.1/tcp/2"), ma("/ip4/1.2.3.4/tcp/4")]
       service.calls == 1
-      not manager.dirty
 
   asyncTest "input changes discard suspended passes without derived state":
     let manager = AddressManager.new()
@@ -110,7 +108,6 @@ suite "Explicit address resolution":
       stale.stale
       stale.revision == revision
       manager.candidates().len == 0
-      manager.dirty
     let current = await manager.resolve()
     check:
       not current.stale
@@ -319,7 +316,6 @@ suite "Explicit address resolution":
         resolution.stale
         resolution.revision == revision
         manager.revision > revision
-        manager.dirty
       for candidate in manager.candidates():
         check candidate.address != mappedAddr
 
@@ -369,7 +365,6 @@ suite "Explicit address resolution":
     let announced = @[ma("/ip4/1.2.3.4/tcp/4")]
     switch.addressManager.setAnnouncedAddrs(announced)
     check not (await switch.addressManager.resolve()).stale
-    check not switch.addressManager.dirty
     checkUntilTimeout:
       switch.peerInfo.addrs == announced
       switch.peerInfo.addressRevision == switch.addressManager.revision
@@ -379,7 +374,7 @@ suite "Explicit address resolution":
     await switch.refreshAddresses()
     check:
       switch.peerInfo.addrs.len == 0
-      switch.addressManager.dirty
+      switch.peerInfo.addressRevision < switch.addressManager.revision
       not switch.addressManager.isRunning
 
   asyncTest "protocol startup sees the final initial publication":

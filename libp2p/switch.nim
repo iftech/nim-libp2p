@@ -443,8 +443,7 @@ proc refreshAddresses(
   withLock s.addressRefreshLock:
     if s.stopping or not s.addressManager.isRunning or s.addressManager.batching:
       return
-    if onlyDirty and not s.addressManager.dirty and
-        s.peerInfo.addressRevision >= s.addressManager.revision:
+    if onlyDirty and s.peerInfo.addressRevision >= s.addressManager.revision:
       return
     while not s.stopping and s.addressManager.isRunning:
       s.addressRefreshRequested = false
