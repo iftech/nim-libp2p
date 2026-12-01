@@ -89,7 +89,7 @@ suite "Switch accept-loop failure handling":
     # yet the transport still reports running and its address stays advertised,
     # so the switch keeps looking reachable while nothing is accepting
     check transport.running
-    check transport.addrs[0] in server.peerInfo.listenAddrs
+    check transport.addrs[0] in server.addressManager.boundAddrs
 
     check server.connManager.availableSlots(Direction.In) == 1
 
@@ -103,7 +103,7 @@ suite "Switch accept-loop failure handling":
       server.acceptFuts[0].finished
 
     # the server still advertises its address
-    check transport.addrs[0] in server.peerInfo.listenAddrs
+    check transport.addrs[0] in server.addressManager.boundAddrs
     # but nothing is accepting, so an inbound dial fails
     expect DialFailedError:
       await client.connect(server)

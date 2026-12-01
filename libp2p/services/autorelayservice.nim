@@ -58,7 +58,8 @@ proc reserveAndUpdate(
     if relayPid notin self.relayAddresses or self.relayAddresses[relayPid] != relayedAddr:
       let hadAddresses = self.relayAddresses.values.toSeq().anyIt(it.len > 0)
       self.relayAddresses[relayPid] = relayedAddr
-      await switch.peerInfo.update()
+      switch.addressManager.invalidate()
+      await switch.refreshAddresses()
       debug "Updated relay addresses", relayPid, relayedAddr
       if not hadAddresses and relayedAddr.len > 0:
         info "Relay connectivity established", relayPid, addresses = relayedAddr.len
@@ -142,7 +143,8 @@ proc innerRun(
         # Avoid immediately retrying a failed reservation.
         self.backingOff[k] = self.manageBackedOff(k)
     if self.relayAddresses.len != addressCount:
-      await switch.peerInfo.update()
+      switch.addressManager.invalidate()
+      await switch.refreshAddresses()
 
     # Get all connected relayPeers
     self.peerAvailable.clear()
@@ -173,7 +175,7 @@ method start*(
   switch.addPeerEventHandler(self.onLeftHandler, Left)
   self.running = true
   switch.addressManager.addMapper(self.addressMapper, AddrSource.Circuit)
-  await switch.peerInfo.update()
+  await switch.refreshAddresses()
   self.runner = self.innerRun(switch)
   info "Auto-relay service started", maxRelays = self.maxNumRelays
 
@@ -196,7 +198,8 @@ method stop*(
   self.onIdentifiedHandler = nil
   self.onLeftHandler = nil
   switch.addressManager.removeMapper(self.addressMapper)
-  await switch.peerInfo.update()
+  switch.addressManager.invalidate()
+  await switch.refreshAddresses()
 
 proc getAddresses*(self: AutoRelayService): seq[MultiAddress] =
   concat(toSeq(self.relayAddresses.values))

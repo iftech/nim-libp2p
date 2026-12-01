@@ -9,6 +9,7 @@ import
     errors,
     dial,
     switch,
+    address_manager,
     multistream,
     builders,
     stream/bufferstream,
@@ -38,6 +39,18 @@ privateAccess(Switch)
 const TestCodec = "/test/proto/1.0.0"
 
 type TestProto = ref object of LPProtocol
+
+type BlockingStartProto = ref object of LPProtocol
+  entered: AsyncEvent
+  gate: Future[void]
+  stopCalls: int
+
+method start(self: BlockingStartProto) {.async: (raises: [CancelledError]).} =
+  self.entered.fire()
+  await self.gate.join()
+
+method stop(self: BlockingStartProto) {.async: (raises: []).} =
+  inc self.stopCalls
 
 type FailingWsTransport = ref object of WsTransport
   fail: bool
@@ -1192,16 +1205,16 @@ suite "Switch":
 
     expect LPError:
       await switch.start()
-    check switch.peerInfo.listenAddrs == listenAddrs
+    check switch.addressManager.boundAddrs == listenAddrs
 
     ws.fail = false
     await switch.start()
     defer:
       await switch.stop()
 
-    check switch.peerInfo.listenAddrs.len == listenAddrs.len
-    check switch.peerInfo.listenAddrs.countIt(TCP.match(it)) == 1
-    check switch.peerInfo.listenAddrs.countIt(WebSockets.match(it)) == 1
+    check switch.addressManager.boundAddrs.len == listenAddrs.len
+    check switch.addressManager.boundAddrs.countIt(TCP.match(it)) == 1
+    check switch.addressManager.boundAddrs.countIt(WebSockets.match(it)) == 1
     check switch.transports.allIt(it.running)
 
   asyncTest "cancelled start restores the original listen addresses":
@@ -1213,10 +1226,32 @@ suite "Switch":
     let startFut = switch.start()
     await ws.entered.wait()
     await startFut.cancelAndWait()
-    check switch.peerInfo.listenAddrs == listenAddrs
+    check switch.addressManager.boundAddrs == listenAddrs
 
     ws.gate.complete()
     await switch.stop()
+
+  asyncTest "stopping during protocol startup fails startup":
+    let switch = makeStandardSwitch()
+    let protocol = BlockingStartProto(
+      entered: newAsyncEvent(), gate: newFuture[void]("test.protocolStartGate")
+    )
+    protocol.codec = TestCodec
+    protocol.handler = proc(
+        stream: Stream, proto: string
+    ) {.async: (raises: [CancelledError]).} =
+      discard
+    switch.mount(protocol)
+
+    let startFut = switch.start()
+    await protocol.entered.wait()
+    await switch.stop()
+    protocol.gate.complete()
+    expect LPError:
+      await startFut
+    check not switch.started
+    check switch.stopping
+    check protocol.stopCalls == 1
 
   asyncTest "starting two times does not crash":
     let switch = makeStandardSwitch()
@@ -1243,11 +1278,57 @@ suite "Switch":
 
     # Transport actually bound a local socket — listenAddrs is populated, and
     # the *original* zero-port address has been resolved to something else.
-    check switch.peerInfo.listenAddrs.len == 1
-    check switch.peerInfo.listenAddrs[0] != TcpAutoAddress
+    check switch.addressManager.boundAddrs.len == 1
+    check switch.addressManager.boundAddrs[0] != TcpAutoAddress
 
     # Announced set wins regardless of wildcard-resolver or other mappers.
     check switch.peerInfo.addrs == @[announcedAddr]
+
+  asyncTest "closing a batch publishes a deferred address change":
+    let switch = makeStandardSwitch(TcpAutoAddress)
+    await switch.start()
+    defer:
+      await switch.stop()
+
+    let extra = ma("/ip4/127.0.0.1/tcp/9999")
+    switch.addressManager.setBoundAddrs(switch.addressManager.boundAddrs & @[extra])
+    switch.addressManager.beginBatch()
+    switch.addressManager.beginBatch()
+    await stepsAsync(3)
+    check extra notin switch.peerInfo.addrs
+    discard await switch.addressManager.endBatchAndRefresh()
+    await stepsAsync(3)
+    check extra notin switch.peerInfo.addrs
+    discard await switch.addressManager.endBatchAndRefresh()
+    checkUntilTimeout:
+      extra in switch.peerInfo.addrs
+
+  asyncTest "closing a batch publishes an interrupted address refresh":
+    let switch = makeStandardSwitch(TcpAutoAddress)
+    await switch.start()
+    defer:
+      await switch.stop()
+
+    let
+      extra = ma("/ip4/127.0.0.1/tcp/9998")
+      entered = newAsyncEvent()
+      gate = Future[void].Raising([CancelledError]).init("mapper gate")
+    let mapper: AddressMapper = proc(
+        input: seq[MultiAddress]
+    ): Future[seq[MultiAddress]] {.async: (raises: [CancelledError]).} =
+      entered.fire()
+      await gate
+      input & @[extra]
+
+    switch.addressManager.addMapper(mapper, AddrSource.PortMapped)
+    await entered.wait()
+    switch.addressManager.beginBatch()
+    gate.complete()
+    await stepsAsync(3)
+    check extra notin switch.peerInfo.addrs
+    discard await switch.addressManager.endBatchAndRefresh()
+    checkUntilTimeout:
+      extra in switch.peerInfo.addrs
 
   test "withUndialableAddresses and withAgentVersion reach the built switch":
     let switch = makeStandardSwitchBuilder(TcpAutoAddress)
@@ -1352,8 +1433,8 @@ suite "Switch :: IdentifyPusher Service":
 
     # switch2 starts listening on new address
     let extra = ma("/ip4/127.0.0.1/tcp/999")
-    switch2.peerInfo.listenAddrs.add(extra)
-    await switch2.peerInfo.update()
+    switch2.addressManager.setBoundAddrs(switch2.addressManager.boundAddrs & @[extra])
+    await switch2.refreshAddresses()
 
     # switch1 should receive new address
     checkUntilTimeout:

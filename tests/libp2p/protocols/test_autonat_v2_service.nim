@@ -193,7 +193,7 @@ suite "AutonatV2 Service":
     checkUntilTimeout:
       client.dials >= previousDials + 3 * switch.addressManager.candidates().len
 
-    await switch.peerInfo.update()
+    await switch.refreshAddresses()
     check:
       service.networkReachability == Reachable
       publicAddr in switch.addressManager.confirmedAddrs()
