@@ -733,11 +733,12 @@ proc endBatchAndRefresh*(
   dec self.batchDepth
   if self.batching or self.shuttingDown:
     return AddressResolution(revision: self.revision, stale: true)
-  let resolution = await self.resolve()
-  if self.started and not self.shuttingDown and not self.batching and
-      not self.onAddressChange.isNil():
-    self.onAddressChange()
-  return resolution
+  try:
+    return await self.resolve()
+  finally:
+    if self.started and not self.shuttingDown and not self.batching and
+        not self.onAddressChange.isNil():
+      self.onAddressChange()
 
 func identifyGuesses(self: AddressManager): seq[MultiAddress] =
   ## Listen addresses with the most observed IP, and the most observed proto/ports.

@@ -88,6 +88,32 @@ suite "Explicit address resolution":
       resolution.addrs == @[ma("/ip4/127.0.0.1/tcp/2"), ma("/ip4/1.2.3.4/tcp/4")]
       service.calls == 1
 
+  asyncTest "cancelling a batch refresh signals an address change":
+    let manager = AddressManager.new()
+    startAndDeferStop(manager)
+    let gate = newAsyncEvent()
+    let entered = newAsyncEvent()
+    var notifications = 0
+    manager.onAddressChange = proc() =
+      inc notifications
+    manager.beginBatch()
+    manager.setBoundAddrs(@[ma("/ip4/127.0.0.1/tcp/1")])
+    manager.addMapper(
+      proc(input: seq[MultiAddress]): Future[seq[MultiAddress]] {.
+          async: (raises: [CancelledError]).} =
+        entered.fire()
+        await gate.wait()
+        input,
+      AddrSource.Upnp,
+    )
+    let pending = manager.endBatchAndRefresh()
+    await entered.wait()
+    check notifications == 0
+    await pending.cancelAndWait()
+    check:
+      not manager.batching
+      notifications == 1
+
   asyncTest "input changes discard suspended passes without derived state":
     let manager = AddressManager.new()
     startAndDeferStop(manager)
