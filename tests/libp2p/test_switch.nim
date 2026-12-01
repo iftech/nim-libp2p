@@ -1294,10 +1294,9 @@ suite "Switch":
     switch.addressManager.setBoundAddrs(switch.addressManager.boundAddrs & @[extra])
     switch.addressManager.beginBatch()
     switch.addressManager.beginBatch()
-    await stepsAsync(3)
+    await switch.addressRefreshFut
     check extra notin switch.peerInfo.addrs
     discard await switch.addressManager.endBatchAndRefresh()
-    await stepsAsync(3)
     check extra notin switch.peerInfo.addrs
     discard await switch.addressManager.endBatchAndRefresh()
     checkUntilTimeout:
@@ -1324,7 +1323,7 @@ suite "Switch":
     await entered.wait()
     switch.addressManager.beginBatch()
     gate.complete()
-    await stepsAsync(3)
+    await switch.addressRefreshFut
     check extra notin switch.peerInfo.addrs
     discard await switch.addressManager.endBatchAndRefresh()
     checkUntilTimeout:
