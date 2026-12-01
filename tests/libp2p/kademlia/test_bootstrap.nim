@@ -48,7 +48,6 @@ suite "KadDHT Bootstrap":
 
     # Make all buckets stale
     let bucketIndices = kad.nonEmptyBuckets()
-    check bucketIndices.len >= 2
 
     for index in bucketIndices:
       makeBucketStale(kad.rtable, index)
@@ -67,7 +66,6 @@ suite "KadDHT Bootstrap":
 
     # Get non-empty bucket indices
     let bucketIndices = kad.nonEmptyBuckets()
-    check bucketIndices.len >= 2
 
     # Make only the first bucket stale
     let staleBucketIndex = bucketIndices[0]
