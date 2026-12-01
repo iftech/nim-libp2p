@@ -628,7 +628,7 @@ suite "Mplex":
           try:
             discard await s.readOnce(addr buf[0], buf.len)
           except CancelledError, LPStreamError:
-            discard
+            raiseAssert(getCurrentExceptionMsg())
         of 1:
           # reads nothing while a 1024-byte frame is queued
           await gate

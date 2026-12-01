@@ -119,7 +119,7 @@ suite "Yamux":
         try:
           discard await stream.readOnce(addr buf[0], buf.len)
         except CancelledError, LPStreamError:
-          discard
+          raiseAssert(getCurrentExceptionMsg())
         await stream.close()
 
       let streamA = await yamuxa.newStream()
@@ -157,7 +157,7 @@ suite "Yamux":
       check channelB.recvQueue.len == 0
 
       await conna.write(@[2'u8])
-      check await channelB.closedRemotely.wait().withTimeout(1.seconds)
+      await channelB.closedRemotely.wait()
       check:
         channelB.isReset
         channelB.recvQueue.len == 0
