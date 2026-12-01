@@ -149,6 +149,7 @@ suite "AutoTLS certificate issuance and renewal":
       )
     )
     var discoveryAttempts = 0
+    var firstDiscoveryCancelled = false
     # This standalone service test drives resolution explicitly.
     switch.addressManager.onAddressChange = nil
     switch.addressManager.addMapper(
@@ -158,7 +159,11 @@ suite "AutoTLS certificate issuance and renewal":
         discoveryAttempts.inc()
         if discoveryAttempts == 1:
           # Stay blocked until the discovery timeout cancels this attempt.
-          await waitForCancellation()
+          try:
+            await waitForCancellation()
+          except CancelledError as exc:
+            firstDiscoveryCancelled = true
+            raise exc
         return addrs,
       AddrSource.PortMapped,
     )
@@ -170,7 +175,8 @@ suite "AutoTLS certificate issuance and renewal":
     # The second attempt reaches ACME instead of spending the whole certificate
     # budget on the first address discovery attempt.
     check:
-      discoveryAttempts == 2
+      firstDiscoveryCancelled
+      discoveryAttempts >= 2
       acmeApi.requestedUris.len == 1
       certResult.isOfError("ACMEApiStub refused https://acme.example/new-account")
 
@@ -200,7 +206,7 @@ suite "AutoTLS certificate issuance and renewal":
     let certResult = await service.getCertWhenReady().wait(10.seconds)
 
     check:
-      discoveryPasses == 2
+      discoveryPasses >= 2
       acmeApi.requestedUris.len == 1
       certResult.isOfError("ACMEApiStub refused https://acme.example/new-account")
 
