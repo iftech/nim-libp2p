@@ -15,4 +15,3 @@ type
   AddressMapper* = proc(listenAddrs: seq[MultiAddress]): Future[seq[MultiAddress]] {.
     gcsafe, async: (raises: [CancelledError])
   .}
-
