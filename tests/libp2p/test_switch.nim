@@ -1234,7 +1234,8 @@ suite "Switch":
   asyncTest "stopping during protocol startup fails startup":
     let switch = makeStandardSwitch()
     let protocol = BlockingStartProto(
-      entered: newAsyncEvent(), gate: newFuture[void]("test.protocolStartGate")
+      entered: newAsyncEvent(),
+      gate: Future[void].Raising([CancelledError]).init("test.protocolStartGate"),
     )
     protocol.codec = TestCodec
     protocol.handler = proc(
