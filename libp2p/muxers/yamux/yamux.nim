@@ -739,7 +739,12 @@ method handle*(m: Yamux) {.async: (raises: []).} =
             var buffer = newSeqUninit[byte](header.length)
             await m.connection.readExactly(addr buffer[0], int(header.length))
             trace "Yamux data frame received", messageSize = buffer.len
-            await channel.gotDataFromRemote(move(buffer))
+            if not channel.handlerFut.isNil() and channel.handlerFut.finished():
+              # The handler may have returned while we awaited the frame body.
+              channel.recvWindow -= buffer.len
+              await channel.reset(isLocal = true, forceRst = true)
+            else:
+              await channel.gotDataFromRemote(move(buffer))
 
         if MsgFlags.Fin in header.flags:
           trace "Remote closed channel"
