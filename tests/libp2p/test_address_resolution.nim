@@ -99,8 +99,9 @@ suite "Explicit address resolution":
     manager.beginBatch()
     manager.setBoundAddrs(@[ma("/ip4/127.0.0.1/tcp/1")])
     manager.addMapper(
-      proc(input: seq[MultiAddress]): Future[seq[MultiAddress]] {.
-          async: (raises: [CancelledError]).} =
+      proc(
+          input: seq[MultiAddress]
+      ): Future[seq[MultiAddress]] {.async: (raises: [CancelledError]).} =
         entered.fire()
         await gate.wait()
         input,
