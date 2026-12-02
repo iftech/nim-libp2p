@@ -336,9 +336,7 @@ func mostObservedProtosAndPorts*(self: AddressManager): seq[MultiAddress] =
 func observationOutput(self: AddressManager): ObservationOutput =
   let winners = self.mostObservedIps()
   ObservationOutput(
-    ip4: winners.ip4,
-    ip6: winners.ip6,
-    addresses: self.mostObservedProtosAndPorts(),
+    ip4: winners.ip4, ip6: winners.ip6, addresses: self.mostObservedProtosAndPorts()
   )
 
 func externalAddrFor(listenAddr: MultiAddress, winners: ObservedWinners): MultiAddress =
