@@ -5,6 +5,7 @@ import lint
 import tools/chronicles_linter
 import tools/log_payload_linter
 import tools/check_until_timeout_linter
+import tools/completed_cancel_linter
 import tools/peer_id_random_linter
 import tools/license_linter
 import tools/todo_linter
@@ -42,6 +43,9 @@ runLint:
 
   step "Check polling assertions":
     check checkUntilTimeout:
+
+  step "Check future cancellation":
+    check completedCancel:
       severity = hint
 
   step "Check license headers":
