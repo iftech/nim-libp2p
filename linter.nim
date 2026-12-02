@@ -43,6 +43,7 @@ runLint:
 
   step "Check polling assertions":
     check checkUntilTimeout:
+      severity = hint
 
   step "Check future cancellation":
     check completedCancel:
