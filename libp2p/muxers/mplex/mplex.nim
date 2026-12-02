@@ -142,6 +142,9 @@ proc handleStream(m: Mplex, chann: LPChannel) {.async: (raises: []).} =
   doAssert(chann.closed, "connection not closed by handler!")
   if chann.pushing:
     await chann.reset()
+  else:
+    # Nobody will read the data the handler left behind.
+    chann.dropBuffered()
 
 method handle*(m: Mplex) {.async: (raises: []).} =
   trace "Mplex handler started", muxer = m

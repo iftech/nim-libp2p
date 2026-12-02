@@ -525,7 +525,8 @@ proc decode*(
   if size > 0x7FFF_FFFF'u64:
     return err(ErrDecodeError)
 
-  let hash = CodeHashes.getOrDefault(MultiCodec(code))
+  let codec = toMultiCodec(code)
+  let hash = CodeHashes.getOrDefault(codec)
   if isNil(hash.coder):
     return err(ErrDecodeError)
 
@@ -535,9 +536,8 @@ proc decode*(
   if not vb.isEnough(int(size)):
     return err(ErrDecodeError)
 
-  mhash = ?MultiHash.init(
-    MultiCodec(code), vb.buffer.toOpenArray(vb.offset, vb.offset + int(size) - 1)
-  )
+  mhash =
+    ?MultiHash.init(codec, vb.buffer.toOpenArray(vb.offset, vb.offset + int(size) - 1))
   ok(vb.offset + int(size))
 
 proc validate*(mhtype: typedesc[MultiHash], data: openArray[byte]): bool =
@@ -558,7 +558,7 @@ proc validate*(mhtype: typedesc[MultiHash], data: openArray[byte]): bool =
   offset += length
   if size > 0x7FFF_FFFF'u64:
     return false
-  let hash = CodeHashes.getOrDefault(cast[MultiCodec](code))
+  let hash = CodeHashes.getOrDefault(toMultiCodec(code))
   if isNil(hash.coder):
     return false
   if (hash.size != 0) and (hash.size != int(size)):
