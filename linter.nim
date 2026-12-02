@@ -4,6 +4,7 @@
 import lint
 import tools/chronicles_linter
 import tools/log_payload_linter
+import tools/check_until_timeout_linter
 import tools/completed_cancel_linter
 import tools/peer_id_random_linter
 import tools/license_linter
@@ -39,6 +40,10 @@ runLint:
           "msg", "message", "buffer", "record", "reply", "response", "rpcMsg", "data",
           "encoded", "certificate", "ticket", "key",
         ]
+
+  step "Check polling assertions":
+    check checkUntilTimeout:
+      severity = hint
 
   step "Check future cancellation":
     check completedCancel:
