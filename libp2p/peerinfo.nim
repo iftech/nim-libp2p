@@ -18,7 +18,9 @@ import
   utils/lock,
   utils/shortlog
 
-export address_types, peerid, multiaddress, crypto, routing_record, peeraddrpolicy, errors, results
+export
+  address_types, peerid, multiaddress, crypto, routing_record, peeraddrpolicy, errors,
+  results
 
 logScope:
   topics = "libp2p peer-info"

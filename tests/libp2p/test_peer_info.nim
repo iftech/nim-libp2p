@@ -85,6 +85,26 @@ suite "PeerInfo":
       peerInfo.addressRevision == 4
       peerInfo.signedPeerRecord == record
 
+  test "Signing failure preserves the published address snapshot":
+    let peerInfo = PeerInfo.new(PrivateKey.random(Ed25519, rng()).get())
+    let first = @[ma("/ip4/1.2.3.4/tcp/1")]
+    let second = @[ma("/ip4/5.6.7.8/tcp/2")]
+    check peerInfo.publishAddresses(AddressResolution(revision: 1, addrs: first)).get()
+    let record = peerInfo.signedPeerRecord
+    let revision = peerInfo.addressRevision
+    var calls = 0
+    proc observer(p: PeerInfo) {.gcsafe, raises: [].} =
+      inc calls
+
+    peerInfo.addObserver(observer)
+    peerInfo.privateKey = PrivateKey(scheme: ECDSA)
+    check peerInfo.publishAddresses(AddressResolution(revision: 2, addrs: second)).isErr
+    check:
+      peerInfo.addrs == first
+      peerInfo.signedPeerRecord == record
+      peerInfo.addressRevision == revision
+      calls == 0
+
   test "Empty initial publication creates a signed record":
     let peerInfo = PeerInfo.new(PrivateKey.random(Ed25519, rng()).get())
     check not peerInfo.publishAddresses(AddressResolution(revision: 1)).get()
