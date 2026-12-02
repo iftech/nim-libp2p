@@ -73,6 +73,7 @@ type
       ## Serializes address resolution and publication with the initial startup publication.
     addressRefreshFut: Future[void]
     addressRefreshRequested: bool
+    startingAddresses: bool
     started: bool
     stopping: bool
     services*: seq[Service]
@@ -442,14 +443,14 @@ proc refreshAddresses(
   if s.addressRefreshLock.isNil():
     return # The manager has not been started yet.
   withLock s.addressRefreshLock:
-    if s.stopping or not s.addressManager.isRunning or s.addressManager.batching:
+    if s.stopping or not s.addressManager.isRunning or s.startingAddresses:
       return
     if onlyDirty and s.peerInfo.addressRevision >= s.addressManager.revision:
       return
     while not s.stopping and s.addressManager.isRunning:
       s.addressRefreshRequested = false
       let resolution = await s.addressManager.resolve()
-      if s.stopping or not s.addressManager.isRunning or s.addressManager.batching:
+      if s.stopping or not s.addressManager.isRunning or s.startingAddresses:
         return
       if resolution.stale:
         continue
@@ -560,10 +561,8 @@ proc start*(s: Switch) {.async: (raises: [CancelledError, LPError]).} =
   doAssert not s.addressManager.isNil(), MissingAddressManager
   if s.addressRefreshLock.isNil():
     s.addressRefreshLock = newAsyncLock()
-  s.addressManager.beginBatch()
-  s.addressManager.onAddressChange = proc() =
-    s.requestAddressRefresh()
-  s.addressManager.start()
+  s.startingAddresses = true
+  s.addressManager.start(deferReachability = true)
 
   # start services and transports without await to prevent any
   # issues when one needs another to start first.
@@ -601,13 +600,19 @@ proc start*(s: Switch) {.async: (raises: [CancelledError, LPError]).} =
       if s.stopping or s.addressManager.shuttingDown:
         raise newException(LPError, "switch stopped during startup")
       s.addressManager.setBoundAddrs(boundAddrs)
-      var initial = await s.addressManager.endBatchAndRefresh()
+      var initial = await s.addressManager.resolve()
       while initial.stale:
         if s.stopping or s.addressManager.shuttingDown:
           raise newException(LPError, "switch stopped during startup")
         initial = await s.addressManager.resolve()
       discard s.peerInfo.publishAddresses(initial).valueOr:
         raise newException(LPError, "initial address publication failed: " & $error)
+      s.addressManager.onAddressChange = proc() =
+        s.requestAddressRefresh()
+      s.startingAddresses = false
+      s.addressManager.enableReachabilityNotifications()
+      if s.peerInfo.addressRevision < s.addressManager.revision:
+        s.requestAddressRefresh()
     # Protocol startup may immediately publish records using PeerInfo.
     await s.ms.start()
     if s.stopping or s.addressManager.shuttingDown:
@@ -627,6 +632,7 @@ proc start*(s: Switch) {.async: (raises: [CancelledError, LPError]).} =
       await noCancel s.stop()
     raise e
   finally:
+    s.startingAddresses = false
     s.startFuts = @[]
 
   s.peerStore.startAddressPruning()

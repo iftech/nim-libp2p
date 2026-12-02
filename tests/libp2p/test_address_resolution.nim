@@ -66,75 +66,6 @@ suite "Explicit address resolution":
   teardown:
     checkTrackers()
 
-  asyncTest "shutdown clears an interrupted batch before restart":
-    let manager = AddressManager.new()
-    manager.start()
-    manager.beginBatch()
-    manager.beginBatch()
-    manager.beginShutdown()
-    check not manager.batching
-    check (await manager.endBatchAndRefresh()).stale
-    manager.stop()
-
-    var changes = 0
-    manager.onAddressChange = proc() =
-      inc changes
-    manager.start()
-    check not manager.batching
-    let before = changes
-    manager.setListenAddrs(@[ma("/ip4/127.0.0.1/tcp/1")])
-    check changes == before + 1
-    manager.stop()
-
-  asyncTest "nested batches resolve once and setters only invalidate":
-    let manager = AddressManager.new()
-    startAndDeferStop(manager)
-    let service = mappingService(ma("/ip4/1.2.3.4/tcp/4"))
-    let revision = manager.revision
-    manager.beginBatch()
-    manager.beginBatch()
-    manager.setListenAddrs(@[ma("/ip4/127.0.0.1/tcp/1")])
-    manager.setBoundAddrs(@[ma("/ip4/127.0.0.1/tcp/2")])
-    manager.addMapper(service.mapper, AddrSource.Upnp)
-    check:
-      service.calls == 0
-      manager.revision == revision + 3
-    check (await manager.endBatchAndRefresh()).stale
-    check service.calls == 0
-    let resolution = await manager.endBatchAndRefresh()
-    check:
-      not resolution.stale
-      resolution.revision == manager.revision
-      resolution.addrs == @[ma("/ip4/127.0.0.1/tcp/2"), ma("/ip4/1.2.3.4/tcp/4")]
-      service.calls == 1
-
-  asyncTest "cancelling a batch refresh signals an address change":
-    let manager = AddressManager.new()
-    startAndDeferStop(manager)
-    let gate = newAsyncEvent()
-    let entered = newAsyncEvent()
-    var notifications = 0
-    manager.onAddressChange = proc() =
-      inc notifications
-    manager.beginBatch()
-    manager.setBoundAddrs(@[ma("/ip4/127.0.0.1/tcp/1")])
-    manager.addMapper(
-      proc(
-          input: seq[MultiAddress]
-      ): Future[seq[MultiAddress]] {.async: (raises: [CancelledError]).} =
-        entered.fire()
-        await gate.wait()
-        input,
-      AddrSource.Upnp,
-    )
-    let pending = manager.endBatchAndRefresh()
-    await entered.wait()
-    check notifications == 0
-    await pending.cancelAndWait()
-    check:
-      not manager.batching
-      notifications == 1
-
   asyncTest "input changes discard suspended passes without derived state":
     let manager = AddressManager.new()
     startAndDeferStop(manager)
@@ -372,21 +303,22 @@ suite "Explicit address resolution":
       for candidate in manager.candidates():
         check candidate.address != mappedAddr
 
-  asyncTest "unpublished batch resolution defers reachability notifications":
+  asyncTest "startup resolution defers reachability notifications":
     let manager = AddressManager.new()
-    startAndDeferStop(manager)
+    manager.start(deferReachability = true)
+    defer:
+      manager.stop()
     var notifications: int
     manager.onReachabilityChange = proc(
         value: NetworkReachability
     ) {.async: (raises: [CancelledError]).} =
       inc notifications
-    manager.beginBatch()
     let address = ma("/ip4/8.8.8.8/tcp/8")
     manager.add(address, AddrSource.Listen)
     manager.update(address, AddrState.Confirmed)
     check not (await manager.resolve()).stale
     check notifications == 0
-    check not (await manager.endBatchAndRefresh()).stale
+    manager.enableReachabilityNotifications()
     check notifications == 1
 
   asyncTest "a queued refresh does not repeat a completed stale-result retry":

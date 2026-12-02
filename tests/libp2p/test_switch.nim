@@ -1300,51 +1300,6 @@ suite "Switch":
     # Announced set wins regardless of wildcard-resolver or other mappers.
     check switch.peerInfo.addrs == @[announcedAddr]
 
-  asyncTest "closing a batch publishes a deferred address change":
-    let switch = makeStandardSwitch(TcpAutoAddress)
-    await switch.start()
-    defer:
-      await switch.stop()
-
-    let extra = ma("/ip4/127.0.0.1/tcp/9999")
-    switch.addressManager.setBoundAddrs(switch.addressManager.boundAddrs & @[extra])
-    switch.addressManager.beginBatch()
-    switch.addressManager.beginBatch()
-    await switch.addressRefreshFut
-    check extra notin switch.peerInfo.addrs
-    discard await switch.addressManager.endBatchAndRefresh()
-    check extra notin switch.peerInfo.addrs
-    discard await switch.addressManager.endBatchAndRefresh()
-    checkUntilTimeout:
-      extra in switch.peerInfo.addrs
-
-  asyncTest "closing a batch publishes an interrupted address refresh":
-    let switch = makeStandardSwitch(TcpAutoAddress)
-    await switch.start()
-    defer:
-      await switch.stop()
-
-    let
-      extra = ma("/ip4/127.0.0.1/tcp/9998")
-      entered = newAsyncEvent()
-      gate = Future[void].Raising([CancelledError]).init("mapper gate")
-    let mapper: AddressMapper = proc(
-        input: seq[MultiAddress]
-    ): Future[seq[MultiAddress]] {.async: (raises: [CancelledError]).} =
-      entered.fire()
-      await gate
-      input & @[extra]
-
-    switch.addressManager.addMapper(mapper, AddrSource.PortMapped)
-    await entered.wait()
-    switch.addressManager.beginBatch()
-    gate.complete()
-    await switch.addressRefreshFut
-    check extra notin switch.peerInfo.addrs
-    discard await switch.addressManager.endBatchAndRefresh()
-    checkUntilTimeout:
-      extra in switch.peerInfo.addrs
-
   test "withUndialableAddresses and withAgentVersion reach the built switch":
     let switch = makeStandardSwitchBuilder(TcpAutoAddress)
       .withUndialableAddresses()

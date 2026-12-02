@@ -111,7 +111,7 @@ type
     revision: uint64
     inputRevision: uint64
     shuttingDown: bool
-    batchDepth: int
+    deferReachability: bool
     resolutionLock: AsyncLock
     onAddressChange: AddressChangeHandler
     networkInterfaceProvider: NetworkInterfaceProvider
@@ -133,8 +133,7 @@ type
 
 proc invalidateState(self: AddressManager) =
   inc self.revision
-  if self.started and not self.shuttingDown and self.batchDepth == 0 and
-      not self.onAddressChange.isNil():
+  if self.started and not self.shuttingDown and not self.onAddressChange.isNil():
     self.onAddressChange()
 
 proc invalidate*(self: AddressManager) =
@@ -147,9 +146,6 @@ func isRunning*(self: AddressManager): bool =
 
 func revision*(self: AddressManager): uint64 =
   self.revision
-
-func batching*(self: AddressManager): bool =
-  self.batchDepth > 0
 
 func shuttingDown*(self: AddressManager): bool =
   self.shuttingDown
@@ -194,10 +190,6 @@ func onAddressChange*(self: AddressManager): AddressChangeHandler =
 proc `onAddressChange=`*(self: AddressManager, handler: AddressChangeHandler) =
   ## A synchronous signal for Switch to enqueue work; suppressed inside batches.
   self.onAddressChange = handler
-
-proc beginBatch*(self: AddressManager) =
-  ## Explicit resolve calls remain available, but no change notifications escape.
-  inc self.batchDepth
 
 method verify*(
     self: Verifier, address: MultiAddress
@@ -645,7 +637,7 @@ func announceSet(
   res
 
 proc notifyReachability(self: AddressManager) {.async: (raises: [CancelledError]).} =
-  if not self.started or self.shuttingDown or self.batching:
+  if not self.started or self.shuttingDown or self.deferReachability:
     return
   let
     currentReachability = self.reachability()
@@ -741,22 +733,10 @@ proc resolve*(
   res.stale = invalidated()
   res
 
-proc endBatchAndRefresh*(
-    self: AddressManager
-): Future[AddressResolution] {.async: (raises: [CancelledError]).} =
-  ## Only the outermost close resolves. Inner closes return a stale sentinel.
-  if self.shuttingDown:
-    return AddressResolution(revision: self.revision, stale: true)
-  doAssert self.batchDepth > 0, "endBatchAndRefresh without beginBatch"
-  dec self.batchDepth
-  if self.batching or self.shuttingDown:
-    return AddressResolution(revision: self.revision, stale: true)
-  try:
-    return await self.resolve()
-  finally:
-    if self.started and not self.shuttingDown and not self.batching and
-        not self.onAddressChange.isNil():
-      self.onAddressChange()
+proc enableReachabilityNotifications*(self: AddressManager) =
+  ## Publish the current reachability after the initial address snapshot.
+  self.deferReachability = false
+  self.notifyReachabilitySoon()
 
 func identifyGuesses(self: AddressManager): seq[MultiAddress] =
   ## Listen addresses with the most observed IP, and the most observed proto/ports.
@@ -913,11 +893,12 @@ proc `verifyInterval=`*(self: AddressManager, interval: Duration) =
   self.verifyInterval = max(interval, 1.milliseconds)
   self.restartHeartbeat()
 
-proc start*(self: AddressManager) =
+proc start*(self: AddressManager, deferReachability = false) =
   if self.started:
     return
   inc self.lifecycleId
   self.shuttingDown = false
+  self.deferReachability = deferReachability
   self.started = true
   self.hasBoundAddrs = false
   self.actualAddrs.setLen(0)
@@ -929,7 +910,7 @@ proc beginShutdown*(self: AddressManager) =
   if self.shuttingDown:
     return
   self.shuttingDown = true
-  self.batchDepth = 0
+  self.deferReachability = false
   inc self.lifecycleId
   self.invalidate()
   if not self.verifyFut.isNil():
@@ -942,7 +923,7 @@ proc beginShutdown*(self: AddressManager) =
 proc stop*(self: AddressManager) =
   self.beginShutdown()
   self.started = false
-  self.batchDepth = 0
+  self.deferReachability = false
   self.observations.setLen(0)
   self.candidates.clear()
   self.chainAddrs.clear()
