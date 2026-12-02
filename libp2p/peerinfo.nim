@@ -99,22 +99,27 @@ proc publishAddresses*(p: PeerInfo, resolution: AddressResolution): LPResult[boo
   ## Sign before replacing any state, so signing failure leaves a consistent snapshot.
   if resolution.stale or resolution.revision < p.addressRevision:
     return ok(false)
+
   let changed = p.addrs != resolution.addrs
   if not changed and p.hasAddressSnapshot:
     p.addressRevision = resolution.revision
     return ok(false)
-  var record = PeerRecord.init(p.peerId, resolution.addrs)
-  let previousSeqNo = p.signedPeerRecord.data.seqNo
-  if record.seqNo <= previousSeqNo:
-    if previousSeqNo == high(uint64):
-      return err(ErrSignedPeerRecordSeqNoExhausted)
+
+  let signed = block:
+    var record = PeerRecord.init(p.peerId, resolution.addrs)
+    let previousSeqNo = p.signedPeerRecord.data.seqNo
+    if record.seqNo <= previousSeqNo:
+      if previousSeqNo == high(uint64):
+        return err(ErrSignedPeerRecordSeqNoExhausted)
     record.seqNo = previousSeqNo + 1
-  let signed = SignedPeerRecord.init(p.privateKey, record).valueOr:
-    return err(error, ErrSigningPeerRecordFailed)
+    SignedPeerRecord.init(p.privateKey, record).valueOr:
+      return err(error, ErrSigningPeerRecordFailed)
+
   p.addrs = resolution.addrs
   p.signedPeerRecord = signed
   p.addressRevision = resolution.revision
   p.hasAddressSnapshot = true
+
   if changed:
     p.notifyObservers()
   ok(changed)
