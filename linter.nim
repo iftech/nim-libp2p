@@ -2,12 +2,13 @@
 # Copyright (c) Status Research & Development GmbH
 
 import lint
+import lint/checks
+
 import tools/chronicles_linter
 import tools/log_payload_linter
 import tools/check_until_timeout_linter
 import tools/completed_cancel_linter
 import tools/peer_id_random_linter
-import tools/license_linter
 import tools/todo_linter
 import tools/code_style_linter
 
@@ -51,12 +52,13 @@ runLint:
 
   step "Check license headers":
     ignoredPatterns = ["./examples/**/*", "./.nim_runtime/**/*"]
-    check licenseHeader:
+    check header:
       severity = error
       settings:
-        license = """# SPDX-License-Identifier: Apache-2.0 OR MIT
+        header = """# SPDX-License-Identifier: Apache-2.0 OR MIT
 # Copyright (c) Status Research & Development GmbH
 """
+        findingMsg = "missing or incorrect license header"
 
   step "Check TODO issue references":
     check todoWithIssue:
