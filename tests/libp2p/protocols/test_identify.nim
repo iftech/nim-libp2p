@@ -108,7 +108,9 @@ suite "Identify":
       msDial = MultistreamSelect.new()
 
       serverFut = transport1.start(maddr)
-      await remotePeerInfo.update()
+      discard remotePeerInfo
+        .publishAddresses(AddressResolution(revision: 1, addrs: maddr))
+        .get()
 
     asyncTeardown:
       await conn.close()
@@ -406,7 +408,7 @@ suite "Identify":
 
       let oldPeerId = switch2.peerInfo.peerId
       let wrongPeerInfo = PeerInfo.new(PrivateKey.random(rng()).get())
-      await wrongPeerInfo.update()
+      discard wrongPeerInfo.publishAddresses(AddressResolution(revision: 1)).get()
 
       await identifyPush2.push(wrongPeerInfo, stream)
 

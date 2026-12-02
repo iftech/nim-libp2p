@@ -600,16 +600,14 @@ proc buildSwitch(b: SwitchBuilder): LPResult[Switch] =
     )
 
   let peerInfo = ?PeerInfo.tryNew(
-    seckey,
-    b.addresses,
-    protoVersion = b.protoVersion,
-    agentVersion = b.agentVersion,
-    addressPolicy = b.addressPolicy,
-    announcedAddrs = b.announcedAddrs,
+    seckey, protoVersion = b.protoVersion, agentVersion = b.agentVersion
   )
 
   let addressManager =
     AddressManager.new(b.addressManagerConfig.get(AddressManagerConfig()))
+  addressManager.setListenAddrs(b.addresses)
+  addressManager.setAnnouncedAddrs(b.announcedAddrs)
+  addressManager.setAddressPolicy(b.addressPolicy)
   let identify = Identify.new(peerInfo, b.sendSignedPeerRecord, addressManager)
 
   var peerStore = block:

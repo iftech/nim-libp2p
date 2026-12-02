@@ -3,10 +3,9 @@
 
 {.used.}
 
-import std/sequtils
-import chronos
 import
   ../../libp2p/crypto/crypto,
+  ../../libp2p/address_types,
   ../../libp2p/multicodec,
   ../../libp2p/peerinfo,
   ../../libp2p/peerid,
@@ -42,7 +41,9 @@ suite "PeerInfo":
       multiAddresses = @[ma("/ip4/0.0.0.0/tcp/24"), ma("/ip4/0.0.0.0/tcp/25")]
       peerInfo = PeerInfo.new(seckey, multiAddresses)
 
-    waitFor(peerInfo.update())
+    discard peerInfo
+      .publishAddresses(AddressResolution(revision: 1, addrs: multiAddresses))
+      .get()
 
     let
       env = peerInfo.signedPeerRecord.envelope
@@ -169,246 +170,6 @@ suite "PeerInfo":
       not peerInfo.publishAddresses(AddressResolution(revision: 3, addrs: second)).get()
       peerInfo.signedPeerRecord == secondRecord
 
-  asyncTest "Public address mapping":
-    let
-      seckey = PrivateKey.random(ECDSA, rng()).get()
-      multiAddresses = @[ma("/ip4/0.0.0.0/tcp/24"), ma("/ip4/0.0.0.0/tcp/25")]
-      multiAddresses2 = @[ma("/ip4/8.8.8.8/tcp/33")]
-
-    proc addressMapper(
-        input: seq[MultiAddress]
-    ): Future[seq[MultiAddress]] {.async: (raises: [CancelledError]).} =
-      check input == multiAddresses
-      return multiAddresses2
-
-    var peerInfo =
-      PeerInfo.new(seckey, multiAddresses, addressMappers = @[addressMapper])
-    await peerInfo.update()
-    check peerInfo.addrs == multiAddresses2
-
-  asyncTest "Direct construction initializes the address-expansion lock":
-    let
-      privateKey = PrivateKey.random(ECDSA, rng()).get()
-      publicKey = privateKey.getPublicKey().get()
-      listenAddrs = @[ma("/ip4/0.0.0.0/tcp/24")]
-    var mapperCalls = 0
-
-    proc addressMapper(
-        input: seq[MultiAddress]
-    ): Future[seq[MultiAddress]] {.async: (raises: [CancelledError]).} =
-      inc mapperCalls
-      return input
-
-    let peerInfo = PeerInfo(
-      peerId: PeerId.init(publicKey).get(),
-      privateKey: privateKey,
-      publicKey: publicKey,
-      listenAddrs: listenAddrs,
-      addressMappers: @[addressMapper],
-    )
-
-    check (await peerInfo.expandAddrs()) == listenAddrs
-    await peerInfo.update()
-    check:
-      mapperCalls == 2
-      peerInfo.addrs == listenAddrs
-
-  asyncTest "Address mapper passes are serialized":
-    let
-      seckey = PrivateKey.random(ECDSA, rng()).get()
-      listenAddrs = @[ma("/ip4/0.0.0.0/tcp/24")]
-    var active, maxActive: int
-
-    proc addressMapper(
-        input: seq[MultiAddress]
-    ): Future[seq[MultiAddress]] {.async: (raises: [CancelledError]).} =
-      inc active
-      maxActive = max(maxActive, active)
-      defer:
-        dec active
-      await sleepAsync(10.milliseconds)
-      return input
-
-    let peerInfo = PeerInfo.new(seckey, listenAddrs, addressMappers = @[addressMapper])
-    await allFutures(peerInfo.expandAddrs(), peerInfo.expandAddrs(listenAddrs))
-    check maxActive == 1
-
-  asyncTest "address mapper removals are handled by an in-flight pass":
-    let
-      seckey = PrivateKey.random(ECDSA, rng()).get()
-      listenAddrs = @[ma("/ip4/0.0.0.0/tcp/24")]
-      mappedAddrs = @[ma("/ip4/8.8.8.8/tcp/33")]
-
-    block removeEarlierMapper:
-      let gate = Future[void].Raising([CancelledError]).init("address mapper gate")
-      var beforeCalls, slowCalls, otherCalls = 0
-
-      let before: AddressMapper = proc(
-          input: seq[MultiAddress]
-      ): Future[seq[MultiAddress]] {.async: (raises: [CancelledError]).} =
-        inc beforeCalls
-        mappedAddrs
-      let slow: AddressMapper = proc(
-          input: seq[MultiAddress]
-      ): Future[seq[MultiAddress]] {.async: (raises: [CancelledError]).} =
-        inc slowCalls
-        await gate
-        input
-      let other: AddressMapper = proc(
-          input: seq[MultiAddress]
-      ): Future[seq[MultiAddress]] {.async: (raises: [CancelledError]).} =
-        inc otherCalls
-        input
-      let peerInfo =
-        PeerInfo.new(seckey, listenAddrs, addressMappers = @[before, slow, other])
-
-      let pass = peerInfo.expandAddrs()
-      check:
-        beforeCalls == 1
-        slowCalls == 1
-        otherCalls == 0
-      peerInfo.addressMappers.keepItIf(it != before)
-      gate.complete()
-      let resolved = await pass
-
-      check:
-        beforeCalls == 1
-        slowCalls == 2
-        otherCalls == 1
-        resolved == listenAddrs
-
-    block removeLaterMapper:
-      let gate = Future[void].Raising([CancelledError]).init("address mapper gate")
-      var slowCalls, otherCalls = 0
-
-      let slow: AddressMapper = proc(
-          input: seq[MultiAddress]
-      ): Future[seq[MultiAddress]] {.async: (raises: [CancelledError]).} =
-        inc slowCalls
-        await gate
-        input
-      let other: AddressMapper = proc(
-          input: seq[MultiAddress]
-      ): Future[seq[MultiAddress]] {.async: (raises: [CancelledError]).} =
-        inc otherCalls
-        input
-      let peerInfo = PeerInfo.new(seckey, listenAddrs, addressMappers = @[slow, other])
-
-      let pass = peerInfo.expandAddrs()
-      check slowCalls == 1
-      peerInfo.addressMappers.keepItIf(it != other)
-      gate.complete()
-      discard await pass
-
-      check:
-        slowCalls == 1
-        otherCalls == 0
-
-    block removeInFlightMapper:
-      let gate = Future[void].Raising([CancelledError]).init("address mapper gate")
-      var mapperCalls = 0
-
-      let mapper: AddressMapper = proc(
-          input: seq[MultiAddress]
-      ): Future[seq[MultiAddress]] {.async: (raises: [CancelledError]).} =
-        inc mapperCalls
-        await gate
-        mappedAddrs
-      let peerInfo = PeerInfo.new(seckey, listenAddrs, addressMappers = @[mapper])
-
-      let pass = peerInfo.expandAddrs()
-      check mapperCalls == 1
-      peerInfo.addressMappers.keepItIf(it != mapper)
-      gate.complete()
-      let resolved = await pass
-
-      check:
-        mapperCalls == 1
-        resolved == listenAddrs
-
-  asyncTest "address mappers added in flight take effect on the next pass":
-    let
-      seckey = PrivateKey.random(ECDSA, rng()).get()
-      listenAddrs = @[ma("/ip4/0.0.0.0/tcp/24")]
-      mappedAddrs = @[ma("/ip4/8.8.8.8/tcp/33")]
-      gate = Future[void].Raising([CancelledError]).init("address mapper gate")
-    var slowCalls, addedCalls = 0
-
-    let slow: AddressMapper = proc(
-        input: seq[MultiAddress]
-    ): Future[seq[MultiAddress]] {.async: (raises: [CancelledError]).} =
-      inc slowCalls
-      await gate
-      input
-    let added: AddressMapper = proc(
-        input: seq[MultiAddress]
-    ): Future[seq[MultiAddress]] {.async: (raises: [CancelledError]).} =
-      inc addedCalls
-      mappedAddrs
-    let peerInfo = PeerInfo.new(seckey, listenAddrs, addressMappers = @[slow])
-
-    let pass = peerInfo.update()
-    check slowCalls == 1
-    peerInfo.addressMappers.add(added)
-    gate.complete()
-    await pass
-
-    check:
-      peerInfo.addrs == listenAddrs
-      slowCalls == 1
-      addedCalls == 0
-
-    await peerInfo.update()
-    check:
-      peerInfo.addrs == mappedAddrs
-      slowCalls == 2
-      addedCalls == 1
-
-  test "Announced addresses win over the mapper chain":
-    let
-      seckey = PrivateKey.random(ECDSA, rng()).get()
-      listenAddrs = @[ma("/ip4/0.0.0.0/tcp/24")]
-      mapperAddrs = @[ma("/ip4/8.8.8.8/tcp/33")]
-      announcedAddrs =
-        @[ma("/ip4/203.0.113.7/tcp/9000"), ma("/ip4/203.0.113.7/udp/9000/quic-v1")]
-
-    var mapperCalled = false
-    proc addressMapper(
-        input: seq[MultiAddress]
-    ): Future[seq[MultiAddress]] {.async: (raises: [CancelledError]).} =
-      mapperCalled = true
-      return mapperAddrs
-
-    let peerInfo = PeerInfo.new(
-      seckey,
-      listenAddrs,
-      addressMappers = @[addressMapper],
-      announcedAddrs = announcedAddrs,
-    )
-    waitFor peerInfo.update()
-
-    # announcedAddrs win, and the mapper chain still runs on the listen addrs
-    check:
-      peerInfo.addrs == announcedAddrs
-      mapperCalled == true
-
-  test "addressPolicy still filters announced addresses":
-    let
-      seckey = PrivateKey.random(ECDSA, rng()).get()
-      publicAddr = ma("/ip4/203.0.113.7/tcp/9000")
-      privateAddr = ma("/ip4/192.168.1.42/tcp/9000")
-      announcedAddrs = @[publicAddr, privateAddr]
-
-    proc onlyPublic(maddr: MultiAddress): bool {.gcsafe, raises: [].} =
-      maddr == publicAddr
-
-    let peerInfo = PeerInfo.new(
-      seckey, [], addressPolicy = onlyPublic, announcedAddrs = announcedAddrs
-    )
-    waitFor peerInfo.update()
-
-    check peerInfo.addrs == @[publicAddr]
-
   test "Observers fire on notifyObservers":
     let
       seckey = PrivateKey.random(ECDSA, rng()).get()
@@ -446,11 +207,11 @@ suite "PeerInfo":
       callsA == 2
       callsB == 3
 
-  test "Observers fire on update":
+  test "Observers fire only when published addresses change":
     let
       seckey = PrivateKey.random(ECDSA, rng()).get()
       multiAddresses = @[ma("/ip4/0.0.0.0/tcp/24")]
-      peerInfo = PeerInfo.new(seckey, multiAddresses)
+      peerInfo = PeerInfo.new(seckey)
 
     var
       calls: int
@@ -462,14 +223,20 @@ suite "PeerInfo":
 
     peerInfo.addObserver(obs)
 
-    # updated triggers observers initially
-    # (PeerInfo.new does not set up `.addrs` property initially)
-    waitFor peerInfo.update()
+    # A changed snapshot notifies after signing.
+    discard peerInfo
+      .publishAddresses(AddressResolution(revision: 1, addrs: multiAddresses))
+      .get()
     check:
       calls == 1
       seenAddrs == peerInfo.addrs
 
-    # update won't trigger observers since `.addrs` was not changed
-    waitFor peerInfo.update()
+    # An unchanged snapshot preserves the record and does not notify.
+    let recordBefore = peerInfo.signedPeerRecord
+    check not peerInfo
+      .publishAddresses(AddressResolution(revision: 2, addrs: multiAddresses))
+      .get()
     check:
       calls == 1
+      peerInfo.addressRevision == 2
+      peerInfo.signedPeerRecord == recordBefore

@@ -80,7 +80,7 @@ proc start(fixture: Fixture) {.async.} =
   fixture.switch.addressManager.addMapper(fixture.mapper, AddrSource.Upnp)
   # the service installs its own verifier on start
   fixture.switch.addressManager.verifier = fixture.verifier
-  await fixture.switch.peerInfo.update()
+  await fixture.switch.refreshAddresses()
 
 template startFixture(
     fixture: untyped, config: AutoModeConfig, mapped: seq[MultiAddress]
@@ -134,7 +134,7 @@ proc promote(fixture: Fixture, address: MultiAddress) {.async.} =
 
 proc loseMapper(fixture: Fixture) {.async.} =
   fixture.switch.addressManager.removeMapper(fixture.mapper)
-  await fixture.switch.peerInfo.update()
+  await fixture.switch.refreshAddresses()
 
 suite "Kad auto mode through AutoNAT v2":
   teardown:

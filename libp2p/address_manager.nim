@@ -2,7 +2,7 @@
 # Copyright (c) Status Research & Development GmbH
 
 ## The `AddressManager` owns the addresses a node announces: one candidate per
-## address, and the only `AddressMapper` the local `PeerInfo` runs. The wildcard
+## address, and the complete address mapper chain. The wildcard
 ## resolver, the NAT port mapper, AutoNAT, AutoRelay and the explicit announce
 ## list all feed it.
 
@@ -10,10 +10,17 @@
 
 import std/[sequtils, sets, tables]
 import chronos, chronos/transports/[osnet, ipnet]
-import multiaddress, multicodec, peerid, peerinfo, wire, utils/[future, heartbeat]
+import
+  multiaddress,
+  address_types,
+  multicodec,
+  peerid,
+  peeraddrpolicy,
+  wire,
+  utils/[future, heartbeat, lock]
 import protocols/connectivity/autonat/types
 
-export NetworkReachability
+export NetworkReachability, peeraddrpolicy, address_types
 
 logScope:
   topics = "libp2p address-manager"
@@ -30,6 +37,8 @@ const
     ## The runs a refuted guess stays out. A wrong refutation heals after them.
 
 type
+  AddressChangeHandler* = proc() {.gcsafe, raises: [].}
+
   NetworkInterfaceProvider* =
     proc(addrFamily: AddressFamily): seq[InterfaceAddress] {.gcsafe, raises: [].}
 
@@ -85,13 +94,26 @@ type
     group: string ## the observer's network; see `observerGroup`
     address: MultiAddress
 
+  ObservationOutput = object
+    ip4, ip6: Opt[MultiAddress]
+    addresses: seq[MultiAddress]
+
   AddressManager* = ref object of RootObj
     observations: seq[Observation]
     candidates: OrderedTable[MultiAddress, AddrCandidate]
     mappers: seq[SourcedMapper]
     chainAddrs: Table[MultiAddress, set[AddrSource]]
-    peerInfo: PeerInfo
-    addressMapper: AddressMapper
+    configuredAddrs: seq[MultiAddress]
+    actualAddrs: seq[MultiAddress]
+    explicitAddrs: seq[MultiAddress]
+    policy: PeerAddressPolicy
+    hasBoundAddrs: bool
+    revision: uint64
+    inputRevision: uint64
+    shuttingDown: bool
+    batchDepth: int
+    resolutionLock: AsyncLock
+    onAddressChange: AddressChangeHandler
     networkInterfaceProvider: NetworkInterfaceProvider
     verifier: Verifier
     verifyInterval: Duration
@@ -108,6 +130,74 @@ type
     minCount: int
     started: bool
     lifecycleId: uint64
+
+proc invalidateState(self: AddressManager) =
+  inc self.revision
+  if self.started and not self.shuttingDown and self.batchDepth == 0 and
+      not self.onAddressChange.isNil():
+    self.onAddressChange()
+
+proc invalidate*(self: AddressManager) =
+  ## Call when external mapper inputs change without a manager setter.
+  inc self.inputRevision
+  self.invalidateState()
+
+func isRunning*(self: AddressManager): bool =
+  self.started and not self.shuttingDown
+
+func revision*(self: AddressManager): uint64 =
+  self.revision
+
+func batching*(self: AddressManager): bool =
+  self.batchDepth > 0
+
+func shuttingDown*(self: AddressManager): bool =
+  self.shuttingDown
+
+func listenAddrs*(self: AddressManager): seq[MultiAddress] =
+  self.configuredAddrs
+
+func boundAddrs*(self: AddressManager): seq[MultiAddress] =
+  if self.hasBoundAddrs: self.actualAddrs else: self.configuredAddrs
+
+func announcedAddrs*(self: AddressManager): seq[MultiAddress] =
+  self.explicitAddrs
+
+proc setListenAddrs*(self: AddressManager, addrs: seq[MultiAddress]) =
+  if self.configuredAddrs == addrs:
+    return
+  self.configuredAddrs = addrs
+  self.invalidate()
+
+proc setBoundAddrs*(self: AddressManager, addrs: seq[MultiAddress]) =
+  let changed = self.boundAddrs != addrs
+  self.actualAddrs = addrs
+  self.hasBoundAddrs = true
+  if changed:
+    self.invalidate()
+
+proc setAnnouncedAddrs*(self: AddressManager, addrs: seq[MultiAddress]) =
+  if self.explicitAddrs == addrs:
+    return
+  self.explicitAddrs = addrs
+  self.invalidate()
+
+proc setAddressPolicy*(self: AddressManager, policy: PeerAddressPolicy) =
+  if self.policy == policy:
+    return
+  self.policy = policy
+  self.invalidate()
+
+func onAddressChange*(self: AddressManager): AddressChangeHandler =
+  self.onAddressChange
+
+proc `onAddressChange=`*(self: AddressManager, handler: AddressChangeHandler) =
+  ## A synchronous signal for Switch to enqueue work; suppressed inside batches.
+  self.onAddressChange = handler
+
+proc beginBatch*(self: AddressManager) =
+  ## Explicit resolve calls remain available, but no change notifications escape.
+  inc self.batchDepth
 
 method verify*(
     self: Verifier, address: MultiAddress
@@ -151,6 +241,8 @@ func observerGroup(observerAddr: MultiAddress): Opt[string] =
     else:
       Opt.some("ip6/" & $ip.address_v6[0 .. 6])
 
+func observationOutput(self: AddressManager): ObservationOutput
+
 proc addObservation*(
     self: AddressManager,
     observer: PeerId,
@@ -173,22 +265,25 @@ proc addObservation*(
   let group = observerGroup(observerAddr).valueOr:
     return false
 
+  let previousOutput = self.observationOutput()
   self.observations.keepItIf(it.observer != observer)
   if self.observations.len >= self.maxSize:
     self.observations.delete(0)
   self.observations.add(
     Observation(observer: observer, group: group, address: observedAddr)
   )
+  if self.observationOutput() != previousOutput:
+    self.invalidate()
   true
 
 proc forgetObserver*(
     self: AddressManager, observer: PeerId
 ) {.async: (raises: [CancelledError]).} =
   ## Drops the report of a peer which disconnected: only connected observers vote.
-  let previousLen = self.observations.len
+  let previousOutput = self.observationOutput()
   self.observations.keepItIf(it.observer != observer)
-  if self.observations.len != previousLen and not self.peerInfo.isNil():
-    await self.peerInfo.update()
+  if self.observationOutput() != previousOutput:
+    self.invalidate()
 
 func observedAddrs(self: AddressManager): seq[MultiAddress] =
   self.observations.mapIt(it.address)
@@ -237,6 +332,14 @@ func mostObservedProtosAndPorts*(self: AddressManager): seq[MultiAddress] =
   winners.ip6.ifValue(ip6):
     addresses.add(ip6)
   addresses
+
+func observationOutput(self: AddressManager): ObservationOutput =
+  let winners = self.mostObservedIps()
+  ObservationOutput(
+    ip4: winners.ip4,
+    ip6: winners.ip6,
+    addresses: self.mostObservedProtosAndPorts(),
+  )
 
 func externalAddrFor(listenAddr: MultiAddress, winners: ObservedWinners): MultiAddress =
   let
@@ -288,20 +391,28 @@ proc add*(
 ): bool {.discardable.} =
   ## Adds a candidate, or adds `source` to the producers of the one already under
   ## `address`, keeping the state a verifier assigned. True for a new candidate.
-  self.addSources(address, {source})
+  let previous = self.candidates.getOrDefault(address).sources
+  let isNew = self.addSources(address, {source})
+  if isNew or previous != self.candidates.getOrDefault(address).sources:
+    self.invalidateState()
+  return isNew
 
 proc update*(
     self: AddressManager, address: MultiAddress, state: AddrState
 ): bool {.discardable.} =
   if address notin self.candidates:
     return false
+  if self.candidates.getOrDefault(address).state == state:
+    return true
   self.candidates.mgetOrPut(address, AddrCandidate()).state = state
+  self.invalidateState()
   true
 
 proc remove*(self: AddressManager, address: MultiAddress): bool {.discardable.} =
   if address notin self.candidates:
     return false
   self.candidates.del(address)
+  self.invalidateState()
   true
 
 func candidates*(self: AddressManager): seq[AddrCandidate] =
@@ -343,24 +454,23 @@ proc `onReachabilityChange=`*(
 proc `deriveIdentifyCandidates=`*(self: AddressManager, enabled: bool) =
   ## Each verification run then turns the identify observations into `Identify` candidates.
   self.deriveIdentify = enabled
+  self.invalidateState()
 
 func isChainProduced(self: AddressManager, address: MultiAddress): bool =
   address in self.chainAddrs
 
 proc addMapper*(self: AddressManager, mapper: AddressMapper, source: AddrSource) =
-  ## Each address this mapper adds becomes a candidate of `source`. `stop` drops
-  ## every mapper: an owner registers its own again on `start`. A mapper added
-  ## during a resolution pass takes effect on the next pass, so its owner must
-  ## trigger a PeerInfo update when it needs the new mapping immediately.
+  ## Setters only invalidate resolution; the caller chooses when to resolve.
   if mapper.isNil():
     return
   self.mappers.add(SourcedMapper(mapper: mapper, source: source))
+  self.invalidate()
 
 proc removeMapper*(self: AddressManager, mapper: AddressMapper) =
+  let previousLen = self.mappers.len
   self.mappers.keepItIf(it.mapper != mapper)
-
-func hasMapper(self: AddressManager, mapper: AddressMapper): bool =
-  self.mappers.anyIt(it.mapper == mapper)
+  if previousLen != self.mappers.len:
+    self.invalidate()
 
 func mapperSources*(self: AddressManager): seq[AddrSource] =
   ## In the order the chain runs them.
@@ -371,6 +481,7 @@ proc `networkInterfaceProvider=`*(
 ) =
   ## A nil provider announces the wildcard listen addresses as they are.
   self.networkInterfaceProvider = provider
+  self.invalidate()
 
 func isLoopbackOrUp(networkInterface: NetworkInterface): bool =
   networkInterface.ifType == IfSoftwareLoopback or networkInterface.state == StatusUp
@@ -536,6 +647,8 @@ func announceSet(
   res
 
 proc notifyReachability(self: AddressManager) {.async: (raises: [CancelledError]).} =
+  if not self.started or self.shuttingDown or self.batching:
+    return
   let
     currentReachability = self.reachability()
     previousReachability = self.notifiedReachability
@@ -555,12 +668,14 @@ proc queueReachabilityNotification(self: AddressManager): Future[void].Raising([
   ## Each notification waits for its predecessor before observing the summary.
   ## Besides preserving notification order, this keeps handlers from overlapping.
   let previous = self.reachabilityNotifyTail
+  let lifecycleId = self.lifecycleId
 
   proc notify() {.async: (raises: []).} =
     try:
       if not previous.isNil():
         await previous
-      await self.notifyReachability()
+      if self.lifecycleId == lifecycleId:
+        await self.notifyReachability()
     except CancelledError:
       discard
 
@@ -572,85 +687,84 @@ proc queueReachabilityNotification(self: AddressManager): Future[void].Raising([
   current
 
 proc notifyReachabilitySoon(self: AddressManager) =
-  ## resolve can run under PeerInfo's mapper lock. A handler may update
-  ## PeerInfo and acquire that lock again, so the mapper must not await it.
+  ## A handler may request resolution, so never await it under the mapper lock.
   discard self.queueReachabilityNotification()
 
-func explicitAddrs(self: AddressManager): seq[MultiAddress] =
-  if self.peerInfo.isNil():
-    return @[]
-  self.peerInfo.announcedAddrs
-
-proc resolve(
-    self: AddressManager, inputAddrs: seq[MultiAddress]
-): Future[seq[MultiAddress]] {.async: (raises: [CancelledError]).} =
-  # An owner may remove a mapper while this pass is suspended in an await.
-  # Iterate a snapshot to avoid changing the sequence during iteration. If an
-  # already-applied mapper disappears, restart the snapshot without it so its
-  # output cannot flow through the rest of the chain. Additions take effect on
-  # the next pass.
+proc resolve*(
+    self: AddressManager
+): Future[AddressResolution] {.async: (raises: [CancelledError]).} =
+  ## Mapper side effects are serialized. Derived state commits only for current inputs.
   let
-    announced = self.explicitAddrs()
-    snapshot = self.mappers
+    revision = self.revision
+    inputRevision = self.inputRevision
     lifecycleId = self.lifecycleId
 
-  while true:
-    if not self.started or self.lifecycleId != lifecycleId:
-      return self.expandWildcards(inputAddrs)
+  template invalidated(): bool =
+    not self.started or self.shuttingDown or self.lifecycleId != lifecycleId or
+      self.inputRevision != inputRevision
+
+  var res: AddressResolution
+
+  withLock self.resolutionLock:
+    if invalidated():
+      return AddressResolution(revision: revision, stale: true)
+
+    let
+      inputAddrs = self.boundAddrs()
+      announced = self.explicitAddrs
+      snapshot = self.mappers
+      policy = self.policy
 
     var
       addrs = self.expandWildcards(inputAddrs)
       produced: Table[MultiAddress, set[AddrSource]]
-      applied: seq[AddressMapper]
-      restart = false
-
     for address in addrs:
       produced.mgetOrPut(address, {}).incl(AddrSource.Listen)
-
     for sourced in snapshot:
-      if not self.hasMapper(sourced.mapper):
-        continue
       let mapped = await sourced.mapper(addrs)
-      if not self.started or self.lifecycleId != lifecycleId:
-        return inputAddrs
-      applied.add(sourced.mapper)
-      if applied.anyIt(not self.hasMapper(it)):
-        restart = true
-        break
+      if invalidated():
+        return AddressResolution(revision: revision, stale: true)
       for address in mapped.filterIt(it notin addrs):
         produced.mgetOrPut(address, {}).incl(sourced.source)
       addrs = mapped
-
-    if restart:
-      continue
-
     for address in announced:
       produced.mgetOrPut(address, {}).incl(AddrSource.Announced)
-
+    if invalidated():
+      return AddressResolution(revision: revision, stale: true)
     self.track(produced, addrs & announced)
-    # a withdrawal changes the summary without a verdict: tell the observers now
-    self.notifyReachabilitySoon()
+    let resolved =
+      if announced.len > 0:
+        announced
+      else:
+        self.announceSet(addrs)
+    res = AddressResolution(revision: revision, addrs: policy.filterAddrs(resolved))
+  # Callbacks may request another resolution, so never invoke them under the lock.
+  self.notifyReachabilitySoon()
+  res.stale = invalidated()
+  res
 
-    # the operator picks what is announced; no mapper rewrites that choice
-    if announced.len > 0:
-      return announced
-
-    return self.announceSet(addrs)
-
-proc resolveMapper(self: AddressManager): AddressMapper =
-  ## Built here, not inside `new`: `new` is generic over its `typedesc`, so an
-  ## async closure in its body is re-expanded at every instantiation site and
-  ## fails in modules which lack the chronos internals.
-  proc(
-      listenAddrs: seq[MultiAddress]
-  ): Future[seq[MultiAddress]] {.async: (raises: [CancelledError]).} =
-    await self.resolve(listenAddrs)
+proc endBatchAndRefresh*(
+    self: AddressManager
+): Future[AddressResolution] {.async: (raises: [CancelledError]).} =
+  ## Only the outermost close resolves. Inner closes return a stale sentinel.
+  if self.shuttingDown:
+    return AddressResolution(revision: self.revision, stale: true)
+  doAssert self.batchDepth > 0, "endBatchAndRefresh without beginBatch"
+  dec self.batchDepth
+  if self.batching or self.shuttingDown:
+    return AddressResolution(revision: self.revision, stale: true)
+  try:
+    return await self.resolve()
+  finally:
+    if self.started and not self.shuttingDown and not self.batching and
+        not self.onAddressChange.isNil():
+      self.onAddressChange()
 
 func identifyGuesses(self: AddressManager): seq[MultiAddress] =
   ## Listen addresses with the most observed IP, and the most observed proto/ports.
   let winners = self.mostObservedIps()
   var guesses: seq[MultiAddress]
-  for listenAddr in self.peerInfo.listenAddrs:
+  for listenAddr in self.boundAddrs():
     let guessed = externalAddrFor(listenAddr, winners)
     if guessed != listenAddr:
       guesses.add(guessed)
@@ -660,7 +774,7 @@ func isRefuted(self: AddressManager, address: MultiAddress): bool =
   self.refutedGuesses.anyIt(it.address == address)
 
 proc addIdentifyCandidates(self: AddressManager) =
-  if not self.deriveIdentify or self.peerInfo.isNil():
+  if not self.deriveIdentify:
     return
   for guess in self.identifyGuesses().filterIt(not self.isRefuted(it)):
     self.add(guess, AddrSource.Identify)
@@ -674,7 +788,10 @@ proc rememberRefuted(self: AddressManager, address: MultiAddress) =
 proc expireRefuted(self: AddressManager) =
   for guess in self.refutedGuesses.mitems:
     guess.runsLeft.dec()
+  let previousLen = self.refutedGuesses.len
   self.refutedGuesses.keepItIf(it.runsLeft > 0)
+  if self.refutedGuesses.len != previousLen:
+    self.invalidateState()
 
 proc applyVerdict(self: AddressManager, address: MultiAddress, state: AddrState): bool =
   ## True when the state changed. One random peer decides a verdict; later runs heal it.
@@ -695,7 +812,7 @@ proc applyVerdict(self: AddressManager, address: MultiAddress, state: AddrState)
 
 proc allowedByPolicy(self: AddressManager, address: MultiAddress): bool =
   ## The policy gates the dial requests too: a banned address never reaches a verifier.
-  self.peerInfo.isNil() or self.peerInfo.addressPolicy.accepts(address)
+  self.policy.accepts(address)
 
 proc verifyEach(
     self: AddressManager, addresses: seq[MultiAddress]
@@ -716,6 +833,8 @@ proc verifyEach(
       unverified = addresses.len - verified,
       changed
 
+  let lifecycleId = self.lifecycleId
+  let verifier = self.verifier
   let deadline = Moment.now() + self.verifyTimeout
   for address in addresses:
     let left = deadline - Moment.now()
@@ -726,14 +845,16 @@ proc verifyEach(
     attempted.inc()
     let state =
       try:
-        await self.verifier.verify(address).wait(left)
+        await verifier.verify(address).wait(left)
       except AsyncTimeoutError:
         trace "Address verification timed out", address, timeout = self.verifyTimeout
         break
 
+    if not self.started or self.shuttingDown or self.lifecycleId != lifecycleId:
+      return changed
     verified.inc()
     state.ifValue(verdict):
-      if self.applyVerdict(address, verdict):
+      if self.started and not self.shuttingDown and self.applyVerdict(address, verdict):
         changed = true
       if verdict == AddrState.Confirmed:
         reachable.inc()
@@ -743,7 +864,7 @@ proc verifyEach(
   changed
 
 proc runVerifier(self: AddressManager) {.async: (raises: [CancelledError]).} =
-  if self.verifier.isNil():
+  if self.verifier.isNil() or self.shuttingDown:
     return
   self.expireRefuted()
   self.addIdentifyCandidates()
@@ -755,10 +876,7 @@ proc runVerifier(self: AddressManager) {.async: (raises: [CancelledError]).} =
   if addresses.len == 0:
     return
 
-  if not await self.verifyEach(addresses):
-    return
-  if not self.peerInfo.isNil():
-    await self.peerInfo.update()
+  discard await self.verifyEach(addresses)
 
 proc verifyCandidates(self: AddressManager) {.async: (raises: [CancelledError]).} =
   self.verifying = true
@@ -774,7 +892,7 @@ proc verifyHeartbeat(self: AddressManager) {.async: (raises: [CancelledError]).}
 
 proc restartHeartbeat(self: AddressManager) =
   ## A sleeping heartbeat holds its old wake-up time; the restart applies changes now.
-  if not self.started:
+  if not self.started or self.shuttingDown:
     return
   if not self.verifyFut.isNil():
     self.verifyFut.cancelSoon()
@@ -789,6 +907,7 @@ proc triggerVerification*(self: AddressManager) =
 proc `verifier=`*(self: AddressManager, verifier: Verifier) =
   ## The verifier is optional. Without one, every candidate stays `Unverified`.
   self.verifier = verifier
+  self.invalidateState()
   self.restartHeartbeat()
 
 proc `verifyInterval=`*(self: AddressManager, interval: Duration) =
@@ -796,43 +915,46 @@ proc `verifyInterval=`*(self: AddressManager, interval: Duration) =
   self.verifyInterval = max(interval, 1.milliseconds)
   self.restartHeartbeat()
 
-proc setPeerInfo*(self: AddressManager, peerInfo: PeerInfo) =
-  ## Installs the manager's mapper as the first one `peerInfo` runs. The caller
-  ## must run `peerInfo.update()` afterwards; Switch.start does so after all
-  ## services and transports have started.
-  inc self.lifecycleId
-  self.peerInfo = peerInfo
-  peerInfo.addressMappers.keepItIf(it != self.addressMapper)
-  peerInfo.addressMappers.insert(self.addressMapper, 0)
-
 proc start*(self: AddressManager) =
   if self.started:
     return
   inc self.lifecycleId
+  self.shuttingDown = false
   self.started = true
+  self.hasBoundAddrs = false
+  self.actualAddrs.setLen(0)
+  self.invalidate()
   self.verifyFut = self.verifyHeartbeat()
 
-proc stop*(self: AddressManager) =
+proc beginShutdown*(self: AddressManager) =
+  ## Invalidate work before service teardown, while leaving resource owners intact.
+  if self.shuttingDown:
+    return
+  self.shuttingDown = true
+  self.batchDepth = 0
   inc self.lifecycleId
-  self.started = false
+  self.invalidate()
   if not self.verifyFut.isNil():
     self.verifyFut.cancelSoon()
     self.verifyFut = nil
   self.reachabilityNotifyFuts.cancelSoon()
   self.reachabilityNotifyFuts.setLen(0)
   self.reachabilityNotifyTail = nil
+
+proc stop*(self: AddressManager) =
+  self.beginShutdown()
+  self.started = false
+  self.batchDepth = 0
   self.observations.setLen(0)
   self.candidates.clear()
   self.chainAddrs.clear()
   self.mappers.setLen(0)
   self.onReachabilityChange = nil
+  self.onAddressChange = nil
   self.notifiedReachability = NetworkReachability.Unknown
   self.refutedGuesses.setLen(0)
-
-  if self.peerInfo.isNil():
-    return
-  self.peerInfo.addressMappers.keepItIf(it != self.addressMapper)
-  self.peerInfo = nil
+  self.hasBoundAddrs = false
+  self.actualAddrs.setLen(0)
 
 func `$`*(self: AddressManager): string =
   let addresses = toSeq(self.candidates.keys)
@@ -844,10 +966,11 @@ proc new*(
   ## A threshold below one is raised to one: a minCount of zero would let a
   ## single peer decide the external address.
   let manager = T(
+    resolutionLock: newAsyncLock(),
+    policy: defaultAddressPolicy,
     maxSize: max(config.maxSize, 1),
     minCount: max(config.minCount, 1),
     verifyInterval: max(config.verifyInterval, 1.milliseconds),
     verifyTimeout: max(config.verifyTimeout, 1.milliseconds),
   )
-  manager.addressMapper = manager.resolveMapper()
   manager
