@@ -3,7 +3,7 @@
 
 {.used.}
 
-import std/sequtils
+import std/[importutils, sequtils]
 import chronos
 import
   ../../libp2p/
