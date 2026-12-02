@@ -7,6 +7,7 @@ import std/[algorithm, sequtils]
 import pkg/[chronos, chronicles]
 import ./results
 import
+  address_types,
   peerid,
   multiaddress,
   multicodec,
@@ -17,7 +18,9 @@ import
   utils/lock,
   utils/shortlog
 
-export peerid, multiaddress, crypto, routing_record, peeraddrpolicy, errors, results
+export
+  address_types, peerid, multiaddress, crypto, routing_record, peeraddrpolicy, errors,
+  results
 
 logScope:
   topics = "libp2p peer-info"
@@ -26,10 +29,6 @@ const p2pMultiCodec = multiCodec("p2p")
 
 type
   PeerInfoError* = object of LPError
-
-  AddressMapper* = proc(listenAddrs: seq[MultiAddress]): Future[seq[MultiAddress]] {.
-    gcsafe, async: (raises: [CancelledError])
-  .} ## A proc that resolves listen addresses into dialable addresses.
 
   PeerInfoObserver* = proc(p: PeerInfo) {.gcsafe, raises: [].}
     ## A callback type for observing changes in a `PeerInfo`'s resolved addresses.
