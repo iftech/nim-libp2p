@@ -198,7 +198,6 @@ method stop*(
   self.onIdentifiedHandler = nil
   self.onLeftHandler = nil
   switch.addressManager.removeMapper(self.addressMapper)
-  switch.addressManager.invalidate()
   await switch.refreshAddresses()
 
 proc getAddresses*(self: AutoRelayService): seq[MultiAddress] =
