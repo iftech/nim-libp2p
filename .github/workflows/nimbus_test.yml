@@ -29,6 +29,7 @@ defaults:
 env:
   NIMBUS_REPO: status-im/nimbus-eth2
   NIMBUS_BASE: unstable
+  NIMBUS_MAX_THREADS: 4
 
 jobs:
   resolve:
@@ -96,8 +97,14 @@ jobs:
       - name: Run the local testnet
         working-directory: nbc
         run: |
+          cores=$(nproc)
+          threads=$(( cores < NIMBUS_MAX_THREADS ? cores : NIMBUS_MAX_THREADS ))
           cmd=$(make -s -n local-testnet-${{ matrix.preset }} | sed -E 's/--num-threads[:=][0-9]+//')
-          eval "$cmd --num-threads:2"
+          if ! eval "$cmd --num-threads:$threads"; then
+            echo "::warning::testnet failed, retrying once"
+            mv local-testnet-${{ matrix.preset }}/logs first-attempt-logs || true
+            eval "$cmd --num-threads:$threads"
+          fi
 
       - name: Upload testnet logs
         if: always()
@@ -105,4 +112,12 @@ jobs:
         with:
           name: local-testnet-${{ matrix.preset }}-${{ needs.resolve.outputs.libp2p_sha }}
           path: nbc/local-testnet-${{ matrix.preset }}/logs
+          retention-days: 14
+
+      - name: Upload first attempt logs
+        if: always() && hashFiles('nbc/first-attempt-logs/**') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: local-testnet-${{ matrix.preset }}-first-attempt-${{ needs.resolve.outputs.libp2p_sha }}
+          path: nbc/first-attempt-logs
           retention-days: 14

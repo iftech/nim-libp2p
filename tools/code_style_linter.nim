@@ -50,14 +50,19 @@ proc declaresResult(node: PNode): bool =
       return true
   false
 
-proc usesResult(node: PNode, shadowed = false): bool =
-  ## Nested routines own their result; block and loop bindings stay local.
+proc implicitResultUses(node: PNode, shadowed = false): seq[PNode] =
+  ## Collect implicit `result` uses, respecting routine and binding scopes.
   if node == nil or isRoutine(node):
-    return false
+    return @[]
   if isResult(node):
-    return not shadowed
+    return
+      if shadowed:
+        @[]
+      else:
+        @[node]
   if node.kind in {nkNone .. nkNilLit}:
-    return false
+    return @[]
+  var usages: seq[PNode]
   case node.kind
   of nkStmtList, nkStmtListExpr:
     var localResult = shadowed
@@ -65,36 +70,35 @@ proc usesResult(node: PNode, shadowed = false): bool =
       if declaresResult(child):
         localResult = true
     for child in node.sons:
-      if usesResult(child, localResult):
-        return true
+      usages.add implicitResultUses(child, localResult)
   of nkDotExpr:
-    return node.len > 0 and usesResult(node[0], shadowed)
+    if node.len > 0:
+      usages.add implicitResultUses(node[0], shadowed)
   of nkTableConstr:
     # Both sides of a table entry are expressions, unlike constructor fields.
     for entry in node.sons:
       if entry.kind == nkExprColonExpr:
-        if usesResult(entry[0], shadowed) or usesResult(entry[1], shadowed):
-          return true
-      elif usesResult(entry, shadowed):
-        return true
+        for child in entry.sons:
+          usages.add implicitResultUses(child, shadowed)
+      else:
+        usages.add implicitResultUses(entry, shadowed)
   of nkExprEqExpr, nkExprColonExpr:
-    return node.len > 1 and usesResult(node[1], shadowed)
+    if node.len > 1:
+      usages.add implicitResultUses(node[1], shadowed)
   of nkIdentDefs, nkConstDef, nkVarTuple:
     # Declaration names are bindings, but their types/initializers are expressions.
     for index in max(0, node.len - 2) ..< node.len:
-      if usesResult(node[index], shadowed):
-        return true
+      usages.add implicitResultUses(node[index], shadowed)
   of nkForStmt, nkParForStmt:
     var loopResult = shadowed
     for index in 0 ..< node.len - 2:
       loopResult = loopResult or bindsResult(node[index])
-    if usesResult(node[^2], shadowed) or usesResult(node[^1], loopResult):
-      return true
+    usages.add implicitResultUses(node[^2], shadowed)
+    usages.add implicitResultUses(node[^1], loopResult)
   else:
     for child in node.sons:
-      if usesResult(child, shadowed):
-        return true
-  false
+      usages.add implicitResultUses(child, shadowed)
+  usages
 
 proc hasResult(node: PNode): bool =
   # Templates and iterators do not have an implicit return-value variable.
@@ -116,8 +120,9 @@ proc runImplicitResult(
     let node = stack.pop()
     if node == nil:
       continue
-    if isRoutine(node) and hasResult(node) and usesResult(node[6]):
-      findings.add(node.toFinding("do not use implicit `result` variable"))
+    if isRoutine(node) and hasResult(node):
+      for usage in implicitResultUses(node[6]):
+        findings.add(usage.toFinding("do not use implicit `result` variable"))
     if node.kind in {nkNone .. nkNilLit}:
       continue
     for i in countdown(node.safeLen - 1, 0):
