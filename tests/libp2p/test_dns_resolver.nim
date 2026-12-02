@@ -174,7 +174,7 @@ proc checkTcpFallback(reply: TcpReply, rejectEdns = false) {.async.} =
     e.msg =
       "DNS fixture failed while " & stage & " (server=" & $tcp.local & ", reply=" &
       $reply & ", rejectEdns=" & $rejectEdns & "): " & e.msg
-    raise
+    raise e
   finally:
     await resolution.cancelAndWait()
     if not client.isNil:
