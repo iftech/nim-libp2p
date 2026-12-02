@@ -145,8 +145,8 @@
 
   boringssl = pkgs.fetchgit {
     url = "https://github.com/vacp2p/nim-boringssl";
-    rev = "a57b97f5ba45353a1a38c81b4f5e6f537469a63e";
-    sha256 = "0xn06vk54z123fp7k6d7h97nnxz43ldswyakqg110riiwmqr4fhi";
+    rev = "f01306e54d9cc6d5c61c937a58bc804a762e1571";
+    sha256 = "1619nx88d5n82gin618c1avc7wpnjr13bmcgcplpprp59j3fycrf";
     fetchSubmodules = true;
   };
 

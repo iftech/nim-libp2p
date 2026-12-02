@@ -5,6 +5,7 @@ import lint
 import tools/chronicles_linter
 import tools/log_payload_linter
 import tools/check_until_timeout_linter
+import tools/peer_id_random_linter
 import tools/license_linter
 import tools/todo_linter
 import tools/code_style_linter
@@ -68,3 +69,5 @@ runLint:
       settings:
         ignoredTypes =
           @["Duration", "MultiAddress", "IpAddress", "GroupId", "RateLimit"]
+    semCheck peerIdRandom:
+      severity = error

@@ -10,6 +10,16 @@ elif dirExists(testsDir / "nimbledeps/pkgs"):
 
 --threads:
   on
+--parallelBuild:
+  0
+--opt:
+  speed
+
+if projectDir() == testsDir and projectName() == "test_all":
+  switch("debugger", "native")
+  switch("stacktrace", "off")
+  switch("define", "nimStackTraceOverride")
+
 --d:
   metrics
 --d:

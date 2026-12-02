@@ -19,6 +19,9 @@ logScope:
   topics = "libp2p address-manager"
 
 const
+  Ip4Codec = multiCodec("ip4")
+  Ip6Codec = multiCodec("ip6")
+  P2pCircuitCodec = multiCodec("p2p-circuit")
   DefaultObservedAddrMaxSize* = 10
   DefaultObservedAddrMinCount* = 4
   DefaultVerifyInterval* = 5.minutes
@@ -68,6 +71,10 @@ type
   SourcedMapper = object
     mapper: AddressMapper
     source: AddrSource
+
+  InterfaceAddressCache = object
+    addresses: array[AddressFamily, seq[InterfaceAddress]]
+    loadedFamilies: set[AddressFamily]
 
   RefutedGuess = object
     address: MultiAddress
@@ -120,7 +127,7 @@ proc isObservableIp(ip: IpAddress): bool =
     ip.address_v6 != AnyAddress6.address_v6 and ip.address_v6[0] != 0xff'u8
 
 proc isRelayed(ma: MultiAddress): bool =
-  ma.contains(multiCodec("p2p-circuit")).get(false)
+  ma.contains(P2pCircuitCodec).get(false)
 
 proc isObservableAddr(ma: MultiAddress): bool =
   if not (ma.hasIp() and ma.hasTransport()) or ma.isRelayed():
@@ -189,56 +196,73 @@ func observedAddrs(self: AddressManager): seq[MultiAddress] =
 func firstProtoCode(ma: MultiAddress): MaResult[MultiCodec] =
   ma[0].flatMap(protoCode)
 
+type ObservedWinners = object
+  ip4, ip6: Opt[MultiAddress]
+
 func mostObserved(
-    self: AddressManager, observations: seq[(MultiAddress, string)], code: MultiCodec
-): Opt[MultiAddress] =
-  ## The address of protocol `code` with the most observer votes, if at least `minCount`.
+    self: AddressManager, observations: seq[(MultiAddress, string)]
+): ObservedWinners =
+  ## Selects both families from one vote table, counting each observer group once.
+  var winners: ObservedWinners
   var votes: Table[MultiAddress, HashSet[string]]
   for (address, group) in observations:
     votes.mgetOrPut(address, initHashSet[string]()).incl(group)
-  var best = Opt.none(MultiAddress)
-  var bestVotes = self.minCount - 1
+  var bestIp4Votes = self.minCount - 1
+  var bestIp6Votes = self.minCount - 1
   for address, groups in votes:
     let maCode = address.firstProtoCode().valueOr:
       continue
-    if maCode == code and groups.len > bestVotes:
-      best = Opt.some(address)
-      bestVotes = groups.len
-  best
+    if maCode == Ip4Codec and groups.len > bestIp4Votes:
+      winners.ip4 = Opt.some(address)
+      bestIp4Votes = groups.len
+    elif maCode == Ip6Codec and groups.len > bestIp6Votes:
+      winners.ip6 = Opt.some(address)
+      bestIp6Votes = groups.len
+  winners
 
-func mostObservedIp(self: AddressManager, code: MultiCodec): Opt[MultiAddress] =
+func mostObservedIps(self: AddressManager): ObservedWinners =
   var ips: seq[(MultiAddress, string)]
   for observation in self.observations:
     let ip = observation.address[0].valueOr:
       continue
     ips.add((ip, observation.group))
-  self.mostObserved(ips, code)
+  self.mostObserved(ips)
 
 func mostObservedProtosAndPorts*(self: AddressManager): seq[MultiAddress] =
   ## The most observed IP4/Port and IP6/Port addresses, empty below `minCount` votes.
-  let observed = self.observations.mapIt((it.address, it.group))
-  var res: seq[MultiAddress]
-  self.mostObserved(observed, multiCodec("ip4")).ifValue(ip4):
-    res.add(ip4)
-  self.mostObserved(observed, multiCodec("ip6")).ifValue(ip6):
-    res.add(ip6)
-  res
+  let winners = self.mostObserved(self.observations.mapIt((it.address, it.group)))
+  var addresses: seq[MultiAddress]
+  winners.ip4.ifValue(ip4):
+    addresses.add(ip4)
+  winners.ip6.ifValue(ip6):
+    addresses.add(ip6)
+  addresses
 
-func externalAddrFor*(self: AddressManager, listenAddr: MultiAddress): MultiAddress =
-  ## Replaces the IP of a local listen address by the most observed IP of the
-  ## same protocol, keeping the rest. Returns `listenAddr` while no IP of that
-  ## protocol reaches `minCount`.
+func externalAddrFor(listenAddr: MultiAddress, winners: ObservedWinners): MultiAddress =
   let
     rest = listenAddr[1 ..^ 1].valueOr:
       return listenAddr
     code = listenAddr.firstProtoCode().valueOr:
       return listenAddr
+    winner =
+      if code == Ip4Codec:
+        winners.ip4
+      elif code == Ip6Codec:
+        winners.ip6
+      else:
+        Opt.none(MultiAddress)
 
-  let observed = self.mostObservedIp(code).valueOr:
+  let observed = winner.valueOr:
     return listenAddr
 
   concat(observed, rest).valueOr:
     listenAddr
+
+func externalAddrFor*(self: AddressManager, listenAddr: MultiAddress): MultiAddress =
+  ## Replaces the IP of a local listen address by the most observed IP of the
+  ## same protocol, keeping the rest. Returns `listenAddr` while no IP of that
+  ## protocol reaches `minCount`.
+  externalAddrFor(listenAddr, self.mostObservedIps())
 
 func getMostObservedProtosAndPorts*(
     self: AddressManager
@@ -353,8 +377,13 @@ func isLoopbackOrUp(networkInterface: NetworkInterface): bool =
 
 proc getAddresses*(addrFamily: AddressFamily): seq[InterfaceAddress] =
   ## The addresses of every loopback or running interface of `addrFamily`.
-  let interfaces = getInterfaces().filterIt(it.isLoopbackOrUp())
-  concat(interfaces.mapIt(it.addresses)).filterIt(it.host.family == addrFamily)
+  var addresses: seq[InterfaceAddress]
+  for networkInterface in getInterfaces():
+    if networkInterface.isLoopbackOrUp():
+      for address in networkInterface.addresses:
+        if address.host.family == addrFamily:
+          addresses.add(address)
+  addresses
 
 proc isWildcardIp(ip: IpAddress): bool =
   case ip.family
@@ -363,6 +392,16 @@ proc isWildcardIp(ip: IpAddress): bool =
   of IpAddressFamily.IPv6:
     ip.address_v6 == AnyAddress6.address_v6
 
+proc getAddresses(
+    cache: var InterfaceAddressCache,
+    family: AddressFamily,
+    provider: NetworkInterfaceProvider,
+): lent seq[InterfaceAddress] =
+  if family notin cache.loadedFamilies:
+    cache.addresses[family] = provider(family)
+    cache.loadedFamilies.incl(family)
+  cache.addresses[family]
+
 proc expandWildcardAddresses*(
     networkInterfaceProvider: NetworkInterfaceProvider, listenAddrs: seq[MultiAddress]
 ): seq[MultiAddress] =
@@ -370,6 +409,7 @@ proc expandWildcardAddresses*(
   ## per matching network interface, keeping the port and any suffix (e.g.
   ## ``/quic-v1``, ``/ws``, ``/tls/ws``). The others pass through unchanged.
   var addresses: seq[MultiAddress]
+  var interfaceCache: InterfaceAddressCache
   for listenAddr in listenAddrs:
     let listenIp = listenAddr.getIp().valueOr:
       addresses.add(listenAddr)
@@ -388,7 +428,7 @@ proc expandWildcardAddresses*(
         @[AddressFamily.IPv6, AddressFamily.IPv4]
 
     for family in families:
-      for ifaddr in networkInterfaceProvider(family):
+      for ifaddr in interfaceCache.getAddresses(family, networkInterfaceProvider):
         listenAddr.replaceIp(ifaddr.host.toIpAddress()).ifValue(remapped):
           addresses.add(remapped)
   addresses
@@ -472,9 +512,11 @@ func isRedundantRelay(
     return false
   ip.family in confirmed
 
-func fedAddrs(self: AddressManager): seq[MultiAddress] =
+iterator fedAddrs(self: AddressManager): MultiAddress =
   ## The candidates a feeder offers, which no mapper of the chain produces.
-  toSeq(self.candidates.keys).filterIt(not self.isChainProduced(it))
+  for address in self.candidates.keys:
+    if not self.isChainProduced(address):
+      yield address
 
 func announceSet(
     self: AddressManager, mappedAddrs: seq[MultiAddress]
@@ -482,11 +524,15 @@ func announceSet(
   ## Every confirmed or unverified candidate; unreachable and redundant ones stay out.
   let confirmed = self.confirmedFamilies()
   var res: seq[MultiAddress]
-  for address in mappedAddrs & self.fedAddrs():
-    if address in res or not self.isAnnounceable(address) or
-        self.isRedundantRelay(address, confirmed):
-      continue
-    res.add(address)
+  template addIfAnnounceable(address: MultiAddress) =
+    if address notin res and self.isAnnounceable(address) and
+        not self.isRedundantRelay(address, confirmed):
+      res.add(address)
+
+  for address in mappedAddrs:
+    addIfAnnounceable(address)
+  for address in self.fedAddrs():
+    addIfAnnounceable(address)
   res
 
 proc notifyReachability(self: AddressManager) {.async: (raises: [CancelledError]).} =
@@ -602,9 +648,10 @@ proc resolveMapper(self: AddressManager): AddressMapper =
 
 func identifyGuesses(self: AddressManager): seq[MultiAddress] =
   ## Listen addresses with the most observed IP, and the most observed proto/ports.
+  let winners = self.mostObservedIps()
   var guesses: seq[MultiAddress]
   for listenAddr in self.peerInfo.listenAddrs:
-    let guessed = self.externalAddrFor(listenAddr)
+    let guessed = externalAddrFor(listenAddr, winners)
     if guessed != listenAddr:
       guesses.add(guessed)
   guesses & self.mostObservedProtosAndPorts()
