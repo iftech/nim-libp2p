@@ -1243,3 +1243,59 @@ suite "Waggle direct streams":
       attempt.blockedConnections == @[blockedLink.id]
       # the refusal raises no event
       events.empty()
+
+  asyncTest "addConnection refuses a nil muxer and a missing or closed connection":
+    let stream = openStream()
+    await stream.close()
+    for muxer in [
+      # no muxer
+      Muxer(nil),
+      # a muxer without a connection
+      Muxer(connection: nil),
+      # a muxer whose connection is closed
+      Muxer(connection: stream),
+    ]:
+      check waggle.addConnection(muxer).error == "Waggle requires a live running muxer"
+
+  asyncTest "maxStreams limits registered connections":
+    waggle = Waggle.new(config = WaggleConfig(maxStreams: 1))
+    # one registered connection reaches maxStreams
+    discard registeredConnection()
+    # a second connection is refused
+    check waggle.addConnection(Muxer(connection: openStream())).error ==
+      "Waggle connection limit reached"
+
+  asyncTest "addConnection and subscribe(topic) return errors after stop":
+    await waggle.stop()
+    check:
+      # a live connection is refused while Waggle is stopped
+      waggle.addConnection(Muxer(connection: openStream())).error ==
+        "Waggle requires a live running muxer"
+      # a managed subscription is refused while Waggle is stopped
+      waggle.subscribe(topic).error == "Waggle has stopped"
+
+  asyncTest "a closed connection is unregistered with the peer views it carried":
+    let events = queueEvents()
+    # the node subscribes to the peer, and the peer does not subscribe to the node
+    let stream = await outboundSubscription()
+    let link = waggle.links[0]
+    # the peer's metadata gives the node a view of the peer's object
+    await stream.pushData(
+      frame(
+        ObjectPieces(objectId: objectId, piecesMetadata: Opt.some(@[byte firstPiece])).encode()
+      )
+    )
+    check:
+      # the node has handled the metadata
+      (await events.popFirst()).kind == WaggleEventKind.Received
+      waggle.state.trackedObjects(topic, link.id) == 1
+
+    # the connection to the peer closes
+    await stream.wrapped.close()
+    # the node resets the receive stream once it has unregistered the connection
+    await stream.join()
+    check:
+      link notin waggle.links
+      link.muxer notin waggle.registeredMuxers
+      # the view goes with the connection
+      waggle.state.trackedObjects(topic, link.id) == 0
