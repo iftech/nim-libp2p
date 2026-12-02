@@ -97,8 +97,12 @@ suite "PeerInfo":
       inc calls
 
     peerInfo.addObserver(observer)
+
     peerInfo.privateKey = PrivateKey(scheme: ECDSA)
-    check peerInfo.publishAddresses(AddressResolution(revision: 2, addrs: second)).isErr
+    check peerInfo
+      .publishAddresses(AddressResolution(revision: 2, addrs: second))
+      .isOfError(ErrSigningPeerRecordFailed)
+
     check:
       peerInfo.addrs == first
       peerInfo.signedPeerRecord == record

@@ -25,6 +25,10 @@ export
 logScope:
   topics = "libp2p peer-info"
 
+const
+  ErrSigningPeerRecordFailed* = "Signing peer record update failed"
+  ErrSignedPeerRecordSeqNoExhausted* = "Signed peer record sequence number exhausted"
+
 const p2pMultiCodec = multiCodec("p2p")
 
 type
@@ -103,10 +107,10 @@ proc publishAddresses*(p: PeerInfo, resolution: AddressResolution): LPResult[boo
   let previousSeqNo = p.signedPeerRecord.data.seqNo
   if record.seqNo <= previousSeqNo:
     if previousSeqNo == high(uint64):
-      return err("Signed peer record sequence number exhausted")
+      return err(ErrSignedPeerRecordSeqNoExhausted)
     record.seqNo = previousSeqNo + 1
   let signed = SignedPeerRecord.init(p.privateKey, record).valueOr:
-    return err(error, "Signed peer record update failed")
+    return err(error, ErrSigningPeerRecordFailed)
   p.addrs = resolution.addrs
   p.signedPeerRecord = signed
   p.addressRevision = resolution.revision
