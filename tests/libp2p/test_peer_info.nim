@@ -62,6 +62,89 @@ suite "PeerInfo":
       rec.addresses[0].address == multiAddresses[0]
       rec.addresses[1].address == multiAddresses[1]
 
+  test "Publication rejects stale and older address revisions":
+    let peerInfo = PeerInfo.new(PrivateKey.random(Ed25519, rng()).get())
+    let first = @[ma("/ip4/1.2.3.4/tcp/1")]
+    let second = @[ma("/ip4/5.6.7.8/tcp/2")]
+    check peerInfo.publishAddresses(AddressResolution(revision: 2, addrs: first)).get()
+    let record = peerInfo.signedPeerRecord
+    check not peerInfo
+      .publishAddresses(AddressResolution(revision: 1, addrs: second))
+      .get()
+    check not peerInfo
+      .publishAddresses(AddressResolution(revision: 3, addrs: second, stale: true))
+      .get()
+    check:
+      peerInfo.addrs == first
+      peerInfo.addressRevision == 2
+      peerInfo.signedPeerRecord == record
+    check not peerInfo
+      .publishAddresses(AddressResolution(revision: 4, addrs: first))
+      .get()
+    check:
+      peerInfo.addressRevision == 4
+      peerInfo.signedPeerRecord == record
+
+  test "Empty initial publication creates a signed record":
+    let peerInfo = PeerInfo.new(PrivateKey.random(Ed25519, rng()).get())
+    check not peerInfo.publishAddresses(AddressResolution(revision: 1)).get()
+    let rec = PeerRecord.decode(peerInfo.signedPeerRecord.envelope.payload()).get()
+    check:
+      rec.peerId == peerInfo.peerId
+      rec.addresses.len == 0
+
+  test "Reordered addresses are published and signed in the new order":
+    let peerInfo = PeerInfo.new(PrivateKey.random(Ed25519, rng()).get())
+    let first = ma("/ip4/1.2.3.4/tcp/1")
+    let second = ma("/ip4/5.6.7.8/tcp/2")
+    check peerInfo
+      .publishAddresses(AddressResolution(revision: 1, addrs: @[first, second]))
+      .get()
+    let previousSeqNo = peerInfo.signedPeerRecord.data.seqNo
+    var calls = 0
+    proc observer(p: PeerInfo) {.gcsafe, raises: [].} =
+      inc calls
+
+    peerInfo.addObserver(observer)
+    check peerInfo
+      .publishAddresses(AddressResolution(revision: 2, addrs: @[second, first]))
+      .get()
+    let record = PeerRecord.decode(peerInfo.signedPeerRecord.envelope.payload()).get()
+    check:
+      peerInfo.addrs == @[second, first]
+      peerInfo.addressRevision == 2
+      record.seqNo > previousSeqNo
+      record.addresses[0].address == second
+      record.addresses[1].address == first
+      calls == 1
+      not peerInfo
+        .publishAddresses(AddressResolution(revision: 3, addrs: @[second, first]))
+        .get()
+      calls == 1
+
+  test "Changed publications advance the signed record sequence number":
+    let key = PrivateKey.random(Ed25519, rng()).get()
+    let peerInfo = PeerInfo.new(key)
+    let first = @[ma("/ip4/1.2.3.4/tcp/1")]
+    let second = @[ma("/ip4/5.6.7.8/tcp/2")]
+    # Establish a timestamp-based sequence number before choosing a future one.
+    discard peerInfo.publishAddresses(AddressResolution(revision: 0)).get()
+    let futureSeqNo = peerInfo.signedPeerRecord.data.seqNo + 1000
+    peerInfo.signedPeerRecord = SignedPeerRecord
+      .init(key, PeerRecord.init(peerInfo.peerId, @[], futureSeqNo))
+      .get()
+    check peerInfo.publishAddresses(AddressResolution(revision: 1, addrs: first)).get()
+    let firstRecord = peerInfo.signedPeerRecord
+    check firstRecord.data.seqNo == futureSeqNo + 1
+    check peerInfo.publishAddresses(AddressResolution(revision: 2, addrs: second)).get()
+    let secondRecord = peerInfo.signedPeerRecord
+    check:
+      secondRecord.data.seqNo == firstRecord.data.seqNo + 1
+      PeerRecord.decode(secondRecord.envelope.payload()).get().addresses[0].address ==
+        second[0]
+      not peerInfo.publishAddresses(AddressResolution(revision: 3, addrs: second)).get()
+      peerInfo.signedPeerRecord == secondRecord
+
   asyncTest "Public address mapping":
     let
       seckey = PrivateKey.random(ECDSA, rng()).get()
