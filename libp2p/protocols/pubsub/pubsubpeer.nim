@@ -8,7 +8,7 @@ import results
 import chronos, chronicles, nimcrypto/sha2, metrics
 import chronos/ratelimit
 import
-  rpc/[messages, message, protobuf],
+  rpc/[messages, message, protobuf, fragmentation],
   gossipsub/extensions,
   outboundqueue,
   ../../peerid,
@@ -1156,6 +1156,9 @@ proc send*(
     peerId = p.peerId, messageType = "rpc", messageSize = encoded.len
   p.trackSend(p.sendEncoded(move(encoded), priority, useCustomStream))
 
+func maxControlSize*(p: PubSubPeer): int =
+  min(MaxControlBytesPerRpc, p.maxMessageSize)
+
 proc sendResponse*(
     p: PubSubPeer,
     msg: RPCMsg,
@@ -1164,15 +1167,24 @@ proc sendResponse*(
     useCustomStream: bool = false,
     relayedSaltedId: Opt[SaltedId] = Opt.none(SaltedId),
 ) {.raises: [].} =
-  ## Sends a protocol response `RPCMsg` to this peer, batching multi-message
-  ## responses together so that none exceed `maxMessageSize`.
-  ##
-  ## The RPC is sent as-is when it fits within `maxMessageSize`. Otherwise, when
-  ## it contains messages, the messages are split into batches. Non-message
-  ## fields (subscriptions, control and extensions) are attached to the first
-  ## batch so they are not lost. RPCs without messages that still exceed
-  ## `maxMessageSize`, and individual messages that still exceed
-  ## `maxMessageSize`, are dropped with a warning.
+  ## Bounds subscriptions and control to the outbound control budget, then
+  ## batches messages to `maxMessageSize`. Indivisible oversized entries are
+  ## dropped. Splitting precedes routing to either legacy or topic streams.
+  template wireSize(toSizeMsg: RPCMsg): int =
+    if anonymize and toSizeMsg.messages.len > 0:
+      toSizeMsg.anonymize(true).encodedSize()
+    else:
+      toSizeMsg.encodedSize()
+
+  var msgSize = -1
+  if msg.control.isSome or msg.subscriptions.len > 0:
+    msgSize = wireSize(msg)
+    let limit = p.maxControlSize()
+    # The whole RPC fitting proves its control fits, without a second traversal.
+    if msgSize > limit and msg.controlSize() > limit:
+      for part in msg.splitControl(limit):
+        p.sendResponse(part, anonymize, priority, useCustomStream, relayedSaltedId)
+      return
 
   if p.routeTopicRPC(msg, anonymize, priority, useCustomStream):
     return
@@ -1183,10 +1195,8 @@ proc sendResponse*(
       peerId = p.peerId, messageType = "rpc", messageSize = encoded.len
     p.trackSend(p.sendEncoded(move(encoded), priority, useCustomStream, saltedId))
 
-  template wireSize(toSizeMsg: RPCMsg): int =
-    toSizeMsg.anonymize(anonymize).encodedSize()
-
-  let msgSize = wireSize(msg)
+  if msgSize < 0:
+    msgSize = wireSize(msg)
   if msgSize <= p.maxMessageSize:
     # A cancel drops the whole RPC, so tag it only when it carries that one message.
     let saltedId =

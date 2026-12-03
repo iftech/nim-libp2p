@@ -6,7 +6,7 @@
 import chronos
 import std/[deques, sets]
 import nimcrypto/sha2
-import ../../../libp2p/protocols/pubsub/pubsubpeer
+import ../../../libp2p/protocols/pubsub/[pubsubpeer, pubsub, rpc_send]
 import ../../../libp2p/protocols/pubsub/gossipsub/types
 import ../../../libp2p/protocols/pubsub/rpc/[messages, protobuf]
 import ../../../libp2p/stream/bridgestream
@@ -947,6 +947,106 @@ suite "PubSubPeer sendResponse":
 
     conn.releasePendingWrites()
 
+  asyncTest "control splitting precedes topic routing with send observers":
+    let peer = createTestPeer(maxHigh = 20, maxMessageSize = 128)
+    let conn = peer.stallSendStream(stallCount = 1)
+    peer.extensionsState =
+      ExtensionsState.new(rng(), topicStreamsConfig = Opt.some(TopicStreamsConfig()))
+    let recorder = TopicStreamsRecorder.new()
+    peer.extensionsState.initTopicStreams(
+      peer.peerId,
+      128,
+      recorder.pendingDial(),
+      recorder.receive(),
+      recorder.violation(),
+      peer.outboundQueue,
+    )
+    check peer.extensionsState.negotiateTopicStreams(
+      peer.peerId, makeRPC(ControlExtensions(topicStreams: Opt.some(true)))
+    )
+    peer.observers = new seq[PubSubObserver]
+    peer.observers[].add(
+      PubSubObserver(
+        onSend: proc(peer: PubSubPeer, msg: var RPCMsg) {.gcsafe, raises: [].} =
+          discard
+      )
+    )
+    defer:
+      await peer.stopTasks()
+      await conn.close()
+    var ids: seq[MessageId]
+    for i in 0 ..< 20:
+      ids.add(@[byte i] & newSeq[byte](19))
+    peer.sendResponse(
+      RPCMsg.withControl(
+        ControlMessage(ihave: @[ControlIHave(topicID: topic, messageIDs: ids)])
+      ),
+      false,
+      MessagePriority.High,
+    )
+    var received: seq[MessageId]
+    check conn.writes.len > 1
+    for data in conn.writes:
+      check data.len <= 128
+      for entry in RPCMsg.decode(data).tryGet().control.get().ihave:
+        received.add(entry.messageIDs)
+    check received == ids
+    conn.releasePendingWrites()
+
+  asyncTest "topic-stream broadcasts bound control and send the payload once":
+    for maxSize in [128, 128 * 1024]:
+      for idCount in [2, maxSize div 22 + 1]:
+        let peer = createTestPeer(maxHigh = 20, maxMessageSize = maxSize)
+        let conn = peer.stallSendStream(stallCount = 0)
+        peer.extensionsState = ExtensionsState.new(
+          rng(), topicStreamsConfig = Opt.some(TopicStreamsConfig())
+        )
+        let recorder = TopicStreamsRecorder.new()
+        peer.extensionsState.initTopicStreams(
+          peer.peerId,
+          maxSize,
+          recorder.dial(),
+          recorder.receive(),
+          recorder.violation(),
+          peer.outboundQueue,
+        )
+        check peer.extensionsState.negotiateTopicStreams(
+          peer.peerId, makeRPC(ControlExtensions(topicStreams: Opt.some(true)))
+        )
+        defer:
+          await peer.stopTasks()
+          await recorder.closeOutgoingStreams()
+          await conn.close()
+        var ids: seq[MessageId]
+        for i in 0 ..< idCount:
+          ids.add(@[byte(i and 255), byte(i shr 8)] & newSeq[byte](18))
+        let message = Message(topic: topic, data: @[1.byte, 2, 3])
+        let msg = RPCMsg(
+          messages: @[message],
+          control: Opt.some(
+            ControlMessage(ihave: @[ControlIHave(topicID: topic, messageIDs: ids)])
+          ),
+        )
+        require not peer.hasObservers()
+        PubSub().broadcastResponse(@[peer], msg, MessagePriority.High)
+        var received: seq[MessageId]
+        check conn.writes.len == (if idCount == 2: 1 else: 2)
+        for body in conn.writes:
+          check body.len <= maxSize
+          let part = RPCMsg.decode(body).tryGet()
+          check part.messages.len == 0
+          for entry in part.control.get().ihave:
+            received.add(entry.messageIDs)
+        check:
+          received == ids
+          peer.outboundQueue.topicCounts[High] == 1
+        require recorder.outgoingStreams.len == 1
+        let stream = recorder.outgoingStreams[0]
+        check:
+          (await stream.readLp(maxSize)) ==
+            TopicRPCHeader(topic: Opt.some(topic)).encode()
+          (await stream.readLp(maxSize)) == message.topicRPC().encode()
+
   asyncTest "sendResponse sizes an anonymized RPC after anonymization":
     let msg = RPCMsg.withMessages(
       @[Message(data: @[1'u8, 2, 3], topic: topic, signature: newSeq[byte](200))]
@@ -1015,7 +1115,7 @@ suite "PubSubPeer sendResponse":
 
     conn.releasePendingWrites()
 
-  asyncTest "sendResponse drops an oversized RPC with no messages":
+  asyncTest "sendResponse splits control to the peer maximum message size":
     var grafts: seq[ControlGraft]
     for i in 0 ..< 20:
       grafts.add(ControlGraft(topicID: topic & $i))
@@ -1033,7 +1133,13 @@ suite "PubSubPeer sendResponse":
 
     peer.sendResponse(msg, false, MessagePriority.High)
 
-    check conn.writes.len == 0
+    var received: seq[ControlGraft]
+    check conn.writes.len == 2
+    for data in conn.writes:
+      check data.len <= maxSize
+      received.add(RPCMsg.decode(data).tryGet().control.get().graft)
+    check received == grafts
+    conn.releasePendingWrites()
 
 suite "Shared control and topic queue budgets":
   teardown:
