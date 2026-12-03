@@ -476,6 +476,9 @@ proc toBytes*(sig: Signature, data: var openArray[byte]): int =
 template initImpl[T: PrivateKey | PublicKey](key: var T, data: openArray[byte]): bool =
   var id: uint64
   var buffer: seq[byte]
+  when T is PrivateKey:
+    defer:
+      ncrutils.burnMem(buffer)
   var gotId = false
   var gotBuffer = false
   var parseOk = false
@@ -493,6 +496,8 @@ template initImpl[T: PrivateKey | PublicKey](key: var T, data: openArray[byte]):
             id = uint64(readValue(stream, puint64))
             gotId = true
           of 2:
+            when T is PrivateKey:
+              ncrutils.burnMem(buffer)
             buffer = seq[byte](readValue(stream, pbytes))
             gotBuffer = true
           else:
