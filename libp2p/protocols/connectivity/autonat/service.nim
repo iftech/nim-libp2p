@@ -163,13 +163,17 @@ proc askPeer(
     return ans
   let hasReachabilityOrConfidenceChanged = await self.handleAnswer(ans)
   if hasReachabilityOrConfidenceChanged:
+    # Invalidate before observers can suspend, so an in-flight mapper cannot
+    # publish the old state. Refresh after notification so observers can update
+    # services such as AutoRelay first.
     switch.addressManager.invalidate()
   # A probe cancelled mid-notify leaves the flag set, so the next answer re-notifies.
   if hasReachabilityOrConfidenceChanged or self.notifyPending:
     self.notifyPending = true
     await self.reachabilityObservers.notify(self.networkReachability, self.confidence)
     self.notifyPending = false
-  await switch.refreshAddresses()
+  if hasReachabilityOrConfidenceChanged:
+    await switch.refreshAddresses()
   return ans
 
 proc askConnectedPeers(
