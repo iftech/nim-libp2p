@@ -70,12 +70,13 @@ runLint:
     check implicitResult:
       severity = hint
 
-  step "Semantic checks":
-    ignoredPatterns = ["./libp2p/**/*"]
+  step "Unbounded log payloads":
     semCheck boundedLogPayloads:
       severity = error
       settings:
         ignoredTypes =
           @["Duration", "MultiAddress", "IpAddress", "GroupId", "RateLimit"]
+  step "PeerId.random usage":
+    ignoredPatterns = ["./libp2p/**/*"]
     semCheck peerIdRandom:
       severity = error
