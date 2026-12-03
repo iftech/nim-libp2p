@@ -409,7 +409,9 @@ proc getRawBytes*(key: PrivateKey | PublicKey): CryptoResult[seq[byte]] =
 proc getBytes*(key: PrivateKey): CryptoResult[seq[byte]] =
   ## Return private key ``key`` in binary form (using libp2p's protobuf
   ## serialization).
-  let rawBytes = ?key.getRawBytes()
+  var rawBytes = ?key.getRawBytes()
+  defer:
+    ncrutils.burnMem(rawBytes)
   var encoded: seq[byte]
   try:
     var stream = memoryOutput()
@@ -602,7 +604,10 @@ proc copy*[T: PublicKey | PrivateKey](key: T): CryptoResult[T] =
   ## Copy key material independently, returning an error if copying fails.
   if key.scheme in {PKScheme.Ed25519, PKScheme.Secp256k1}:
     return ok(key)
-  let encoded = ?key.getBytes()
+  var encoded = ?key.getBytes()
+  when T is PrivateKey:
+    defer:
+      ncrutils.burnMem(encoded)
   T.init(encoded)
 
 proc init*(t: typedesc[Signature], data: openArray[byte]): CryptoResult[Signature] =
