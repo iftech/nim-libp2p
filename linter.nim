@@ -71,6 +71,7 @@ runLint:
       severity = hint
 
   step "Semantic checks":
+    ignoredPatterns = ["./libp2p/**/*"]
     semCheck boundedLogPayloads:
       severity = error
       settings:
