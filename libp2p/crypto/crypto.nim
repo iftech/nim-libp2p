@@ -598,6 +598,13 @@ proc init*(t: typedesc[PublicKey], data: openArray[byte]): CryptoResult[PublicKe
   else:
     ok(res)
 
+proc copy*[T: PublicKey | PrivateKey](key: T): CryptoResult[T] =
+  ## Copy key material independently, returning an error if copying fails.
+  if key.scheme in {PKScheme.Ed25519, PKScheme.Secp256k1}:
+    return ok(key)
+  let encoded = ?key.getBytes()
+  T.init(encoded)
+
 proc init*(t: typedesc[Signature], data: openArray[byte]): CryptoResult[Signature] =
   ## Create new public key from libp2p's protobuf serialized binary form.
   var res: t
