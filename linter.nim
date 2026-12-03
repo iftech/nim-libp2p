@@ -14,7 +14,7 @@ import tools/code_style_linter
 
 runLint:
   sources = ["."]
-  ignoredPatterns = ["**/nimbledeps/**", "**/nimcache*/**", "./build/*", "./nim_runtime/*"]
+  ignoredPatterns = ["**/nimbledeps/**/*", "**/nimcache*/**", "./build/**/*", "./nim_runtime/**/*"]
 
   step "Check chronicles messages":
     check messageEndsWithPunctuation:
@@ -51,7 +51,7 @@ runLint:
       severity = hint
 
   step "Check license headers":
-    ignoredPatterns = ["./examples/*"]
+    ignoredPatterns = ["./examples/**/*"]
     check header:
       severity = error
       settings:
