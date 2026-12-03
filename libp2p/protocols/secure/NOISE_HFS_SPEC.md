@@ -155,6 +155,32 @@ that must not open a classical session mounts NoiseHFS alone
 (`withNoiseHFS()` without `withNoise()`); it then fails to connect to
 classical-only peers instead of falling back.
 
+## What this does not protect
+
+NoiseHFS adds one thing to `/noise`: the session keys also depend on an
+ML-KEM-768 secret, so an attacker who records a session today and breaks
+X25519 later cannot read it. Authentication is exactly as strong as it is
+in `/noise`, and no stronger.
+
+A peer proves its identity by signing its static X25519 key with its
+libp2p identity key. The signed message is `"noise-libp2p-static-key:"`
+followed by the static public key. It contains nothing from the session,
+and nim-libp2p uses one static key for every session of a `Noise` or
+`NoiseHFS` instance. So whoever obtains a peer's static private key, by a
+leak or by computing a discrete logarithm, can replay a signature captured
+from any earlier handshake and pass as that peer in new handshakes, for as
+long as the identity key stays in use. This needs an active attacker. A
+passive one cannot even learn which peer a recorded NoiseHFS handshake
+belongs to, because `s` and the payload are encrypted under a key that
+already includes the KEM secret.
+
+With Ed25519 or secp256k1 identity keys this is no worse than breaking the
+identity key itself. It would become the weakest part of authentication
+with a post-quantum identity key, because the static key stays X25519.
+Closing it means signing something from the session, such as the handshake
+hash, which changes the handshake payload on the wire and is a matter for
+the libp2p specification, not for this implementation.
+
 ## Interoperability status
 
 The suite is specified in libp2p/specs PR #727, a Stage 1A Working Draft.
