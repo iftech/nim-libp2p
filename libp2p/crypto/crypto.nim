@@ -607,6 +607,8 @@ proc init*(t: typedesc[PublicKey], data: openArray[byte]): CryptoResult[PublicKe
 
 proc copy*[T: PublicKey | PrivateKey](key: T): CryptoResult[T] =
   ## Copy key material independently, returning an error if copying fails.
+  if key.scheme notin SupportedSchemes:
+    return err(SchemeError)
   if key.scheme in {PKScheme.Ed25519, PKScheme.Secp256k1}:
     return ok(key)
   var encoded = ?key.getBytes()

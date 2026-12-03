@@ -362,8 +362,11 @@ suite "Key interface test suite":
         publicCopy.getBytes().get() == publicBytes
       case scheme
       of RSA:
-        privateCopy.rsakey.buffer[0] = privateCopy.rsakey.buffer[0] xor 1
-        publicCopy.rsakey.buffer[0] = publicCopy.rsakey.buffer[0] xor 1
+        privateCopy.rsakey.seck.p[] = privateCopy.rsakey.seck.p[] xor 1
+        publicCopy.rsakey.key.n[] = publicCopy.rsakey.key.n[] xor 1
+        check:
+          privateCopy.getBytes().get() != privateBytes
+          publicCopy.getBytes().get() != publicBytes
       of ECDSA:
         privateCopy.eckey.buffer[0] = privateCopy.eckey.buffer[0] xor 1
         publicCopy.eckey.buffer[0] = publicCopy.eckey.buffer[0] xor 1
