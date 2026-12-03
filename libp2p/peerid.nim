@@ -12,6 +12,7 @@ import
   stew/base58,
   results,
   chronicles,
+  boringssl,
   nimcrypto/utils,
   utils/[opt, shortlog, collections],
   protobuf_serialization,
@@ -120,8 +121,30 @@ template `>`*(a, b: PeerId): bool =
 template `==`*(a, b: PeerId): bool =
   (cmp(a, b) == 0)
 
-template hash*(pid: PeerId): Hash =
-  hash(pid.data)
+# A secret process-wide key prevents offline collision grinding by remote peers.
+proc initPeerIdHashKey(rng: Rng): array[2, uint64] =
+  doAssert not rng.isNil, "Could not initialize PeerId hash RNG"
+  var key: array[2, uint64]
+  rng.generate(key)
+  key
+
+let peerIdHashKey = initPeerIdHashKey(newRng())
+
+func hash*(pid: PeerId): Hash =
+  ## Keyed table hash, stable within a process.
+  let input =
+    if pid.data.len == 0:
+      nil
+    else:
+      unsafeAddr pid.data[0]
+  let h = block:
+    {.cast(noSideEffect).}:
+      SIPHASH_24(peerIdHashKey, input, csize_t(pid.data.len))
+  when sizeof(Hash) == sizeof(h):
+    cast[Hash](h)
+  else:
+    # On 32-bit targets, XOR the low and high halves of SipHash's 64-bit output.
+    cast[Hash](uint32(h and 0xFFFF_FFFF'u64) xor uint32(h shr 32))
 
 func validate*(pid: PeerId): bool =
   ## Check the multihash encoding and key-derived size limit.

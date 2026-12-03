@@ -50,6 +50,11 @@ func mounted(cfg: GossipsubConfig): GossipsubConfig =
   mountedCfg.mount = true
   mountedCfg
 
+proc parseWithTcp(cfg: Libp2pConfig): Result[ParsedConfig, string] =
+  var withTcp = cfg
+  withTcp.transports = TransportTcp
+  withTcp.parse()
+
 suite "cbind config":
   test "parse: service discovery settings":
     const needsMount = "service discovery settings require serviceDiscovery.mount"
@@ -97,7 +102,32 @@ suite "cbind config":
         "fReturn exceeds the limit of " & $MaxFReturn & " (" & $(MaxFReturn + 1) & ")",
       ),
     ]
-    checkCases(cases, parse)
+    checkCases(cases, parseWithTcp)
+
+  test "parse: transports":
+    const noTransport =
+      "no transport enabled: set transports to TRANSPORT_TCP, TRANSPORT_QUIC or both"
+    let cases = [
+      rejects("none", 0, noTransport),
+      accepts("tcp", TransportTcp),
+      accepts("quic", TransportQuic),
+      accepts("both", TransportTcp or TransportQuic),
+      rejects("unknown bit", 4, "unknown transports bits: 4"),
+      rejects("known and unknown bits", 5, "unknown transports bits: 5"),
+    ]
+    checkCases(cases, parseTransports)
+
+  test "parse: transports and dialRanking reach ParsedConfig":
+    let parsed = Libp2pConfig(
+        transports: TransportTcp or TransportQuic,
+        muxer: MuxerType.Yamux,
+        dialRanking: true,
+      )
+      .parse()
+      .get()
+    check parsed.transports == (TransportTcp or TransportQuic)
+    check parsed.muxer == MuxerType.Yamux
+    check parsed.dialRanking
 
   test "parse: addrs, bootstrap nodes, keys and dns":
     const
@@ -157,7 +187,7 @@ suite "cbind config":
         "invalid multiaddress '" & noSlash & "': " & noSlashErr,
       ),
     ]
-    checkCases(cases, parse)
+    checkCases(cases, parseWithTcp)
 
   test "parseGossipsub: limits":
     const needsMount = "gossipsub limits require gossipsub.mount"

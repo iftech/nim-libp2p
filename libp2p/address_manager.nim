@@ -8,7 +8,7 @@
 
 {.push raises: [].}
 
-import std/[sequtils, tables]
+import std/[sequtils, sets, tables]
 import chronos, chronos/transports/[osnet, ipnet]
 import multiaddress, multicodec, peerid, peerinfo, wire, utils/[future, heartbeat]
 import protocols/connectivity/autonat/types
@@ -19,8 +19,11 @@ logScope:
   topics = "libp2p address-manager"
 
 const
+  Ip4Codec = multiCodec("ip4")
+  Ip6Codec = multiCodec("ip6")
+  P2pCircuitCodec = multiCodec("p2p-circuit")
   DefaultObservedAddrMaxSize* = 10
-  DefaultObservedAddrMinCount* = 3
+  DefaultObservedAddrMinCount* = 4
   DefaultVerifyInterval* = 5.minutes
   DefaultVerifyTimeout* = 2.minutes
   RefutedGuessRuns = 12
@@ -60,7 +63,7 @@ type
 
   AddressManagerConfig* = object
     maxSize*: int = DefaultObservedAddrMaxSize
-    minCount*: int = DefaultObservedAddrMinCount ## The peers which must agree.
+    minCount*: int = DefaultObservedAddrMinCount ## The observer IPs which must agree.
     verifyInterval*: Duration = DefaultVerifyInterval ## The time between two runs.
     verifyTimeout*: Duration = DefaultVerifyTimeout
       ## The time one run gets; it keeps the verdicts it already collected.
@@ -69,12 +72,17 @@ type
     mapper: AddressMapper
     source: AddrSource
 
+  InterfaceAddressCache = object
+    addresses: array[AddressFamily, seq[InterfaceAddress]]
+    loadedFamilies: set[AddressFamily]
+
   RefutedGuess = object
     address: MultiAddress
     runsLeft: int
 
   Observation = object
     observer: PeerId
+    group: string ## the observer's network; see `observerGroup`
     address: MultiAddress
 
   AddressManager* = ref object of RootObj
@@ -119,7 +127,7 @@ proc isObservableIp(ip: IpAddress): bool =
     ip.address_v6 != AnyAddress6.address_v6 and ip.address_v6[0] != 0xff'u8
 
 proc isRelayed(ma: MultiAddress): bool =
-  ma.contains(multiCodec("p2p-circuit")).get(false)
+  ma.contains(P2pCircuitCodec).get(false)
 
 proc isObservableAddr(ma: MultiAddress): bool =
   if not (ma.hasIp() and ma.hasTransport()) or ma.isRelayed():
@@ -128,75 +136,133 @@ proc isObservableAddr(ma: MultiAddress): bool =
     return false
   ip.isObservableIp()
 
+func observerGroup(observerAddr: MultiAddress): Opt[string] =
+  ## The vote of an observer, as in go-libp2p: identities are free and addresses
+  ## are not, so one IPv4 address or one IPv6 /56 casts one vote.
+  let ip = observerAddr.getIp().valueOr:
+    return Opt.none(string)
+  case ip.family
+  of IpAddressFamily.IPv4:
+    Opt.some("ip4/" & $ip.address_v4[0 .. 3])
+  of IpAddressFamily.IPv6:
+    if ip.address_v6[0 .. 9] == [0'u8, 0, 0, 0, 0, 0, 0, 0, 0, 0] and
+        ip.address_v6[10 .. 11] == [0xff'u8, 0xff]:
+      Opt.some("ip4/" & $ip.address_v6[12 .. 15])
+    else:
+      Opt.some("ip6/" & $ip.address_v6[0 .. 6])
+
 proc addObservation*(
-    self: AddressManager, observer: PeerId, observedAddr: MultiAddress
+    self: AddressManager,
+    observer: PeerId,
+    observedAddr: MultiAddress,
+    observerAddr: MultiAddress,
 ): bool =
-  ## Records the address `observer` reports for us, replacing its previous report and evicting the oldest peer observation past `maxSize`.
+  ## Records the address `observer` reports for us over a connection from
+  ## `observerAddr`, replacing that peer's previous report and evicting the
+  ## oldest observation past `maxSize`. The report lasts until `forgetObserver`.
   if not self.started:
     return false
 
   # a remote peer picks what it reports: junk would only evict a useful entry
   if not observedAddr.isObservableAddr():
     return false
+  # a relayed observer sees the relay's IP, not ours
+  if observerAddr.isRelayed():
+    return false
+  # without an IP (e.g. Tor) the observer would vote for free
+  let group = observerGroup(observerAddr).valueOr:
+    return false
 
   self.observations.keepItIf(it.observer != observer)
   if self.observations.len >= self.maxSize:
     self.observations.delete(0)
-  self.observations.add(Observation(observer: observer, address: observedAddr))
+  self.observations.add(
+    Observation(observer: observer, group: group, address: observedAddr)
+  )
   true
 
+proc forgetObserver*(
+    self: AddressManager, observer: PeerId
+) {.async: (raises: [CancelledError]).} =
+  ## Drops the report of a peer which disconnected: only connected observers vote.
+  let previousLen = self.observations.len
+  self.observations.keepItIf(it.observer != observer)
+  if self.observations.len != previousLen and not self.peerInfo.isNil():
+    await self.peerInfo.update()
+
 func observedAddrs(self: AddressManager): seq[MultiAddress] =
-  ## One address per peer, so a count over them counts the peers which agree.
   self.observations.mapIt(it.address)
 
 func firstProtoCode(ma: MultiAddress): MaResult[MultiCodec] =
   ma[0].flatMap(protoCode)
 
-func mostObserved(
-    self: AddressManager, observations: seq[MultiAddress], code: MultiCodec
-): Opt[MultiAddress] =
-  var countTable = toCountTable(observations)
-  countTable.sort()
-  for ma, count in countTable.pairs:
-    let maCode = ma.firstProtoCode().valueOr:
-      continue
-    if maCode == code and count >= self.minCount:
-      return Opt.some(ma)
-  Opt.none(MultiAddress)
+type ObservedWinners = object
+  ip4, ip6: Opt[MultiAddress]
 
-func mostObservedIp(self: AddressManager, code: MultiCodec): Opt[MultiAddress] =
-  var ips: seq[MultiAddress]
+func mostObserved(
+    self: AddressManager, observations: seq[(MultiAddress, string)]
+): ObservedWinners =
+  ## Selects both families from one vote table, counting each observer group once.
+  var winners: ObservedWinners
+  var votes: Table[MultiAddress, HashSet[string]]
+  for (address, group) in observations:
+    votes.mgetOrPut(address, initHashSet[string]()).incl(group)
+  var bestIp4Votes = self.minCount - 1
+  var bestIp6Votes = self.minCount - 1
+  for address, groups in votes:
+    let maCode = address.firstProtoCode().valueOr:
+      continue
+    if maCode == Ip4Codec and groups.len > bestIp4Votes:
+      winners.ip4 = Opt.some(address)
+      bestIp4Votes = groups.len
+    elif maCode == Ip6Codec and groups.len > bestIp6Votes:
+      winners.ip6 = Opt.some(address)
+      bestIp6Votes = groups.len
+  winners
+
+func mostObservedIps(self: AddressManager): ObservedWinners =
+  var ips: seq[(MultiAddress, string)]
   for observation in self.observations:
     let ip = observation.address[0].valueOr:
       continue
-    ips.add(ip)
-  self.mostObserved(ips, code)
+    ips.add((ip, observation.group))
+  self.mostObserved(ips)
 
 func mostObservedProtosAndPorts*(self: AddressManager): seq[MultiAddress] =
-  ## The most observed IP4/Port and IP6/Port addresses, empty below `minCount` peers.
-  let observed = self.observedAddrs()
-  var res: seq[MultiAddress]
-  self.mostObserved(observed, multiCodec("ip4")).ifValue(ip4):
-    res.add(ip4)
-  self.mostObserved(observed, multiCodec("ip6")).ifValue(ip6):
-    res.add(ip6)
-  res
+  ## The most observed IP4/Port and IP6/Port addresses, empty below `minCount` votes.
+  let winners = self.mostObserved(self.observations.mapIt((it.address, it.group)))
+  var addresses: seq[MultiAddress]
+  winners.ip4.ifValue(ip4):
+    addresses.add(ip4)
+  winners.ip6.ifValue(ip6):
+    addresses.add(ip6)
+  addresses
 
-func externalAddrFor*(self: AddressManager, listenAddr: MultiAddress): MultiAddress =
-  ## Replaces the IP of a local listen address by the most observed IP of the
-  ## same protocol, keeping the rest. Returns `listenAddr` while no IP of that
-  ## protocol reaches `minCount`.
+func externalAddrFor(listenAddr: MultiAddress, winners: ObservedWinners): MultiAddress =
   let
     rest = listenAddr[1 ..^ 1].valueOr:
       return listenAddr
     code = listenAddr.firstProtoCode().valueOr:
       return listenAddr
+    winner =
+      if code == Ip4Codec:
+        winners.ip4
+      elif code == Ip6Codec:
+        winners.ip6
+      else:
+        Opt.none(MultiAddress)
 
-  let observed = self.mostObservedIp(code).valueOr:
+  let observed = winner.valueOr:
     return listenAddr
 
   concat(observed, rest).valueOr:
     listenAddr
+
+func externalAddrFor*(self: AddressManager, listenAddr: MultiAddress): MultiAddress =
+  ## Replaces the IP of a local listen address by the most observed IP of the
+  ## same protocol, keeping the rest. Returns `listenAddr` while no IP of that
+  ## protocol reaches `minCount`.
+  externalAddrFor(listenAddr, self.mostObservedIps())
 
 func getMostObservedProtosAndPorts*(
     self: AddressManager
@@ -311,8 +377,13 @@ func isLoopbackOrUp(networkInterface: NetworkInterface): bool =
 
 proc getAddresses*(addrFamily: AddressFamily): seq[InterfaceAddress] =
   ## The addresses of every loopback or running interface of `addrFamily`.
-  let interfaces = getInterfaces().filterIt(it.isLoopbackOrUp())
-  concat(interfaces.mapIt(it.addresses)).filterIt(it.host.family == addrFamily)
+  var addresses: seq[InterfaceAddress]
+  for networkInterface in getInterfaces():
+    if networkInterface.isLoopbackOrUp():
+      for address in networkInterface.addresses:
+        if address.host.family == addrFamily:
+          addresses.add(address)
+  addresses
 
 proc isWildcardIp(ip: IpAddress): bool =
   case ip.family
@@ -321,6 +392,16 @@ proc isWildcardIp(ip: IpAddress): bool =
   of IpAddressFamily.IPv6:
     ip.address_v6 == AnyAddress6.address_v6
 
+proc getAddresses(
+    cache: var InterfaceAddressCache,
+    family: AddressFamily,
+    provider: NetworkInterfaceProvider,
+): lent seq[InterfaceAddress] =
+  if family notin cache.loadedFamilies:
+    cache.addresses[family] = provider(family)
+    cache.loadedFamilies.incl(family)
+  cache.addresses[family]
+
 proc expandWildcardAddresses*(
     networkInterfaceProvider: NetworkInterfaceProvider, listenAddrs: seq[MultiAddress]
 ): seq[MultiAddress] =
@@ -328,6 +409,7 @@ proc expandWildcardAddresses*(
   ## per matching network interface, keeping the port and any suffix (e.g.
   ## ``/quic-v1``, ``/ws``, ``/tls/ws``). The others pass through unchanged.
   var addresses: seq[MultiAddress]
+  var interfaceCache: InterfaceAddressCache
   for listenAddr in listenAddrs:
     let listenIp = listenAddr.getIp().valueOr:
       addresses.add(listenAddr)
@@ -346,7 +428,7 @@ proc expandWildcardAddresses*(
         @[AddressFamily.IPv6, AddressFamily.IPv4]
 
     for family in families:
-      for ifaddr in networkInterfaceProvider(family):
+      for ifaddr in interfaceCache.getAddresses(family, networkInterfaceProvider):
         listenAddr.replaceIp(ifaddr.host.toIpAddress()).ifValue(remapped):
           addresses.add(remapped)
   addresses
@@ -399,7 +481,15 @@ func isAnnounceable(self: AddressManager, address: MultiAddress): bool =
   of AddrState.Confirmed:
     true
   of AddrState.Unverified:
-    candidate.sources != {AddrSource.Identify}
+    # The AutoNAT mappers rewrite listen addresses to the most observed IP, a
+    # guess from observations like Identify. With a verifier it waits for the
+    # verdict; without one (AutoNAT v1) nothing would confirm it, so the vote does.
+    let guesses =
+      if self.verifier.isNil():
+        {AddrSource.Identify}
+      else:
+        {AddrSource.Identify, AddrSource.Autonat}
+    candidate.sources.len == 0 or (candidate.sources - guesses).len > 0
 
 func confirmedFamilies(self: AddressManager): set[IpAddressFamily] =
   ## A confirmed private address proves only LAN reachability, so it stays out.
@@ -422,9 +512,11 @@ func isRedundantRelay(
     return false
   ip.family in confirmed
 
-func fedAddrs(self: AddressManager): seq[MultiAddress] =
+iterator fedAddrs(self: AddressManager): MultiAddress =
   ## The candidates a feeder offers, which no mapper of the chain produces.
-  toSeq(self.candidates.keys).filterIt(not self.isChainProduced(it))
+  for address in self.candidates.keys:
+    if not self.isChainProduced(address):
+      yield address
 
 func announceSet(
     self: AddressManager, mappedAddrs: seq[MultiAddress]
@@ -432,11 +524,15 @@ func announceSet(
   ## Every confirmed or unverified candidate; unreachable and redundant ones stay out.
   let confirmed = self.confirmedFamilies()
   var res: seq[MultiAddress]
-  for address in mappedAddrs & self.fedAddrs():
-    if address in res or not self.isAnnounceable(address) or
-        self.isRedundantRelay(address, confirmed):
-      continue
-    res.add(address)
+  template addIfAnnounceable(address: MultiAddress) =
+    if address notin res and self.isAnnounceable(address) and
+        not self.isRedundantRelay(address, confirmed):
+      res.add(address)
+
+  for address in mappedAddrs:
+    addIfAnnounceable(address)
+  for address in self.fedAddrs():
+    addIfAnnounceable(address)
   res
 
 proc notifyReachability(self: AddressManager) {.async: (raises: [CancelledError]).} =
@@ -552,9 +648,10 @@ proc resolveMapper(self: AddressManager): AddressMapper =
 
 func identifyGuesses(self: AddressManager): seq[MultiAddress] =
   ## Listen addresses with the most observed IP, and the most observed proto/ports.
+  let winners = self.mostObservedIps()
   var guesses: seq[MultiAddress]
   for listenAddr in self.peerInfo.listenAddrs:
-    let guessed = self.externalAddrFor(listenAddr)
+    let guessed = externalAddrFor(listenAddr, winners)
     if guessed != listenAddr:
       guesses.add(guessed)
   guesses & self.mostObservedProtosAndPorts()

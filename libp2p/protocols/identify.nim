@@ -69,6 +69,7 @@ type
     peerInfo*: PeerInfo
     sendSignedPeerRecord*: bool
     addressManager*: AddressManager
+    observerConnected*: proc(peerId: PeerId): bool {.gcsafe, raises: [].}
 
   IdentifyPushHandler* =
     proc(newInfo: IdentifyInfo): Future[void] {.gcsafe, raises: [].}
@@ -190,8 +191,10 @@ proc tryIdentify*(
       return err(newException(IdentityNoMatchError, "Peer ids don't match"))
 
   identifyMsg.observedAddr.ifValue(observed):
-    if not self.addressManager.addObservation(peer, observed):
-      trace "Observed address is not valid", observedAddr = observed
+    stream.observedAddr.ifValue(observerAddr):
+      if (self.observerConnected.isNil() or self.observerConnected(peer)) and
+          not self.addressManager.addObservation(peer, observed, observerAddr):
+        trace "Observed address is not valid", observedAddr = observed
 
   ok(makeIdentifyInfo(peer, identifyMsg))
 

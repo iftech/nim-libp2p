@@ -105,6 +105,7 @@ proc interfaceProvider(hosts: seq[string]): NetworkInterfaceProvider =
     res
 
 suite "AddressManager observations":
+  var observerAddress: ObserverAddress
   privateAccess(AddressManager)
 
   teardown:
@@ -118,18 +119,28 @@ suite "AddressManager observations":
     let maIP4 = ma("/ip4/0.0.0.0/tcp/80")
 
     check:
-      manager.addObservation(PeerId.random(), mostObservedIP4AndPort)
-      manager.addObservation(PeerId.random(), mostObservedIP4AndPort)
+      manager.addObservation(
+        PeerId.random(), mostObservedIP4AndPort, observerAddress.observerAddr()
+      )
+      manager.addObservation(
+        PeerId.random(), mostObservedIP4AndPort, observerAddress.observerAddr()
+      )
 
       manager.externalAddrFor(maIP4) == maIP4
 
-      manager.addObservation(PeerId.random(), ma("/ip4/1.2.3.0/tcp/2"))
-      manager.addObservation(PeerId.random(), ma("/ip4/1.2.3.1/tcp/1"))
+      manager.addObservation(
+        PeerId.random(), ma("/ip4/1.2.3.0/tcp/2"), observerAddress.observerAddr()
+      )
+      manager.addObservation(
+        PeerId.random(), ma("/ip4/1.2.3.1/tcp/1"), observerAddress.observerAddr()
+      )
 
       manager.externalAddrFor(maIP4) == ma("/ip4/1.2.3.0/tcp/80")
       manager.mostObservedProtosAndPorts().len == 0
 
-      manager.addObservation(PeerId.random(), mostObservedIP4AndPort)
+      manager.addObservation(
+        PeerId.random(), mostObservedIP4AndPort, observerAddress.observerAddr()
+      )
 
       manager.mostObservedProtosAndPorts() == @[mostObservedIP4AndPort]
 
@@ -137,18 +148,28 @@ suite "AddressManager observations":
     let maIP6 = ma("/ip6/::1/tcp/80")
 
     check:
-      manager.addObservation(PeerId.random(), mostObservedIP6AndPort)
-      manager.addObservation(PeerId.random(), mostObservedIP6AndPort)
+      manager.addObservation(
+        PeerId.random(), mostObservedIP6AndPort, observerAddress.observerAddr()
+      )
+      manager.addObservation(
+        PeerId.random(), mostObservedIP6AndPort, observerAddress.observerAddr()
+      )
 
       manager.externalAddrFor(maIP6) == maIP6
 
-      manager.addObservation(PeerId.random(), ma("/ip6/::2/tcp/2"))
-      manager.addObservation(PeerId.random(), ma("/ip6/::3/tcp/1"))
+      manager.addObservation(
+        PeerId.random(), ma("/ip6/::2/tcp/2"), observerAddress.observerAddr()
+      )
+      manager.addObservation(
+        PeerId.random(), ma("/ip6/::3/tcp/1"), observerAddress.observerAddr()
+      )
 
       manager.externalAddrFor(maIP6) == ma("/ip6/::2/tcp/80")
       manager.mostObservedProtosAndPorts().len == 1
 
-      manager.addObservation(PeerId.random(), mostObservedIP6AndPort)
+      manager.addObservation(
+        PeerId.random(), mostObservedIP6AndPort, observerAddress.observerAddr()
+      )
 
       manager.mostObservedProtosAndPorts() ==
         @[mostObservedIP4AndPort, mostObservedIP6AndPort]
@@ -159,9 +180,15 @@ suite "AddressManager observations":
     let mostObservedIP4AndPort = ma("/ip4/1.2.3.4/tcp/1")
 
     check:
-      manager.addObservation(PeerId.random(), mostObservedIP4AndPort)
-      manager.addObservation(PeerId.random(), mostObservedIP4AndPort)
-      manager.addObservation(PeerId.random(), mostObservedIP4AndPort)
+      manager.addObservation(
+        PeerId.random(), mostObservedIP4AndPort, observerAddress.observerAddr()
+      )
+      manager.addObservation(
+        PeerId.random(), mostObservedIP4AndPort, observerAddress.observerAddr()
+      )
+      manager.addObservation(
+        PeerId.random(), mostObservedIP4AndPort, observerAddress.observerAddr()
+      )
 
       manager.externalAddrFor(ma("/ip4/0.0.0.0")) == ma("/ip4/1.2.3.4")
 
@@ -173,14 +200,116 @@ suite "AddressManager observations":
 
     startAndDeferStop(manager)
     for _ in 0 ..< 5:
-      check manager.addObservation(observer, observed)
+      check manager.addObservation(observer, observed, observerAddress.observerAddr())
 
     check manager.mostObservedProtosAndPorts().len == 0
 
     for _ in 0 ..< 2:
-      check manager.addObservation(PeerId.random(), observed)
+      check manager.addObservation(
+        PeerId.random(), observed, observerAddress.observerAddr()
+      )
 
     check manager.mostObservedProtosAndPorts() == @[observed]
+
+  asyncTest "peers behind one IPv4 address or one IPv6 /56 cast one vote":
+    let
+      manager = makeManager(minCount = 3)
+      observed = ma("/ip4/1.2.3.4/tcp/1")
+
+    startAndDeferStop(manager)
+    for i in 0 ..< 10:
+      check manager.addObservation(
+        PeerId.random(), observed, ma("/ip4/203.0.113.9/tcp/" & $(4000 + i))
+      )
+      check manager.addObservation(
+        PeerId.random(), observed, ma("/ip6/2001:db8:0:" & $i & "::1/tcp/4001")
+      )
+    check manager.mostObservedProtosAndPorts().len == 0
+
+    check manager.addObservation(
+      PeerId.random(), observed, ma("/ip4/203.0.113.10/tcp/1")
+    )
+    check manager.mostObservedProtosAndPorts() == @[observed]
+
+  asyncTest "an observer without an IP is ignored":
+    let manager = makeManager(minCount = 1)
+    startAndDeferStop(manager)
+    check:
+      not manager.addObservation(
+        PeerId.random(), ma("/ip4/1.2.3.4/tcp/1"), ma("/dns4/relay.example/tcp/1")
+      )
+      manager.mostObservedProtosAndPorts().len == 0
+
+  asyncTest "mapped IPv4 observers count by their IPv4 address":
+    let
+      manager = makeManager(minCount = 2)
+      observed = ma("/ip4/1.2.3.4/tcp/1")
+    startAndDeferStop(manager)
+
+    check:
+      manager.addObservation(
+        PeerId.random(), observed, ma("/ip6/::ffff:203.0.113.9/tcp/4001")
+      )
+      manager.addObservation(PeerId.random(), observed, ma("/ip4/203.0.113.9/tcp/4001"))
+      manager.mostObservedProtosAndPorts().len == 0
+      manager.addObservation(
+        PeerId.random(), observed, ma("/ip6/::ffff:203.0.113.10/tcp/4001")
+      )
+      manager.mostObservedProtosAndPorts() == @[observed]
+
+  asyncTest "a relayed observer is ignored":
+    let manager = makeManager(minCount = 1)
+    startAndDeferStop(manager)
+    check:
+      not manager.addObservation(
+        PeerId.random(),
+        ma("/ip4/1.2.3.4/tcp/1"),
+        ma("/ip4/203.0.113.9/tcp/4001/p2p-circuit"),
+      )
+      manager.mostObservedProtosAndPorts().len == 0
+
+  asyncTest "a disconnected observer no longer votes":
+    let
+      manager = makeManager(minCount = 2)
+      observed = ma("/ip4/1.2.3.4/tcp/1")
+      leaving = PeerId.random()
+
+    startAndDeferStop(manager)
+    check:
+      manager.addObservation(leaving, observed, observerAddress.observerAddr())
+      manager.addObservation(PeerId.random(), observed, observerAddress.observerAddr())
+      manager.mostObservedProtosAndPorts() == @[observed]
+
+    await manager.forgetObserver(leaving)
+    check manager.mostObservedProtosAndPorts().len == 0
+
+  asyncTest "disconnect withdraws an AutoNAT v1 observed mapping":
+    let
+      listenAddr = ma("/ip4/192.168.0.2/tcp/1")
+      mappedAddr = ma("/ip4/1.2.3.4/tcp/1")
+      peerInfo = makePeerInfo(@[listenAddr])
+      manager = makeManager(minCount = 2)
+      leaving = PeerId.random()
+
+    startAndDeferStop(manager, peerInfo)
+    let mapper: AddressMapper = proc(
+        listenAddrs: seq[MultiAddress]
+    ): Future[seq[MultiAddress]] {.async: (raises: [CancelledError]).} =
+      for listenAddr in listenAddrs:
+        result.add(manager.externalAddrFor(listenAddr))
+    manager.addMapper(mapper, AddrSource.Autonat)
+    check:
+      manager.addObservation(leaving, mappedAddr, observerAddress.observerAddr())
+      manager.addObservation(
+        PeerId.random(), mappedAddr, observerAddress.observerAddr()
+      )
+    await peerInfo.update()
+    check mappedAddr in peerInfo.addrs
+
+    await manager.forgetObserver(leaving)
+    check:
+      mappedAddr notin peerInfo.addrs
+      listenAddr in peerInfo.addrs
 
   asyncTest "the last report of a peer replaces its previous one":
     let
@@ -191,11 +320,11 @@ suite "AddressManager observations":
 
     startAndDeferStop(manager)
     check:
-      manager.addObservation(PeerId.random(), first)
-      manager.addObservation(observer, first)
+      manager.addObservation(PeerId.random(), first, observerAddress.observerAddr())
+      manager.addObservation(observer, first, observerAddress.observerAddr())
       manager.mostObservedProtosAndPorts() == @[first]
 
-      manager.addObservation(observer, last)
+      manager.addObservation(observer, last, observerAddress.observerAddr())
       manager.mostObservedProtosAndPorts().len == 0
 
   asyncTest "a peer holds one slot of the window, whatever it reports":
@@ -205,13 +334,17 @@ suite "AddressManager observations":
       observed = ma("/ip4/1.2.3.4/tcp/1")
 
     startAndDeferStop(manager)
-    check manager.addObservation(PeerId.random(), observed)
+    check manager.addObservation(
+      PeerId.random(), observed, observerAddress.observerAddr()
+    )
 
     for i in 0 ..< 4:
-      check manager.addObservation(noisy, ma("/ip4/9.9.9." & $i & "/tcp/1"))
+      check manager.addObservation(
+        noisy, ma("/ip4/9.9.9." & $i & "/tcp/1"), observerAddress.observerAddr()
+      )
 
     check:
-      manager.addObservation(PeerId.random(), observed)
+      manager.addObservation(PeerId.random(), observed, observerAddress.observerAddr())
       manager.mostObservedProtosAndPorts() == @[observed]
 
   asyncTest "an address which is not a direct IP address with a transport is rejected":
@@ -220,15 +353,23 @@ suite "AddressManager observations":
       observed = ma("/ip4/1.2.3.4/tcp/1")
 
     startAndDeferStop(manager)
-    check manager.addObservation(PeerId.random(), observed)
+    check manager.addObservation(
+      PeerId.random(), observed, observerAddress.observerAddr()
+    )
 
     # the window is small: junk must neither be counted nor evict the good entry
     for _ in 0 ..< 4:
       check:
-        not manager.addObservation(PeerId.random(), ma("/dns4/example.com/tcp/1"))
-        not manager.addObservation(PeerId.random(), ma("/ip4/1.2.3.4"))
         not manager.addObservation(
-          PeerId.random(), ma("/ip4/1.2.3.4/tcp/1/p2p-circuit")
+          PeerId.random(), ma("/dns4/example.com/tcp/1"), observerAddress.observerAddr()
+        )
+        not manager.addObservation(
+          PeerId.random(), ma("/ip4/1.2.3.4"), observerAddress.observerAddr()
+        )
+        not manager.addObservation(
+          PeerId.random(),
+          ma("/ip4/1.2.3.4/tcp/1/p2p-circuit"),
+          observerAddress.observerAddr(),
         )
 
     check manager.mostObservedProtosAndPorts() == @[observed]
@@ -241,8 +382,12 @@ suite "AddressManager observations":
 
     startAndDeferStop(manager)
     check:
-      manager.addObservation(PeerId.random(), firstObserved)
-      manager.addObservation(PeerId.random(), lastObserved)
+      manager.addObservation(
+        PeerId.random(), firstObserved, observerAddress.observerAddr()
+      )
+      manager.addObservation(
+        PeerId.random(), lastObserved, observerAddress.observerAddr()
+      )
       manager.mostObservedProtosAndPorts() == @[lastObserved]
 
   asyncTest "a stopped manager rejects observations until it starts again":
@@ -251,16 +396,20 @@ suite "AddressManager observations":
       observed = ma("/ip4/1.2.3.4/tcp/1")
 
     manager.start()
-    check manager.addObservation(PeerId.random(), observed)
+    check manager.addObservation(
+      PeerId.random(), observed, observerAddress.observerAddr()
+    )
 
     manager.stop()
     check:
-      not manager.addObservation(PeerId.random(), observed)
+      not manager.addObservation(
+        PeerId.random(), observed, observerAddress.observerAddr()
+      )
       manager.mostObservedProtosAndPorts().len == 0
 
     manager.start()
     check:
-      manager.addObservation(PeerId.random(), observed)
+      manager.addObservation(PeerId.random(), observed, observerAddress.observerAddr())
       manager.mostObservedProtosAndPorts() == @[observed]
 
     manager.stop()
@@ -278,7 +427,7 @@ suite "AddressManager observations":
 
     check:
       manager.started
-      manager.addObservation(PeerId.random(), observed)
+      manager.addObservation(PeerId.random(), observed, observerAddress.observerAddr())
       manager.mostObservedProtosAndPorts() == @[observed]
 
     manager.stop()
@@ -295,16 +444,68 @@ suite "AddressManager observations":
 
     check:
       not manager.started
-      not manager.addObservation(PeerId.random(), observed)
+      not manager.addObservation(
+        PeerId.random(), observed, observerAddress.observerAddr()
+      )
       manager.mostObservedProtosAndPorts().len == 0
 
     manager.start()
-    check manager.addObservation(PeerId.random(), observed)
+    check manager.addObservation(
+      PeerId.random(), observed, observerAddress.observerAddr()
+    )
     manager.stop()
 
 suite "AddressManager wildcard expansion":
   let provider =
     interfaceProvider(@["127.0.0.1:0", "192.168.1.22:0", "[::1]:0", "[fe80::1]:0"])
+
+  test "interface results are fetched lazily once per family per expansion":
+    var calls: array[AddressFamily, int]
+    let interfaces = interfaceProvider(@["192.168.1.22:0", "[fe80::1]:0"])
+    let countingProvider: NetworkInterfaceProvider = proc(
+        family: AddressFamily
+    ): seq[InterfaceAddress] {.gcsafe, raises: [].} =
+      calls[family].inc()
+      interfaces(family)
+
+    # for a concrete IP, counts should not change.
+    discard expandWildcardAddresses(countingProvider, @[ma("/ip4/127.0.0.1/tcp/4001")])
+    check calls[AddressFamily.IPv4] == 0
+    check calls[AddressFamily.IPv6] == 0
+
+    # for wildcard address, counts should change once per call per family
+    let inputs = @[
+      ma("/ip4/0.0.0.0/tcp/4001"),
+      ma("/ip4/0.0.0.0/tcp/4002"),
+      ma("/ip6/::/tcp/4001"),
+      ma("/ip6/::/tcp/4002"),
+    ]
+    let expected = @[
+      ma("/ip4/192.168.1.22/tcp/4001"),
+      ma("/ip4/192.168.1.22/tcp/4002"),
+      ma("/ip6/fe80::1/tcp/4001"),
+      ma("/ip4/192.168.1.22/tcp/4001"),
+      ma("/ip6/fe80::1/tcp/4002"),
+      ma("/ip4/192.168.1.22/tcp/4002"),
+    ]
+    for iteration in 1 .. 5:
+      check expandWildcardAddresses(countingProvider, inputs) == expected
+      check calls[AddressFamily.IPv4] == iteration
+      check calls[AddressFamily.IPv6] == iteration
+
+  test "empty interface results are cached for each expansion":
+    var calls: array[AddressFamily, int]
+    let countingProvider: NetworkInterfaceProvider = proc(
+        family: AddressFamily
+    ): seq[InterfaceAddress] {.gcsafe, raises: [].} =
+      calls[family].inc()
+      @[]
+
+    let inputs = @[ma("/ip6/::/tcp/4001"), ma("/ip6/::/tcp/4002")]
+    for iteration in 1 .. 5:
+      check expandWildcardAddresses(countingProvider, inputs).len == 0
+      check calls[AddressFamily.IPv4] == iteration
+      check calls[AddressFamily.IPv6] == iteration
 
   test "an IPv4 wildcard expands to the IPv4 interfaces only":
     check expandWildcardAddresses(provider, @[ma("/ip4/0.0.0.0/tcp/4001")]) ==
@@ -375,6 +576,7 @@ suite "AddressManager candidates":
       manager.candidates().len == 0
 
 suite "AddressManager verification":
+  var observerAddress: ObserverAddress
   teardown:
     checkTrackers()
 
@@ -653,7 +855,9 @@ suite "AddressManager verification":
     manager.deriveIdentifyCandidates = true
     startAndDeferStop(manager, peerInfo)
     manager.add(directAddr, AddrSource.Listen)
-    check manager.addObservation(PeerId.random(), observed)
+    check manager.addObservation(
+      PeerId.random(), observed, observerAddress.observerAddr()
+    )
 
     checkUntilTimeout:
       verifier.timesAsked(directAddr) >= 3
@@ -673,7 +877,9 @@ suite "AddressManager verification":
     # with no listen address the guess is the only candidate a dial-back reaches
     manager.deriveIdentifyCandidates = true
     startAndDeferStop(manager, peerInfo)
-    check manager.addObservation(PeerId.random(), observed)
+    check manager.addObservation(
+      PeerId.random(), observed, observerAddress.observerAddr()
+    )
 
     checkUntilTimeout:
       manager.reachability() == NetworkReachability.NotReachable
@@ -698,19 +904,25 @@ suite "AddressManager verification":
     manager.deriveIdentifyCandidates = true
     startAndDeferStop(manager, peerInfo)
 
-    check manager.addObservation(PeerId.random(), firstIp4)
+    check manager.addObservation(
+      PeerId.random(), firstIp4, observerAddress.observerAddr()
+    )
     checkUntilTimeout:
       verifier.timesAsked(firstIp4) == 1
 
     # two newer refutations fill the ring of two and evict the first guess
-    check manager.addObservation(PeerId.random(), secondIp4)
-    check manager.addObservation(PeerId.random(), ip6)
+    check manager.addObservation(
+      PeerId.random(), secondIp4, observerAddress.observerAddr()
+    )
+    check manager.addObservation(PeerId.random(), ip6, observerAddress.observerAddr())
     checkUntilTimeout:
       secondIp4 in verifier.asked
       ip6 in verifier.asked
 
     # the evicted guess becomes a candidate again on a new observation
-    check manager.addObservation(PeerId.random(), firstIp4)
+    check manager.addObservation(
+      PeerId.random(), firstIp4, observerAddress.observerAddr()
+    )
     checkUntilTimeout:
       verifier.timesAsked(firstIp4) >= 2
 
@@ -728,7 +940,9 @@ suite "AddressManager verification":
     startAndDeferStop(manager, peerInfo)
 
     for _ in 0 ..< 3:
-      check manager.addObservation(PeerId.random(), observed)
+      check manager.addObservation(
+        PeerId.random(), observed, observerAddress.observerAddr()
+      )
 
     checkUntilTimeout:
       manager.candidates().anyIt(
@@ -1110,10 +1324,10 @@ suite "AddressManager address mapper":
     manager.addMapper(mapper, AddrSource.Upnp)
     await peerInfo.update()
 
-    manager.add(mappedAddr, AddrSource.Autonat)
+    manager.add(mappedAddr, AddrSource.NatPmp)
 
     check manager.candidates().anyIt(
-      it.address == mappedAddr and it.sources == {AddrSource.Upnp, AddrSource.Autonat}
+      it.address == mappedAddr and it.sources == {AddrSource.Upnp, AddrSource.NatPmp}
     )
 
     manager.removeMapper(mapper)
@@ -1122,8 +1336,39 @@ suite "AddressManager address mapper":
     check:
       peerInfo.addrs == @[listenAddr, mappedAddr]
       manager.candidates().anyIt(
-        it.address == mappedAddr and it.sources == {AddrSource.Autonat}
+        it.address == mappedAddr and it.sources == {AddrSource.NatPmp}
       )
+
+  asyncTest "with a verifier, an AutoNAT mapper guess is announced only once confirmed":
+    let
+      listenAddr = ma("/ip4/192.168.0.2/tcp/1")
+      mappedAddr = ma("/ip4/1.2.3.4/tcp/1")
+      peerInfo = makePeerInfo(@[listenAddr])
+      manager = makeManager(verifier = makeStubVerifier())
+
+    startAndDeferStop(manager, peerInfo)
+    manager.addMapper(constantMapper(@[mappedAddr]), AddrSource.Autonat)
+    await peerInfo.update()
+
+    check mappedAddr notin peerInfo.addrs
+
+    check manager.update(mappedAddr, AddrState.Confirmed)
+    await peerInfo.update()
+
+    check mappedAddr in peerInfo.addrs
+
+  asyncTest "without a verifier (AutoNAT v1), an AutoNAT mapper guess is announced":
+    let
+      listenAddr = ma("/ip4/192.168.0.2/tcp/1")
+      mappedAddr = ma("/ip4/1.2.3.4/tcp/1")
+      peerInfo = makePeerInfo(@[listenAddr])
+      manager = makeManager()
+
+    startAndDeferStop(manager, peerInfo)
+    manager.addMapper(constantMapper(@[mappedAddr]), AddrSource.Autonat)
+    await peerInfo.update()
+
+    check mappedAddr in peerInfo.addrs
 
   asyncTest "a candidate a feeder adds is announced and survives the chain":
     let
@@ -1195,6 +1440,7 @@ suite "AddressManager address mapper":
       )
 
 suite "AddressManager verify and announce":
+  var observerAddress: ObserverAddress
   teardown:
     checkTrackers()
 
@@ -1223,7 +1469,9 @@ suite "AddressManager verify and announce":
 
     # identify reports: three peers on the same address reach the quorum
     for _ in 0 ..< 3:
-      check manager.addObservation(PeerId.random(), observed)
+      check manager.addObservation(
+        PeerId.random(), observed, observerAddress.observerAddr()
+      )
 
     await peerInfo.update()
 
@@ -1241,6 +1489,7 @@ suite "AddressManager verify and announce":
       manager.candidates().anyIt(it.address == observed)
 
 suite "Switch-owned AddressManager":
+  var observerAddress: ObserverAddress
   privateAccess(AddressManager)
 
   teardown:
@@ -1300,13 +1549,19 @@ suite "Switch-owned AddressManager":
 
     # minCount is 1, so a single observation is enough
     check:
-      switch.addressManager.addObservation(PeerId.random(), firstObserved)
+      switch.addressManager.addObservation(
+        PeerId.random(), firstObserved, observerAddress.observerAddr()
+      )
       switch.addressManager.mostObservedProtosAndPorts() == @[firstObserved]
 
     # maxSize is 2, so the third observation drops the first one
     check:
-      switch.addressManager.addObservation(PeerId.random(), lastObserved)
-      switch.addressManager.addObservation(PeerId.random(), lastObserved)
+      switch.addressManager.addObservation(
+        PeerId.random(), lastObserved, observerAddress.observerAddr()
+      )
+      switch.addressManager.addObservation(
+        PeerId.random(), lastObserved, observerAddress.observerAddr()
+      )
       switch.addressManager.mostObservedProtosAndPorts() == @[lastObserved]
 
   asyncTest "the switch starts and stops the manager":
@@ -1320,6 +1575,53 @@ suite "Switch-owned AddressManager":
     await switch.stop()
     check not switch.addressManager.started
 
+  asyncTest "a peer's identify observation is dropped when it disconnects":
+    let
+      switch = makeStandardSwitch(TcpAutoAddress)
+      peer = makeStandardSwitch(TcpAutoAddress)
+    await allFutures(switch.start(), peer.start())
+    defer:
+      await allFutures(switch.stop(), peer.stop())
+
+    await switch.connect(peer)
+    check switch.addressManager.observations.len == 1
+
+    await switch.disconnect(peer)
+    check switch.addressManager.observations.len == 0
+
+  asyncTest "a manually assembled switch forgets disconnected observers":
+    let
+      built = makeStandardSwitch(ma("/memorytransport/*"))
+      switch = Switch(
+        peerInfo: built.peerInfo,
+        connManager: built.connManager,
+        transports: built.transports,
+        muxedUpgrade: built.muxedUpgrade,
+        ms: built.ms,
+        dialer: built.dialer,
+        peerStore: built.peerStore,
+        nameResolver: built.nameResolver,
+        addressManager: built.addressManager,
+        services: built.services,
+        rng: built.rng,
+      )
+      observer = PeerId.random()
+
+    await switch.start()
+    defer:
+      await switch.stop()
+
+    check switch.addressManager.addObservation(
+      observer, ma("/ip4/1.2.3.4/tcp/1"), observerAddress.observerAddr()
+    )
+    await switch.connManager.triggerPeerEvents(
+      observer, PeerEvent(kind: PeerEventKind.Joined)
+    )
+    await switch.connManager.triggerPeerEvents(
+      observer, PeerEvent(kind: PeerEventKind.Left)
+    )
+    check switch.addressManager.observations.len == 0
+
   asyncTest "stopping the switch drops the observations":
     let
       switch = makeStandardSwitch(ma("/memorytransport/*"))
@@ -1328,8 +1630,10 @@ suite "Switch-owned AddressManager":
 
     await switch.start()
 
-    for _ in 0 ..< 3:
-      check switch.addressManager.addObservation(PeerId.random(), observed)
+    for _ in 0 ..< DefaultObservedAddrMinCount:
+      check switch.addressManager.addObservation(
+        PeerId.random(), observed, observerAddress.observerAddr()
+      )
 
     check:
       switch.addressManager.mostObservedProtosAndPorts() == @[observed]

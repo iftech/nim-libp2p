@@ -6,9 +6,10 @@
 {.push raises: [].}
 {.used.}
 
-import tables, hashes
+import tables, hashes, chronicles
 import multibase, multicodec, multihash, vbuffer, varint, results
 import stew/base58
+import utils/shortlog
 
 export results
 
@@ -107,7 +108,7 @@ proc decode(data: openArray[byte]): Result[Cid, CidError] =
           else:
             offset += res
             var mcodec =
-              CodeContentIds.getOrDefault(cast[int](codec), InvalidMultiCodec)
+              CodeContentIds.getOrDefault(int(toMultiCodec(codec)), InvalidMultiCodec)
             if mcodec == InvalidMultiCodec:
               err(CidError.Incorrect)
             else:
@@ -162,7 +163,7 @@ proc validate*(ctype: typedesc[Cid], data: openArray[byte]): bool =
     return false
   LP.getUVarint(data.toOpenArray(offset, last), length, codec).isOkOr:
     return false
-  var mcodec = CodeContentIds.getOrDefault(cast[int](codec), InvalidMultiCodec)
+  var mcodec = CodeContentIds.getOrDefault(int(toMultiCodec(codec)), InvalidMultiCodec)
   if mcodec == InvalidMultiCodec:
     return false
   offset += length
@@ -280,3 +281,9 @@ proc `$`*(cid: Cid): string =
     res.get("")
   else:
     ""
+
+func shortLog*(cid: Cid): string =
+  shortLog($cid)
+
+chronicles.formatIt(Cid):
+  shortLog(it)

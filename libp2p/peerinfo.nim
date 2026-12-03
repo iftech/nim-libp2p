@@ -7,6 +7,7 @@ import std/[algorithm, sequtils]
 import pkg/[chronos, chronicles]
 import ./results
 import
+  address_types,
   peerid,
   multiaddress,
   multicodec,
@@ -17,19 +18,21 @@ import
   utils/lock,
   utils/shortlog
 
-export peerid, multiaddress, crypto, routing_record, peeraddrpolicy, errors, results
+export
+  address_types, peerid, multiaddress, crypto, routing_record, peeraddrpolicy, errors,
+  results
 
 logScope:
   topics = "libp2p peer-info"
+
+const
+  ErrSigningPeerRecordFailed* = "Signing peer record update failed"
+  ErrSignedPeerRecordSeqNoExhausted* = "Signed peer record sequence number exhausted"
 
 const p2pMultiCodec = multiCodec("p2p")
 
 type
   PeerInfoError* = object of LPError
-
-  AddressMapper* = proc(listenAddrs: seq[MultiAddress]): Future[seq[MultiAddress]] {.
-    gcsafe, async: (raises: [CancelledError])
-  .} ## A proc that resolves listen addresses into dialable addresses.
 
   PeerInfoObserver* = proc(p: PeerInfo) {.gcsafe, raises: [].}
     ## A callback type for observing changes in a `PeerInfo`'s resolved addresses.
@@ -61,6 +64,8 @@ type
     privateKey*: PrivateKey
     publicKey*: PublicKey
     signedPeerRecord*: SignedPeerRecord
+    addressRevision*: uint64
+    hasAddressSnapshot: bool
     observers: seq[PeerInfoObserver]
     expandAddrsLock: AsyncLock
     ## serializes address-mapper passes, which can mutate mapper state
@@ -89,6 +94,35 @@ proc removeObserver*(p: PeerInfo, observer: PeerInfoObserver) =
 proc notifyObservers*(p: PeerInfo) =
   for observer in p.observers:
     observer(p)
+
+proc publishAddresses*(p: PeerInfo, resolution: AddressResolution): LPResult[bool] =
+  ## Sign before replacing any state, so signing failure leaves a consistent snapshot.
+  if resolution.stale or resolution.revision < p.addressRevision:
+    return ok(false)
+
+  let changed = p.addrs != resolution.addrs
+  if not changed and p.hasAddressSnapshot:
+    p.addressRevision = resolution.revision
+    return ok(false)
+
+  let signed = block:
+    var record = PeerRecord.init(p.peerId, resolution.addrs)
+    let previousSeqNo = p.signedPeerRecord.data.seqNo
+    if record.seqNo <= previousSeqNo:
+      if previousSeqNo == high(uint64):
+        return err(ErrSignedPeerRecordSeqNoExhausted)
+    record.seqNo = previousSeqNo + 1
+    SignedPeerRecord.init(p.privateKey, record).valueOr:
+      return err(error, ErrSigningPeerRecordFailed)
+
+  p.addrs = resolution.addrs
+  p.signedPeerRecord = signed
+  p.addressRevision = resolution.revision
+  p.hasAddressSnapshot = true
+
+  if changed:
+    p.notifyObservers()
+  ok(changed)
 
 proc ensureExpandAddrsLock(p: PeerInfo): AsyncLock =
   ## `PeerInfo` is public and can be constructed directly, bypassing `tryNew`.

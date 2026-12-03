@@ -499,7 +499,8 @@ proc handleControl(g: GossipSub, peer: PubSubPeer, control: ControlMessage) =
   g.handlePrune(peer, control.prune)
 
   var respControl: ControlMessage
-  g.handleIDontWant(peer, control.idontwant)
+  let savedBytes = g.handleIDontWant(peer, control.idontwant)
+  libp2p_gossipsub_saved_bytes.inc(savedBytes.int64, labelValues = ["cancelled_relay"])
   let iwant = g.handleIHave(peer, control.ihave)
   if iwant.messageIDs.len > 0:
     respControl.iwant.add(iwant)
@@ -711,11 +712,12 @@ proc messageOverhead(
     do:
       0
 
-  result = msgSize - payloadSize - controlSize
+  var overhead = msgSize - payloadSize - controlSize
   if fromTopicStream:
     # The decoded topic comes from the stream header, not this frame's bytes.
     for message in msg.messages:
-      result += message.topic.len
+      overhead += message.topic.len
+  overhead
 
 proc recordOverheadMetrics(g: GossipSub, peer: PubSubPeer, overhead: int) =
   let now = Moment.now()
@@ -810,7 +812,7 @@ template processRPC(
       peer, size = rpcMsg.subscriptions.len, limit = g.topicsHigh
     peer.behaviourPenalty += SubscriptionFloodPenalty
 
-  # Gathered from the whole RPC, so that the queue is scanned at most once.
+  # Deduplicate cancellation lookups within this RPC.
   var duplicates: HashSet[SaltedId]
 
   for i in 0 ..< rpcMsg.messages.len(): # for every message
@@ -819,6 +821,12 @@ template processRPC(
 
     template topic(): string =
       msg.topic
+
+    # avoid processing messages we are not interested in
+    if topic notin g.topics:
+      trace "Dropping message of topic without subscription",
+        topic = shortLog(topic), peer
+      continue
 
     let msgIdResult = g.msgIdProvider(msg)
 
@@ -830,12 +838,6 @@ template processRPC(
     let
       msgId = msgIdResult.get
       msgIdSalted = g.salt(msgId)
-
-    # avoid processing messages we are not interested in
-    if topic notin g.topics:
-      trace "Dropping message of topic without subscription",
-        msgId = shortLog(msgId), peer
-      continue
 
     # release before validation, so a bad copy cannot block the retry
     g.requestedIWants.del(msgIdSalted)
@@ -890,15 +892,13 @@ template processRPC(
     await g.acquireValidationSlot(peer, msgIdSalted)
     g.pendingTasks.trackFut(g.validateAndRelay(msg, msgId, msgIdSalted, peer))
 
-  var sawIDontWant = false
   rpcMsg.control.ifValue(control):
-    sawIDontWant = control.idontwant.len > 0
     g.handleControl(peer, control)
 
-  # Runs after handleControl, so the scan sees the IDONTWANTs of this RPC.
-  if duplicates.len > 0 or sawIDontWant:
+  if duplicates.len > 0:
+    let savedBytes = peer.cancelQueuedRelays(duplicates)
     libp2p_gossipsub_saved_bytes.inc(
-      peer.cancelQueuedRelays(duplicates).int64, labelValues = ["cancelled_relay"]
+      savedBytes.int64, labelValues = ["cancelled_relay"]
     )
 
   # Now, check subscription to update the meshes if required
@@ -1026,7 +1026,7 @@ proc makePeersForPublishDefault(
       if g.parameters.bandwidthEstimatebps > 0:
         let
           bandwidth = (g.parameters.bandwidthEstimatebps) div 8 div 1000
-            # Divisions are to convert it to Bytes per ms TODO replace with bandwidth estimate
+            # Divisions are to convert it to Bytes per ms TODO #3582: use measured bandwidth
           msToTransmit = max(dataLen div bandwidth, 1)
         max(
           g.parameters.heartbeatInterval.milliseconds div msToTransmit,
