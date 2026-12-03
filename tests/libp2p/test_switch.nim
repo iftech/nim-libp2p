@@ -79,6 +79,9 @@ proc makeFailingWsSwitch(
     .build()
   (switch, FailingWsTransport(switch.transports.filterIt(it of FailingWsTransport)[0]))
 
+proc noopHandler(stream: Stream, proto: string) {.async: (raises: [CancelledError]).} =
+  discard
+
 suite "Switch":
   teardown:
     checkTrackers()
@@ -1234,7 +1237,7 @@ suite "Switch":
   asyncTest "stopping during transport startup prevents a late listener":
     let (switch, ws) = makeFailingWsSwitch(@[WsAutoAddress])
     ws.entered = newAsyncEvent()
-    ws.gate = newFuture[void]("test.transportStartGate")
+    ws.gate = Future[void].Raising([CancelledError]).init("test.transportStartGate")
 
     let startFut = switch.start()
     await ws.entered.wait()
@@ -1253,10 +1256,7 @@ suite "Switch":
       gate: Future[void].Raising([CancelledError]).init("test.protocolStartGate"),
     )
     protocol.codec = TestCodec
-    protocol.handler = proc(
-        stream: Stream, proto: string
-    ) {.async: (raises: [CancelledError]).} =
-      discard
+    protocol.handler = noopHandler
     switch.mount(protocol)
 
     let startFut = switch.start()

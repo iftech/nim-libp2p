@@ -894,7 +894,7 @@ proc `verifyInterval=`*(self: AddressManager, interval: Duration) =
   self.restartHeartbeat()
 
 proc start*(self: AddressManager, deferReachability = false) =
-  if self.started:
+  if self.started and not self.shuttingDown:
     return
   inc self.lifecycleId
   self.shuttingDown = false
