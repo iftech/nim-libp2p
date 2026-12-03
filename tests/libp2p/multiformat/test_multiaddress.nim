@@ -286,6 +286,25 @@ suite "Protobuf serialization of types containing MultiAddress":
     check decoded.ma == base.ma
 
 suite "MultiAddress test suite":
+  test "Strip only a terminal peer ID from a multiaddress":
+    const peer = "QmcgpsyWgH8Y8ajJz1Cu72KnS5uo2Aa2LpzU7kinSupNKC"
+    let
+      direct = MultiAddress.init("/ip4/127.0.0.1/tcp/1234").get()
+      full = MultiAddress.init($direct & "/p2p/" & peer).get()
+      relay = MultiAddress.init($full & "/p2p-circuit").get()
+      relayFull = MultiAddress.init($relay & "/p2p/" & peer).get()
+      peerOnly = MultiAddress.init("/p2p/" & peer).get()
+      nonterminal = MultiAddress.init($full & "/tcp/5678").get()
+      empty = MultiAddress.init()
+    check:
+      full.stripPeerId() == direct
+      direct.stripPeerId() == direct
+      relayFull.stripPeerId() == relay
+      relay.stripPeerId() == relay
+      peerOnly.stripPeerId() == peerOnly
+      nonterminal.stripPeerId() == nonterminal
+      empty.stripPeerId() == empty
+
   test "go-multiaddr success test vectors":
     for item in SuccessVectors:
       var a = MultiAddress.init(item).get()
