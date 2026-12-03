@@ -188,7 +188,7 @@ func onAddressChange*(self: AddressManager): AddressChangeHandler =
   self.onAddressChange
 
 proc `onAddressChange=`*(self: AddressManager, handler: AddressChangeHandler) =
-  ## A synchronous signal for Switch to enqueue work; suppressed inside batches.
+  ## A synchronous signal for Switch to enqueue work.
   self.onAddressChange = handler
 
 method verify*(

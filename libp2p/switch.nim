@@ -30,7 +30,6 @@ import
   address_manager,
   observedaddrmanager,
   utils/future,
-  utils/lock,
   crypto/rng
 
 export connmanager, upgrade, dialer, peerstore, address_manager, observedaddrmanager
@@ -69,10 +68,7 @@ type
     nameResolver*: NameResolver
     addressManager*: AddressManager
     forgetObservationHandler: PeerEventHandler
-    addressRefreshLock: AsyncLock
-      ## Serializes address resolution and publication with the initial startup publication.
     addressRefreshFut: Future[void]
-    addressRefreshRequested: bool
     startingAddresses: bool
     started: bool
     stopping: bool
@@ -436,46 +432,35 @@ proc isStopping*(s: Switch): bool =
   ## True from the beginning of shutdown until the next start.
   s.stopping
 
-proc refreshAddresses(
-    s: Switch, onlyDirty: bool
-) {.async: (raises: [CancelledError]).} =
-  ## Switch serializes resolution and publication, coalescing deferred requests.
-  if s.addressRefreshLock.isNil():
-    return # The manager has not been started yet.
-  withLock s.addressRefreshLock:
-    if s.stopping or not s.addressManager.isRunning or s.startingAddresses:
-      return
-    if onlyDirty and s.peerInfo.addressRevision >= s.addressManager.revision:
-      return
-    while not s.stopping and s.addressManager.isRunning:
-      s.addressRefreshRequested = false
+proc requestAddressRefresh(s: Switch) =
+  if not s.addressRefreshFut.isNil and not s.addressRefreshFut.finished:
+    return
+
+  proc refresh() {.async: (raises: [CancelledError]).} =
+    # Do not run mappers inside a synchronous manager setter.
+    await sleepAsync(0.milliseconds)
+    while not s.stopping and s.addressManager.isRunning and
+        s.peerInfo.addressRevision < s.addressManager.revision:
       let resolution = await s.addressManager.resolve()
-      if s.stopping or not s.addressManager.isRunning or s.startingAddresses:
+      if s.stopping or not s.addressManager.isRunning:
         return
       if resolution.stale:
         continue
       discard s.peerInfo.publishAddresses(resolution).valueOr:
         error "Publishing addresses failed", error = error
         return
-      return
-
-proc refreshAddresses*(s: Switch) {.async: (raises: [CancelledError]).} =
-  ## Explicitly refresh, including mappers whose inputs depend on external state.
-  await s.refreshAddresses(false)
-
-proc requestAddressRefresh(s: Switch) =
-  s.addressRefreshRequested = true
-  if not s.addressRefreshFut.isNil() and not s.addressRefreshFut.finished():
-    return
-
-  proc refresh() {.async: (raises: [CancelledError]).} =
-    # Do not run mappers inside a synchronous manager setter.
-    await stepsAsync(1)
-    while s.addressRefreshRequested and not s.stopping:
-      s.addressRefreshRequested = false
-      await s.refreshAddresses(true)
 
   s.addressRefreshFut = refresh()
+
+proc refreshAddresses*(s: Switch) {.async: (raises: [CancelledError]).} =
+  ## Refresh even when mapper inputs changed without a manager setter.
+  if s.stopping or s.startingAddresses or not s.addressManager.isRunning:
+    return
+  s.addressManager.invalidate()
+  s.requestAddressRefresh()
+  # `one(s.addressRefreshFut)` gives each caller its own future to wait on, so cancelling refreshAddresses
+  # does not cancel the shared worker or interrupt other callers.
+  discard await one(s.addressRefreshFut)
 
 proc stop*(s: Switch) {.async: (raises: [CancelledError]).} =
   ## Stop listening on every transport, and
@@ -487,7 +472,6 @@ proc stop*(s: Switch) {.async: (raises: [CancelledError]).} =
   s.stopping = true
   s.addressManager.beginShutdown()
   await s.startFuts.cancelAndWait()
-  s.addressRefreshRequested = false
   if not s.addressRefreshFut.isNil():
     await s.addressRefreshFut.cancelAndWait()
     s.addressRefreshFut = nil
@@ -559,8 +543,6 @@ proc start*(s: Switch) {.async: (raises: [CancelledError, LPError]).} =
 
   # started first, so that it owns the mapper chain before any service adds one
   doAssert not s.addressManager.isNil(), MissingAddressManager
-  if s.addressRefreshLock.isNil():
-    s.addressRefreshLock = newAsyncLock()
   s.startingAddresses = true
   s.addressManager.start(deferReachability = true)
 
@@ -596,23 +578,22 @@ proc start*(s: Switch) {.async: (raises: [CancelledError, LPError]).} =
       s.acceptFuts.add(s.accept(t))
       boundAddrs &= t.addrs
 
-    withLock s.addressRefreshLock:
+    if s.stopping or s.addressManager.shuttingDown:
+      raise newException(LPError, "switch stopped during startup")
+    s.addressManager.setBoundAddrs(boundAddrs)
+    var initial = await s.addressManager.resolve()
+    while initial.stale:
       if s.stopping or s.addressManager.shuttingDown:
         raise newException(LPError, "switch stopped during startup")
-      s.addressManager.setBoundAddrs(boundAddrs)
-      var initial = await s.addressManager.resolve()
-      while initial.stale:
-        if s.stopping or s.addressManager.shuttingDown:
-          raise newException(LPError, "switch stopped during startup")
-        initial = await s.addressManager.resolve()
-      discard s.peerInfo.publishAddresses(initial).valueOr:
-        raise newException(LPError, "initial address publication failed: " & $error)
-      s.addressManager.onAddressChange = proc() =
-        s.requestAddressRefresh()
-      s.startingAddresses = false
-      s.addressManager.enableReachabilityNotifications()
-      if s.peerInfo.addressRevision < s.addressManager.revision:
-        s.requestAddressRefresh()
+      initial = await s.addressManager.resolve()
+    discard s.peerInfo.publishAddresses(initial).valueOr:
+      raise newException(LPError, "initial address publication failed: " & $error)
+    s.addressManager.onAddressChange = proc() =
+      s.requestAddressRefresh()
+    s.startingAddresses = false
+    s.addressManager.enableReachabilityNotifications()
+    if s.peerInfo.addressRevision < s.addressManager.revision:
+      s.requestAddressRefresh()
     # Protocol startup may immediately publish records using PeerInfo.
     await s.ms.start()
     if s.stopping or s.addressManager.shuttingDown:

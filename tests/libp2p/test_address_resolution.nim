@@ -325,23 +325,23 @@ suite "Explicit address resolution":
     let switch = makeStandardSwitch(ma("/memorytransport/*"))
     startAndDeferStop(@[switch])
     let gate = newAsyncEvent()
+    let entered = newAsyncEvent()
     var calls: int
     switch.addressManager.addMapper(
       proc(
           input: seq[MultiAddress]
       ): Future[seq[MultiAddress]] {.async: (raises: [CancelledError]).} =
         inc calls
+        entered.fire()
         await gate.wait()
         input,
       AddrSource.Upnp,
     )
     let pending = switch.refreshAddresses()
+    await entered.wait()
     switch.addressManager.setAnnouncedAddrs(@[ma("/ip4/1.2.3.4/tcp/4")])
-    # Let the deferred request queue behind the active Switch refresh.
-    await stepsAsync(1)
     gate.fire()
     await pending
-    await stepsAsync(1)
     check calls == 2
 
   asyncTest "candidate changes during refresh publish before a follow-up pass":
@@ -349,6 +349,7 @@ suite "Explicit address resolution":
     startAndDeferStop(@[switch])
     let
       firstGate = newAsyncEvent()
+      entered = newAsyncEvent()
       secondGate = newAsyncEvent()
       candidate = ma("/ip4/8.8.8.8/tcp/1234")
     var calls: int
@@ -358,6 +359,7 @@ suite "Explicit address resolution":
       ): Future[seq[MultiAddress]] {.async: (raises: [CancelledError]).} =
         inc calls
         if calls == 1:
+          entered.fire()
           await firstGate.wait()
         else:
           await secondGate.wait()
@@ -365,15 +367,63 @@ suite "Explicit address resolution":
       AddrSource.Upnp,
     )
     let pending = switch.refreshAddresses()
+    await entered.wait()
     switch.addressManager.add(candidate, AddrSource.Listen)
     firstGate.fire()
-    await pending
-    check candidate in switch.peerInfo.addrs
     checkUntilTimeout:
       calls == 2
+    check candidate in switch.peerInfo.addrs
     secondGate.fire()
+    await pending
     checkUntilTimeout:
       switch.peerInfo.addressRevision == switch.addressManager.revision
+
+  asyncTest "explicit refresh sees external mapper changes":
+    let switch = makeStandardSwitch(ma("/memorytransport/*"))
+    startAndDeferStop(@[switch])
+    let extra = ma("/ip4/8.8.8.8/tcp/99")
+    var includeExtra = false
+    switch.addressManager.addMapper(
+      proc(
+          input: seq[MultiAddress]
+      ): Future[seq[MultiAddress]] {.async: (raises: [CancelledError]).} =
+        if includeExtra:
+          input & @[extra]
+        else:
+          input,
+      AddrSource.PortMapped,
+    )
+    await switch.refreshAddresses()
+    check extra notin switch.peerInfo.addrs
+    includeExtra = true
+    await switch.refreshAddresses()
+    check extra in switch.peerInfo.addrs
+
+  asyncTest "cancelling a refresh caller leaves the shared worker running":
+    let switch = makeStandardSwitch(ma("/memorytransport/*"))
+    startAndDeferStop(@[switch])
+    let
+      entered = newAsyncEvent()
+      gate = newAsyncEvent()
+      extra = ma("/ip4/8.8.8.8/tcp/98")
+    switch.addressManager.addMapper(
+      proc(
+          input: seq[MultiAddress]
+      ): Future[seq[MultiAddress]] {.async: (raises: [CancelledError]).} =
+        entered.fire()
+        await gate.wait()
+        input & @[extra],
+      AddrSource.PortMapped,
+    )
+    let pending = switch.refreshAddresses()
+    await entered.wait()
+    let other = switch.refreshAddresses()
+    await pending.cancelAndWait()
+    check pending.cancelled()
+    check not other.finished()
+    gate.fire()
+    await other
+    check extra in switch.peerInfo.addrs
 
   asyncTest "an unpublished resolution does not consume a pending publication":
     let switch = makeStandardSwitch(ma("/memorytransport/*"))
