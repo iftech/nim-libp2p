@@ -48,10 +48,6 @@ type
     publicKey*: MLKEM768PublicKeyBytes ## wire-ready encoded public key
     privateKey: MLKEM768PrivateKeyImpl
 
-  MLKEM768EncapResult* = object
-    ciphertext*: MLKEM768CiphertextBytes
-    sharedSecret*: MLKEM768SharedSecret
-
   MLKEM768Error* = enum
     MLKEM768InvalidPublicKey
     MLKEM768InvalidCiphertextLength
@@ -65,7 +61,6 @@ type
 
 redactType(MLKEM768PrivateKeyImpl, exported = false)
 redactType(MLKEM768KeyPair)
-redactType(MLKEM768EncapResult)
 
 {.push cdecl.}
 proc mlkem768GenerateKeyC(
@@ -89,18 +84,26 @@ proc mlkem768DecapC(
 
 {.pop.} # cdecl
 
-proc generateKeyPair*(): MLKEM768KeyPair =
-  ## Generates a fresh ML-KEM-768 keypair. The returned `publicKey` is the
-  ## wire-format encapsulation key ready to be sent to a peer.
-  var keyPair: MLKEM768KeyPair
+proc generateKeyPair*(keyPair: var MLKEM768KeyPair) =
+  ## Generates a fresh ML-KEM-768 keypair into `keyPair`. Its `publicKey` is
+  ## the wire-format encapsulation key ready to be sent to a peer.
+  ##
+  ## The secret outputs of this module are written into storage the caller
+  ## passes in, never returned by value: a returned object, or a `Result`
+  ## unpacked with `valueOr`, leaves a second copy in a compiler temporary
+  ## that the caller cannot name and so cannot wipe.
   mlkem768GenerateKeyC(addr keyPair.publicKey[0], nil, addr keyPair.privateKey.bytes[0])
-  keyPair
 
 proc encapsulate*(
-    remotePublicKey: openArray[byte]
-): Result[MLKEM768EncapResult, MLKEM768Error] =
+    remotePublicKey: openArray[byte],
+    ciphertext: var MLKEM768CiphertextBytes,
+    sharedSecret: var MLKEM768SharedSecret,
+): Result[void, MLKEM768Error] =
   ## Encapsulates a fresh shared secret for `remotePublicKey`, which must be
   ## the `MLKEM768PublicKeyLen`-byte encoded public key received from a peer.
+  ## On success `ciphertext` is what to send back and `sharedSecret` is the
+  ## caller's only copy of the secret, to wipe after use. On error neither
+  ## is written.
   if remotePublicKey.len != MLKEM768PublicKeyLen:
     return err(MLKEM768InvalidPublicKey)
 
@@ -110,34 +113,30 @@ proc encapsulate*(
   if mlkem768ParsePublicKeyC(addr parsed.bytes[0], addr cbs) != 1:
     return err(MLKEM768InvalidPublicKey)
 
-  var res: MLKEM768EncapResult
-  defer:
-    # The caller owns (and wipes) the returned copy; do not leave a second
-    # copy of the shared secret behind in this frame.
-    burnMem(res.sharedSecret)
-  mlkem768EncapC(addr res.ciphertext[0], addr res.sharedSecret[0], addr parsed.bytes[0])
-  ok(res)
+  mlkem768EncapC(addr ciphertext[0], addr sharedSecret[0], addr parsed.bytes[0])
+  ok()
 
 proc decapsulate*(
-    ciphertext: openArray[byte], keyPair: MLKEM768KeyPair
-): Result[MLKEM768SharedSecret, MLKEM768Error] =
-  ## Recovers the shared secret from `ciphertext` using `keyPair`'s private
-  ## key. Per FIPS 203 6.4 implicit rejection, a `ciphertext` of the correct
-  ## length that was not produced for this key does not fail here - it
-  ## silently yields a pseudorandom shared secret, so the handshake's AEAD
-  ## authentication (not this call) is what detects tampering or a mismatched
-  ## key. Only a wrong-length ciphertext is rejected outright.
+    ciphertext: openArray[byte],
+    keyPair: MLKEM768KeyPair,
+    sharedSecret: var MLKEM768SharedSecret,
+): Result[void, MLKEM768Error] =
+  ## Recovers the shared secret from `ciphertext` into `sharedSecret`, using
+  ## `keyPair`'s private key. Per FIPS 203 6.4 implicit rejection, a
+  ## `ciphertext` of the correct length that was not produced for this key
+  ## does not fail here - it silently yields a pseudorandom shared secret, so
+  ## the handshake's AEAD authentication (not this call) is what detects
+  ## tampering or a mismatched key. Only a wrong-length ciphertext is
+  ## rejected outright, and `sharedSecret` is then left unwritten.
   if ciphertext.len != MLKEM768CiphertextLen:
     return err(MLKEM768InvalidCiphertextLength)
 
-  var secret: MLKEM768SharedSecret
-  defer:
-    burnMem(secret)
   if mlkem768DecapC(
-    addr secret[0],
+    addr sharedSecret[0],
     unsafeAddr ciphertext[0],
     ciphertext.len.csize_t,
     unsafeAddr keyPair.privateKey.bytes[0],
   ) != 1:
+    burnMem(sharedSecret)
     return err(MLKEM768InvalidCiphertextLength)
-  ok(secret)
+  ok()

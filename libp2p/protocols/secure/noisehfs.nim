@@ -57,6 +57,9 @@ type
     re: Curve25519Key # remote ephemeral DH public key
     e1: MLKEM768KeyPair # local ephemeral KEM keypair
     re1: MLKEM768PublicKeyBytes # remote ephemeral KEM public key
+    # The KEM shared secret, between (de)capsulation and `mixKey`. It lives
+    # here so that the `burnMem(hs)` on every exit path covers it too.
+    kemSecret: MLKEM768SharedSecret
 
   NoiseHFS* = ref object of Secure
     rng: Rng
@@ -89,7 +92,7 @@ proc handshakeXXHFSOutbound(
       hs.e = genKeyPair(p.rng)
       hs.ss.mixHash(hs.e.publicKey)
 
-      hs.e1 = mlkem768.generateKeyPair()
+      mlkem768.generateKeyPair(hs.e1)
       hs.ss.mixHash(hs.e1.publicKey)
 
       let hbytes = hs.ss.encryptAndHash([])
@@ -113,10 +116,13 @@ proc handshakeXXHFSOutbound(
       let ciphertext = hs.ss.decryptAndHash(msg.toOpenArray(0, ekem1Len - 1))
       msg.consume(ekem1Len)
 
-      var sharedSecret = mlkem768.decapsulate(ciphertext, hs.e1).valueOr:
-        raise (ref NoiseHFSHandshakeError)(msg: "NoiseHFS ekem1, invalid ciphertext")
-      hs.ss.mixKey(sharedSecret) # after decrypt, mirroring the sender's order
-      burnMem(sharedSecret)
+      # Not reachable while `ekem1Len` is what sizes `ciphertext`; kept so a
+      # wrong length can never reach the C call.
+      mlkem768.decapsulate(ciphertext, hs.e1, hs.kemSecret).isOkOr:
+        raise
+          (ref NoiseHFSHandshakeError)(msg: "NoiseHFS ekem1, invalid ciphertext length")
+      hs.ss.mixKey(hs.kemSecret) # after decrypt, mirroring the sender's order
+      burnMem(hs.kemSecret)
 
       let rsLen =
         if hs.ss.hasKey:
@@ -169,8 +175,13 @@ proc handshakeXXHFSInbound(
       hs.ss.mixHash(hs.re1)
       msg.consume(MLKEM768PublicKeyLen)
 
-      # we might use this early data one day, keeping it here for clarity
-      let earlyData {.used.} = hs.ss.decryptAndHash(msg.data())
+      # Message A carries no payload (NOISE_HFS_SPEC.md, "Wire format").
+      # Anything here would be unauthenticated plaintext that nothing reads,
+      # so it is refused rather than accepted and ignored.
+      if msg.len != 0:
+        raise
+          (ref NoiseHFSHandshakeError)(msg: "NoiseHFS message A, unexpected payload")
+      discard hs.ss.decryptAndHash(msg.data())
 
     block: # -> e, ee, ekem1, s, es
       hs.e = genKeyPair(p.rng)
@@ -179,11 +190,12 @@ proc handshakeXXHFSInbound(
 
       hs.ss.mixKey(dh(hs.e.privateKey, hs.re)) # ee
 
-      var encapRes = mlkem768.encapsulate(hs.re1).valueOr:
+      var kemCiphertext: MLKEM768CiphertextBytes
+      mlkem768.encapsulate(hs.re1, kemCiphertext, hs.kemSecret).isOkOr:
         raise (ref NoiseHFSHandshakeError)(msg: "NoiseHFS ekem1, invalid remote e1")
-      let ekem1bytes = hs.ss.encryptAndHash(encapRes.ciphertext)
-      hs.ss.mixKey(encapRes.sharedSecret) # after encrypt, per the wire spec
-      burnMem(encapRes.sharedSecret)
+      let ekem1bytes = hs.ss.encryptAndHash(kemCiphertext)
+      hs.ss.mixKey(hs.kemSecret) # after encrypt, per the wire spec
+      burnMem(hs.kemSecret)
 
       let sbytes = hs.ss.encryptAndHash(hs.s.publicKey)
       hs.ss.mixKey(dh(hs.s.privateKey, hs.re)) # es (responder)

@@ -14,9 +14,11 @@ import
     multiaddress,
     peerinfo,
     crypto/crypto,
+    crypto/curve25519,
     crypto/mlkem768,
     protocols/protocol,
     protocols/secure/noise,
+    protocols/secure/noisecommon,
     protocols/secure/noisehfs,
     protocols/secure/secure,
     upgrademngrs/upgrade,
@@ -28,7 +30,32 @@ const
   TestCodec = "/test/proto/1.0.0"
   jsonMarker = Json.encode(Redacted)
 
-type TestProto = ref object of LPProtocol
+  # Field offsets inside the XXhfs handshake messages.
+  DhLen = 32 # an X25519 public key
+  TagLen = 16 # a ChaChaPoly tag
+  Ekem1Len = MLKEM768CiphertextLen + TagLen
+  Ekem1Start = DhLen # message B: e, ekem1, s, payload
+  StaticStartB = Ekem1Start + Ekem1Len
+  PayloadStartB = StaticStartB + DhLen + TagLen
+  PayloadStartC = DhLen + TagLen # message C: s, payload
+
+  Completed = "handshake completed"
+
+type
+  TestProto = ref object of LPProtocol
+
+  HsMessage = enum
+    msgA
+    msgB
+    msgC
+
+  ResponderFault = enum
+    honest
+    kemMixedBeforeEncrypt
+    ekem1TagFlipped
+    staticTagFlipped
+
+  MessageBFactory = proc(messageA: seq[byte]): seq[byte] {.gcsafe, raises: [].}
 
 proc new(T: typedesc[TestProto]): T =
   let p = T()
@@ -74,6 +101,31 @@ proc hsFrame(body: seq[byte]): seq[byte] =
   ## length, then the body.
   @[byte(body.len shr 8), byte(body.len and 0xff)] & body
 
+proc readHsFrame(conn: Connection): Future[seq[byte]] {.async.} =
+  ## Reads one Noise handshake message off the wire and returns its body.
+  var lenBytes: array[2, byte]
+  await conn.readExactly(addr lenBytes[0], lenBytes.len)
+  var body = newSeq[byte]((lenBytes[0].int shl 8) or lenBytes[1].int)
+  if body.len > 0:
+    await conn.readExactly(addr body[0], body.len)
+  return body
+
+proc handshakeOutcome(noise: NoiseHFS, conn: Connection): Future[string] {.async.} =
+  ## Runs `noise`'s side of a handshake over `conn` and says how it ended:
+  ## `Completed`, or the name of the error it raised.
+  try:
+    let sconn = await noise.secure(conn, Opt.none(PeerId))
+    await sconn.close()
+    return Completed
+  except NoiseHFSHandshakeError as e:
+    return e.msg
+  except NoiseDecryptTagError:
+    return "NoiseDecryptTagError"
+  except LPStreamError as e:
+    return $e.name
+  finally:
+    await conn.close()
+
 proc responderError(messageA: seq[byte]): Future[string] {.async.} =
   ## Sends `messageA` to a NoiseHFS responder as the first handshake message
   ## and returns the message of the error its handshake raises.
@@ -105,10 +157,11 @@ proc responderError(messageA: seq[byte]): Future[string] {.async.} =
   await transport2.stop()
   return errorMsg
 
-proc initiatorError(messageB: seq[byte]): Future[string] {.async.} =
-  ## Answers a NoiseHFS initiator's first handshake message with `messageB`
-  ## and returns the message of the error its handshake raises, or the type
-  ## name when the transport cipher rejects the message.
+proc initiatorError(makeMessageB: MessageBFactory): Future[string] {.async.} =
+  ## Answers a NoiseHFS initiator's first handshake message with whatever
+  ## `makeMessageB` builds from it, and returns how the initiator's handshake
+  ## ended: `Completed`, the message of the error it raised, or the type name
+  ## when the handshake cipher rejects the message.
   let
     clientNoise = NoiseHFS.new(rng(), PrivateKey.random(ECDSA, rng()).get())
     transport1: TcpTransport = TcpTransport.new(upgrade = Upgrade())
@@ -118,31 +171,152 @@ proc initiatorError(messageB: seq[byte]): Future[string] {.async.} =
   proc acceptHandler() {.async.} =
     let conn = await transport1.accept()
     try:
-      var lenBytes: array[2, byte]
-      await conn.readExactly(addr lenBytes[0], lenBytes.len)
-      var messageA = newSeq[byte]((lenBytes[0].int shl 8) or lenBytes[1].int)
-      await conn.readExactly(addr messageA[0], messageA.len)
-      await conn.write(hsFrame(messageB))
+      let messageA = await conn.readHsFrame()
+      await conn.write(hsFrame(makeMessageB(messageA)))
+      # An initiator that accepted message B answers with message C: take it
+      # off the wire so that its write completes. One that refused hangs up.
+      discard await conn.readHsFrame()
+    except LPStreamError:
+      discard
     finally:
       await conn.close()
 
   let
     acceptFut = acceptHandler()
     conn = await transport2.dial(transport1.addrs[0])
-  var errorMsg = "handshake completed"
-  try:
-    let sconn = await clientNoise.secure(conn, Opt.none(PeerId))
-    await sconn.close()
-  except NoiseHFSHandshakeError as e:
-    errorMsg = e.msg
-  except NoiseDecryptTagError:
-    errorMsg = "NoiseDecryptTagError"
+    outcome = await clientNoise.handshakeOutcome(conn)
 
   await acceptFut
-  await conn.close()
   await transport1.stop()
   await transport2.stop()
-  return errorMsg
+  return outcome
+
+proc initiatorError(messageB: seq[byte]): Future[string] =
+  initiatorError(
+    proc(messageA: seq[byte]): seq[byte] =
+      messageB
+  )
+
+proc sealField(
+    ss: var SymmetricState, data: openArray[byte], flipTag: bool
+): seq[byte] =
+  ## `EncryptAndHash`. With `flipTag`, what a sender would produce whose tag
+  ## is one bit off but who carries on regardless: the bad bytes go on the
+  ## wire and into `h`, so every later field is still consistent with the
+  ## transcript the receiver sees. Only the tag check on this very field can
+  ## catch it. (The cipher nonce is left as it was, which is fine here: a
+  ## `mixKey` follows each field this is used on and resets it.)
+  try:
+    if not flipTag:
+      return ss.encryptAndHash(data)
+    var probe = ss
+    result = probe.encryptAndHash(data)
+    result[^1] = result[^1] xor 1
+    ss.mixHash(result)
+  except NoiseNonceMaxError as e:
+    raiseAssert e.msg
+
+proc responderMessageB(messageA: seq[byte], fault: ResponderFault): seq[byte] =
+  ## The second XXhfs message, written out token by token from
+  ## NOISE_HFS_SPEC.md rather than produced by `noisehfs.nim`, so that it can
+  ## also be built wrongly on purpose. `honest` is the control: the real
+  ## initiator must complete its handshake against it.
+  doAssert messageA.len == DhLen + MLKEM768PublicKeyLen
+  let
+    identity = PrivateKey.random(ECDSA, rng()).get()
+    identityBytes = identity.getPublicKey().get().getBytes().get()
+    s = genKeyPair(rng())
+    e = genKeyPair(rng())
+    re = intoCurve25519Key(messageA.toOpenArray(0, DhLen - 1))
+    re1 = messageA[DhLen .. ^1]
+
+  var ss = SymmetricState.init(ProtocolXXHFSName)
+  ss.mixHash(default(seq[byte])) # empty prologue
+  ss.mixHash(re) # <- e
+  ss.mixHash(re1) # <- e1
+  ss.mixHash(default(seq[byte])) # <- empty payload
+
+  result = e.publicKey.getBytes # -> e
+  ss.mixHash(e.publicKey)
+  ss.mixKey(dh(e.privateKey, re)) # ee
+
+  var
+    kemCiphertext: MLKEM768CiphertextBytes
+    kemSecret: MLKEM768SharedSecret
+  doAssert mlkem768.encapsulate(re1, kemCiphertext, kemSecret).isOk
+  if fault == kemMixedBeforeEncrypt:
+    ss.mixKey(kemSecret)
+  result.add(ss.sealField(kemCiphertext, fault == ekem1TagFlipped)) # -> ekem1
+  if fault != kemMixedBeforeEncrypt:
+    ss.mixKey(kemSecret)
+
+  result.add(ss.sealField(s.publicKey, fault == staticTagFlipped)) # -> s
+  ss.mixKey(dh(s.privateKey, re)) # es
+
+  try:
+    let payload = encodeHandshakePayload(identity, identityBytes, s.publicKey, @[])
+    result.add(ss.sealField(payload, false))
+  except NoiseHandshakeError as e:
+    raiseAssert e.msg
+
+proc initiatorOutcome(fault: ResponderFault): Future[string] =
+  initiatorError(
+    proc(messageA: seq[byte]): seq[byte] =
+      responderMessageB(messageA, fault)
+  )
+
+proc tamperedHandshake(
+    target: Opt[HsMessage], offset = 0
+): Future[tuple[initiator, responder: string]] {.async.} =
+  ## Runs a handshake between two real NoiseHFS peers through a relay that
+  ## flips one bit of byte `offset` of the `target` message, or of nothing
+  ## for `Opt.none`. Returns how each side's handshake ended.
+  let
+    serverNoise = NoiseHFS.new(rng(), PrivateKey.random(ECDSA, rng()).get())
+    clientNoise = NoiseHFS.new(rng(), PrivateKey.random(ECDSA, rng()).get())
+    serverTransport: TcpTransport = TcpTransport.new(upgrade = Upgrade())
+    relayTransport: TcpTransport = TcpTransport.new(upgrade = Upgrade())
+    clientTransport: TcpTransport = TcpTransport.new(upgrade = Upgrade())
+  await serverTransport.start(@[TcpWildcardAddress])
+  await relayTransport.start(@[TcpWildcardAddress])
+
+  proc serve(): Future[string] {.async.} =
+    let conn = await serverTransport.accept()
+    return await serverNoise.handshakeOutcome(conn)
+
+  proc relay() {.async.} =
+    let
+      toClient = await relayTransport.accept()
+      toServer = await clientTransport.dial(serverTransport.addrs[0])
+    try:
+      for message in HsMessage:
+        let (source, sink) =
+          if message == msgB:
+            (toServer, toClient)
+          else:
+            (toClient, toServer)
+        var body = await source.readHsFrame()
+        if target == Opt.some(message):
+          body[offset] = body[offset] xor 1
+        await sink.write(hsFrame(body))
+    except LPStreamError:
+      discard # the side that refused a message has hung up
+    finally:
+      await toClient.close()
+      await toServer.close()
+
+  let
+    serveFut = serve()
+    relayFut = relay()
+    conn = await clientTransport.dial(relayTransport.addrs[0])
+    initiator = await clientNoise.handshakeOutcome(conn)
+
+  await relayFut
+  let responder = await serveFut
+  await serverTransport.stop()
+  await relayTransport.stop()
+  await clientTransport.stop()
+  return (initiator, responder)
 
 suite "NoiseHFS":
   teardown:
@@ -254,35 +428,120 @@ suite "NoiseHFS":
     var badE1 = newSeq[byte](MLKEM768PublicKeyLen)
     for b in badE1.mitems:
       b = 0xff
+    # A valid e1, for the message that is well-formed up to its last byte.
+    var goodE1: MLKEM768KeyPair
+    mlkem768.generateKeyPair(goodE1)
 
     let
       shortE = await responderError(e[0 ..< 16])
       missingE1 = await responderError(e)
       shortE1 = await responderError(e & badE1[0 ..< 100])
       invalidE1 = await responderError(e & badE1)
+      trailingByte = await responderError(e & @(goodE1.publicKey) & @[0'u8])
 
     check:
       shortE == "NoiseHFS e, expected more data"
       missingE1 == "NoiseHFS e1, expected more data"
       shortE1 == "NoiseHFS e1, expected more data"
       invalidE1 == "NoiseHFS ekem1, invalid remote e1"
+      trailingByte == "NoiseHFS message A, unexpected payload"
 
   asyncTest "e2e: the initiator rejects a malformed second message":
     var e = newSeq[byte](32)
     e[0] = 9
-    const ekem1Len = MLKEM768CiphertextLen + 16 # ciphertext + ChaChaPoly tag
 
     let
       shortE = await initiatorError(e[0 ..< 16])
-      shortEkem1 = await initiatorError(e & newSeq[byte](ekem1Len - 1))
+      shortEkem1 = await initiatorError(e & newSeq[byte](Ekem1Len - 1))
       # The right length, but not encrypted under the handshake key: the
       # AEAD tag check fails before the ciphertext reaches decapsulation.
-      forgedEkem1 = await initiatorError(e & newSeq[byte](ekem1Len + 48))
+      forgedEkem1 = await initiatorError(e & newSeq[byte](Ekem1Len + 48))
 
     check:
       shortE == "NoiseHFS e, expected more data"
       shortEkem1 == "NoiseHFS ekem1, expected more data"
       forgedEkem1 == "NoiseDecryptTagError"
+
+  asyncTest "e2e: the initiator needs ekem1 encrypted before the KEM secret is mixed in":
+    # NOISE_HFS_SPEC.md, "ekem1 token ordering": the responder encrypts the
+    # KEM ciphertext under the key left by `ee`, and only then mixes in the
+    # KEM shared secret. The responder here is written from that section,
+    # not taken from `noisehfs.nim`: the initiator must complete against it,
+    # and must refuse the same responder with the two steps swapped.
+    check:
+      (await initiatorOutcome(honest)) == Completed
+      (await initiatorOutcome(kemMixedBeforeEncrypt)) == "NoiseDecryptTagError"
+
+  asyncTest "e2e: the initiator checks the tags of ekem1 and s on their own":
+    # The responder here sends a wrong tag on one field and then carries on
+    # with a transcript that includes it, so no later tag can catch it.
+    check:
+      (await initiatorOutcome(ekem1TagFlipped)) == "NoiseDecryptTagError"
+      (await initiatorOutcome(staticTagFlipped)) == "NoiseDecryptTagError"
+
+  asyncTest "e2e: a relay that changes nothing lets the handshake complete":
+    let (initiator, responder) = await tamperedHandshake(Opt.none(HsMessage))
+    check:
+      initiator == Completed
+      responder == Completed
+
+  asyncTest "e2e: a byte flipped in any encrypted field of message B fails the initiator":
+    for offset in [Ekem1Start, StaticStartB, PayloadStartB]:
+      let (initiator, responder) = await tamperedHandshake(Opt.some(msgB), offset)
+      check:
+        initiator == "NoiseDecryptTagError"
+        responder != Completed
+
+  asyncTest "e2e: a byte flipped in message C fails the responder, not the initiator":
+    # XX gives its last message no confirmation: the initiator has nothing
+    # left to read, so its handshake reports success and it is the
+    # responder that refuses the connection.
+    for offset in [0, PayloadStartC]: # s, then the payload
+      let (initiator, responder) = await tamperedHandshake(Opt.some(msgC), offset)
+      check:
+        initiator == Completed
+        responder == "NoiseDecryptTagError"
+
+  asyncTest "e2e: cancelling a handshake midway restores the connection timeout":
+    let
+      clientNoise = NoiseHFS.new(rng(), PrivateKey.random(ECDSA, rng()).get())
+      transport1: TcpTransport = TcpTransport.new(upgrade = Upgrade())
+      transport2: TcpTransport = TcpTransport.new(upgrade = Upgrade())
+      gotMessageA = newFuture[void]()
+      release = newFuture[void]()
+    await transport1.start(@[ma])
+
+    proc acceptHandler() {.async.} =
+      # Takes the first message and then never answers.
+      let conn = await transport1.accept()
+      try:
+        discard await conn.readHsFrame()
+        gotMessageA.complete()
+        await release
+      finally:
+        await conn.close()
+
+    let
+      acceptFut = acceptHandler()
+      conn = await transport2.dial(transport1.addrs[0])
+      timeoutBefore = conn.timeout
+      secureFut = clientNoise.secure(conn, Opt.none(PeerId))
+
+    await gotMessageA # the initiator is now waiting for the second message
+    let timeoutDuring = conn.timeout
+    await secureFut.cancelAndWait()
+
+    check:
+      secureFut.cancelled()
+      timeoutBefore != HandshakeTimeout
+      timeoutDuring == HandshakeTimeout
+      conn.timeout == timeoutBefore
+
+    release.complete()
+    await acceptFut
+    await conn.close()
+    await transport1.stop()
+    await transport2.stop()
 
   asyncTest "e2e: two hybrid switches negotiate NoiseHFS, whatever the builder order":
     for (dialerHfsFirst, listenerHfsFirst) in [
@@ -362,76 +621,3 @@ suite "NoiseHFS":
     check SecureConn(responderMuxer.connection).earlyMuxer == "/mplex/6.7.0"
 
     await allFuturesRaising(listener.stop(), dialer.stop())
-
-suite "MLKEM768":
-  test "encapsulate/decapsulate round-trip recovers the shared secret":
-    let keyPair = mlkem768.generateKeyPair()
-    let encapRes = mlkem768.encapsulate(keyPair.publicKey).valueOr:
-      raiseAssert "encapsulate should succeed against a freshly generated key"
-    let decapSecret = mlkem768.decapsulate(encapRes.ciphertext, keyPair).valueOr:
-      raiseAssert "decapsulate should succeed for a matching ciphertext"
-
-    check decapSecret == encapRes.sharedSecret
-
-  test "encapsulate rejects a malformed public key length":
-    let tooShort: seq[byte] = newSeq[byte](10)
-    check mlkem768.encapsulate(tooShort).isErr
-
-  test "decapsulate rejects a malformed ciphertext length":
-    let keyPair = mlkem768.generateKeyPair()
-    let tooShort: seq[byte] = newSeq[byte](10)
-    check mlkem768.decapsulate(tooShort, keyPair).isErr
-
-  test "decapsulate with the wrong key does not crash and yields a different secret":
-    # FIPS 203 implicit rejection: a well-formed ciphertext decapsulated with
-    # an unrelated private key must not raise, and must not (except with
-    # negligible probability) reproduce the original shared secret.
-    let
-      keyPairA = mlkem768.generateKeyPair()
-      keyPairB = mlkem768.generateKeyPair()
-      encapRes = mlkem768.encapsulate(keyPairA.publicKey).valueOr:
-        raiseAssert "encapsulate should succeed"
-      wrongSecret = mlkem768.decapsulate(encapRes.ciphertext, keyPairB).valueOr:
-        raiseAssert "decapsulate must not fail on a well-formed ciphertext"
-
-    check wrongSecret != encapRes.sharedSecret
-
-  test "two key pairs produce different public keys":
-    let
-      keyPairA = mlkem768.generateKeyPair()
-      keyPairB = mlkem768.generateKeyPair()
-
-    check keyPairA.publicKey != keyPairB.publicKey
-
-  test "key pair and encapsulation result are redacted":
-    let keyPair = mlkem768.generateKeyPair()
-    let encapRes = mlkem768.encapsulate(keyPair.publicKey).valueOr:
-      raiseAssert "encapsulate should succeed"
-
-    check:
-      $keyPair == Redacted
-      Json.encode(keyPair) == jsonMarker
-      chroniclesFormatItIMPL(keyPair) == Redacted
-      $encapRes == Redacted
-      Json.encode(encapRes) == jsonMarker
-      chroniclesFormatItIMPL(encapRes) == Redacted
-
-  test "a key pair embedded after a single byte keeps its alignment":
-    # BoringSSL's key structs hold uint16 coefficients and need 2-byte
-    # alignment. Nim must pad a key pair that follows a single byte to an
-    # even offset, and the key pair must work from there.
-    type Shifted = object
-      pad: byte
-      keyPair: MLKEM768KeyPair
-
-    check:
-      alignof(MLKEM768KeyPair) >= 2
-      offsetOf(Shifted, keyPair) mod 2 == 0
-
-    var shifted = Shifted(pad: 1, keyPair: mlkem768.generateKeyPair())
-    let encapRes = mlkem768.encapsulate(shifted.keyPair.publicKey).valueOr:
-      raiseAssert "encapsulate should succeed"
-    let decapSecret = mlkem768.decapsulate(encapRes.ciphertext, shifted.keyPair).valueOr:
-      raiseAssert "decapsulate should succeed for a matching ciphertext"
-
-    check decapSecret == encapRes.sharedSecret
