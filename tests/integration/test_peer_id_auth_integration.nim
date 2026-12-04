@@ -23,7 +23,7 @@ suite "PeerID Auth":
 
   asyncSetup:
     client = PeerIDAuthClient.new(rng())
-    peerInfo = PeerInfo.new(PrivateKey.random())
+    peerInfo = PeerInfo.new(PrivateKey.random(PKScheme.RSA))
 
   asyncTest "test peerID send":
     let payload = %*{
