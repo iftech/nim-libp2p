@@ -15,6 +15,7 @@ import
   peerstore,
   peeraddrpolicy,
   multicodec,
+  multiaddress,
   muxers/muxer,
   multistream,
   connmanager,
