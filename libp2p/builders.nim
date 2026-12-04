@@ -74,7 +74,9 @@ type
       ## mounted NoiseHFS is always proposed first, whatever the order of
       ## the builder calls. The fallback is negotiated in the clear before
       ## any handshake, so an active attacker can force `/noise`; mount
-      ## NoiseHFS alone when a classical session is not acceptable.
+      ## NoiseHFS alone when a classical session is not acceptable. This
+      ## does not reach QUIC, which is secured by its own TLS handshake and
+      ## ignores the mounted secure protocols.
 
   KadMode* {.pure.} = enum
     Client ## never serves queries; only issues them

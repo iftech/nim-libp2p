@@ -209,10 +209,12 @@ proc sealField(
   try:
     if not flipTag:
       return ss.encryptAndHash(data)
-    var probe = ss
-    result = probe.encryptAndHash(data)
-    result[^1] = result[^1] xor 1
-    ss.mixHash(result)
+    var
+      probe = ss
+      sealed = probe.encryptAndHash(data)
+    sealed[^1] = sealed[^1] xor 1
+    ss.mixHash(sealed)
+    return sealed
   except NoiseNonceMaxError as e:
     raiseAssert e.msg
 
@@ -221,7 +223,7 @@ proc responderMessageB(messageA: seq[byte], fault: ResponderFault): seq[byte] =
   ## NOISE_HFS_SPEC.md rather than produced by `noisehfs.nim`, so that it can
   ## also be built wrongly on purpose. `honest` is the control: the real
   ## initiator must complete its handshake against it.
-  doAssert messageA.len == DhLen + MLKEM768PublicKeyLen
+  check messageA.len == DhLen + MLKEM768PublicKeyLen
   let
     identity = PrivateKey.random(ECDSA, rng()).get()
     identityBytes = identity.getPublicKey().get().getBytes().get()
@@ -236,28 +238,29 @@ proc responderMessageB(messageA: seq[byte], fault: ResponderFault): seq[byte] =
   ss.mixHash(re1) # <- e1
   ss.mixHash(default(seq[byte])) # <- empty payload
 
-  result = e.publicKey.getBytes # -> e
+  var messageB = e.publicKey.getBytes # -> e
   ss.mixHash(e.publicKey)
   ss.mixKey(dh(e.privateKey, re)) # ee
 
   var
     kemCiphertext: MLKEM768CiphertextBytes
     kemSecret: MLKEM768SharedSecret
-  doAssert mlkem768.encapsulate(re1, kemCiphertext, kemSecret).isOk
+  check mlkem768.encapsulate(re1, kemCiphertext, kemSecret).isOk
   if fault == kemMixedBeforeEncrypt:
-    ss.mixKey(kemSecret)
-  result.add(ss.sealField(kemCiphertext, fault == ekem1TagFlipped)) # -> ekem1
+    ss.mixKey(kemSecret.bytes)
+  messageB.add(ss.sealField(kemCiphertext, fault == ekem1TagFlipped)) # -> ekem1
   if fault != kemMixedBeforeEncrypt:
-    ss.mixKey(kemSecret)
+    ss.mixKey(kemSecret.bytes)
 
-  result.add(ss.sealField(s.publicKey, fault == staticTagFlipped)) # -> s
+  messageB.add(ss.sealField(s.publicKey, fault == staticTagFlipped)) # -> s
   ss.mixKey(dh(s.privateKey, re)) # es
 
   try:
     let payload = encodeHandshakePayload(identity, identityBytes, s.publicKey, @[])
-    result.add(ss.sealField(payload, false))
+    messageB.add(ss.sealField(payload, false))
   except NoiseHandshakeError as e:
     raiseAssert e.msg
+  messageB
 
 proc initiatorOutcome(fault: ResponderFault): Future[string] =
   initiatorError(

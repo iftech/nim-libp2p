@@ -99,7 +99,10 @@ proc main() {.async.} =
   emit("INTEROP_OK")
 
 try:
-  waitFor(main())
+  waitFor(main().wait(RunTimeout))
+except AsyncTimeoutError:
+  stderr.writeLine("ERROR no result after " & $RunTimeout)
+  quit(1)
 except CatchableError as e:
   stderr.writeLine("ERROR " & e.msg)
   quit(1)

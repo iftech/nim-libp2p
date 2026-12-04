@@ -33,7 +33,8 @@ INTEROP_OK            (last line, exit 0)
 
 Anything else goes to stderr, including the library's Chronicles logs
 (`config.nims` in this directory redirects them). Any failure prints
-`ERROR <msg>` to stderr and exits 1. The port must be in 1..65535.
+`ERROR <msg>` to stderr and exits 1, and so does a run that has no result
+after 60 seconds. The port must be in 1..65535.
 
 The identity key is Ed25519, not the crypto module's default ECDSA: when
 these programs were written (July 2026) py-libp2p did not deserialize ECDSA

@@ -7,9 +7,14 @@
 ## post-handshake greeting both sides exchange (`requireGreeting`).
 
 import std/[os, strutils]
+import chronos
 
 const
   GreetingPrefix* = "hello from "
+  RunTimeout* = 60.seconds
+    ## Deadline for a whole dialer or listener run. A peer that connects and
+    ## then stops answering would otherwise hold the process until the
+    ## stream's own idle timeout, which is minutes away.
   DefaultPort* = 9998
   MaxPortDigits = 5
 

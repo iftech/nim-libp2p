@@ -19,8 +19,7 @@ proc wycheproofDir(): string {.compileTime.} =
     let dir = path / "boringssl" / "third_party" / "wycheproof_testvectors"
     if dirExists(dir):
       return dir
-  doAssert false,
-    "the boringssl package no longer ships third_party/wycheproof_testvectors"
+  raiseAssert "the boringssl package no longer ships third_party/wycheproof_testvectors"
 
 const vectorDir = wycheproofDir()
 
@@ -44,12 +43,13 @@ proc hexField(test: JsonNode, name: string): seq[byte] =
 
 proc vectors(fileName: string): tuple[tests: seq[JsonNode], declared: int] =
   let root = parseFile(vectorDir / fileName)
-  doAssert root["algorithm"].getStr() == "ML-KEM"
+  check root["algorithm"].getStr() == "ML-KEM"
+  var tests: seq[JsonNode]
   for group in root["testGroups"]:
-    doAssert group["parameterSet"].getStr() == "ML-KEM-768"
+    check group["parameterSet"].getStr() == "ML-KEM-768"
     for test in group["tests"]:
-      result.tests.add(test)
-  result.declared = root["numberOfTests"].getInt()
+      tests.add(test)
+  (tests: tests, declared: root["numberOfTests"].getInt())
 
 suite "MLKEM768":
   test "encapsulate/decapsulate round-trip recovers the shared secret":
@@ -119,6 +119,19 @@ suite "MLKEM768":
       Json.encode(keyPair) == jsonMarker
       chroniclesFormatItIMPL(keyPair) == Redacted
 
+  test "shared secret is redacted via `$`, Chronicles and Json.encode":
+    var
+      keyPair: MLKEM768KeyPair
+      ciphertext: MLKEM768CiphertextBytes
+      secret: MLKEM768SharedSecret
+    mlkem768.generateKeyPair(keyPair)
+
+    check:
+      mlkem768.encapsulate(keyPair.publicKey, ciphertext, secret).isOk
+      $secret == Redacted
+      Json.encode(secret) == jsonMarker
+      chroniclesFormatItIMPL(secret) == Redacted
+
   test "a key pair embedded after a single byte keeps its alignment":
     # BoringSSL's key structs hold uint16 coefficients and need 2-byte
     # alignment. Nim must pad a key pair that follows a single byte to an
@@ -179,7 +192,7 @@ suite "MLKEM768 Wycheproof vectors":
           mlkem768.encapsulate(test.hexField("ek"), freshCiphertext, freshSecret).isOk and
           mlkem768.decapsulate(freshCiphertext, keyPair, recovered).isOk and
           recovered == freshSecret
-        if not (decapsulated and @secret == test.hexField("K") and matchesEk):
+        if not (decapsulated and @(secret.bytes) == test.hexField("K") and matchesEk):
           failed.add(tcId)
       of "invalid":
         inc invalid

@@ -28,7 +28,12 @@ const
 type
   MLKEM768PublicKeyBytes* = array[MLKEM768PublicKeyLen, byte]
   MLKEM768CiphertextBytes* = array[MLKEM768CiphertextLen, byte]
-  MLKEM768SharedSecret* = array[MLKEM768SharedSecretLen, byte]
+
+  # An object and not an alias of `array[32, byte]`: an alias is the same
+  # type as every other 32-byte array, so it could not be redacted without
+  # redacting hashes and public keys as well.
+  MLKEM768SharedSecret* = object
+    bytes*: array[MLKEM768SharedSecretLen, byte]
 
   # Opaque storage for BoringSSL's parsed key structs. Those hold `uint16_t`
   # coefficients, so the storage needs 2-byte alignment wherever it lands: a
@@ -61,6 +66,7 @@ type
 
 redactType(MLKEM768PrivateKeyImpl, exported = false)
 redactType(MLKEM768KeyPair)
+redactType(MLKEM768SharedSecret)
 
 {.push cdecl.}
 proc mlkem768GenerateKeyC(
@@ -113,7 +119,7 @@ proc encapsulate*(
   if mlkem768ParsePublicKeyC(addr parsed.bytes[0], addr cbs) != 1:
     return err(MLKEM768InvalidPublicKey)
 
-  mlkem768EncapC(addr ciphertext[0], addr sharedSecret[0], addr parsed.bytes[0])
+  mlkem768EncapC(addr ciphertext[0], addr sharedSecret.bytes[0], addr parsed.bytes[0])
   ok()
 
 proc decapsulate*(
@@ -132,7 +138,7 @@ proc decapsulate*(
     return err(MLKEM768InvalidCiphertextLength)
 
   if mlkem768DecapC(
-    addr sharedSecret[0],
+    addr sharedSecret.bytes[0],
     unsafeAddr ciphertext[0],
     ciphertext.len.csize_t,
     unsafeAddr keyPair.privateKey.bytes[0],

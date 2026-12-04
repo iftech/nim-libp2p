@@ -121,7 +121,7 @@ proc handshakeXXHFSOutbound(
       mlkem768.decapsulate(ciphertext, hs.e1, hs.kemSecret).isOkOr:
         raise
           (ref NoiseHFSHandshakeError)(msg: "NoiseHFS ekem1, invalid ciphertext length")
-      hs.ss.mixKey(hs.kemSecret) # after decrypt, mirroring the sender's order
+      hs.ss.mixKey(hs.kemSecret.bytes) # after decrypt, mirroring the sender's order
       burnMem(hs.kemSecret)
 
       let rsLen =
@@ -194,7 +194,7 @@ proc handshakeXXHFSInbound(
       mlkem768.encapsulate(hs.re1, kemCiphertext, hs.kemSecret).isOkOr:
         raise (ref NoiseHFSHandshakeError)(msg: "NoiseHFS ekem1, invalid remote e1")
       let ekem1bytes = hs.ss.encryptAndHash(kemCiphertext)
-      hs.ss.mixKey(hs.kemSecret) # after encrypt, per the wire spec
+      hs.ss.mixKey(hs.kemSecret.bytes) # after encrypt, per the wire spec
       burnMem(hs.kemSecret)
 
       let sbytes = hs.ss.encryptAndHash(hs.s.publicKey)
