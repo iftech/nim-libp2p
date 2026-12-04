@@ -4,7 +4,10 @@
 import chronos/streams/tlsstream, stew/byteutils, times
 import ../../libp2p/[crypto/crypto, peerid, transports/tls/certificate]
 
-var rngSingleton {.threadvar.}: Rng
+var
+  rngSingleton {.threadvar.}: Rng
+  nextPrivateKeyScheme {.threadvar.}: int
+
 rngSingleton = newRng()
 
 const DefaultTlsCertValidToUnix* = 67090165200
@@ -17,8 +20,17 @@ template rng*(): Rng =
   getRng()
 
 proc random*(T: typedesc[PrivateKey]): PrivateKey =
-  ## A fresh private key using the default supported scheme and shared test rng.
-  PrivateKey.random(rng()).expect("the rng produces a valid private key") #nolint
+  ## Cycle through supported schemes using the shared test rng.
+  let target = nextPrivateKeyScheme
+  nextPrivateKeyScheme = (nextPrivateKeyScheme + 1) mod SupportedSchemes.card
+  var index = 0
+  for scheme in SupportedSchemes:
+    if index == target:
+      return PrivateKey.random(scheme, rng()).expect(
+        "the rng produces a valid private key"
+      ) #nolint
+    inc index
+  raiseAssert "supported private key scheme must exist"
 
 proc random*(T: typedesc[PrivateKey], scheme: PKScheme): PrivateKey =
   ## A fresh private key of the requested scheme using the shared test rng.

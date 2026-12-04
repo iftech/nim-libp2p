@@ -20,21 +20,19 @@ suite "PeerId testing tools":
     check PeerId.random(0).len == 0
 
 suite "PrivateKey testing tools":
-  test "random uses the default supported scheme and generates fresh keys":
-    let
-      first = PrivateKey.random()
-      second = PrivateKey.random()
-
-    when supported(PKScheme.Ed25519):
-      check first.scheme == PKScheme.Ed25519
-    elif supported(PKScheme.Secp256k1):
-      check first.scheme == PKScheme.Secp256k1
-    elif supported(PKScheme.RSA):
-      check first.scheme == PKScheme.RSA
-    elif supported(PKScheme.ECDSA):
-      check first.scheme == PKScheme.ECDSA
-
-    check first.getPublicKey().get() != second.getPublicKey().get()
+  test "random cycles through supported schemes and generates fresh keys":
+    var schemes: set[PKScheme]
+    var previousKey = PrivateKey.random()
+    let firstScheme = previousKey.scheme
+    schemes.incl(firstScheme)
+    for i in 1 ..< SupportedSchemes.card:
+      let key = PrivateKey.random()
+      check key.scheme notin schemes
+      check key.getPublicKey().get() != previousKey.getPublicKey().get()
+      schemes.incl(key.scheme)
+      previousKey = key
+    check schemes == SupportedSchemes
+    check PrivateKey.random().scheme == firstScheme
 
   test "random generates keys with the requested scheme":
     when supported(PKScheme.Ed25519):
