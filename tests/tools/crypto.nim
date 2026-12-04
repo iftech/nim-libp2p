@@ -16,6 +16,14 @@ proc getRng(): Rng =
 template rng*(): Rng =
   getRng()
 
+proc random*(T: typedesc[PrivateKey]): PrivateKey =
+  ## A fresh private key using the default supported scheme and shared test rng.
+  PrivateKey.random(rng()).expect("the rng produces a valid private key") #nolint
+
+proc random*(T: typedesc[PrivateKey], scheme: PKScheme): PrivateKey =
+  ## A fresh private key of the requested scheme using the shared test rng.
+  PrivateKey.random(scheme, rng()).expect("the rng produces a valid private key") #nolint
+
 proc random*(T: typedesc[PeerId]): PeerId =
   ## A random peer id drawn from the shared test rng.
   PeerId.random(rng()).expect("the rng produces a valid peer id") #nolint
