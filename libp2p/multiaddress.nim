@@ -855,6 +855,27 @@ proc validate*(ma: MultiAddress): bool =
       discard
   true
 
+proc stripPeerId*(ma: MultiAddress): MultiAddress =
+  ## Strip a terminal /p2p component, keeping relay route components intact.
+  ## Leave single-component and structurally malformed addresses unchanged.
+  var prefix: seq[byte]
+  var lastPart: MultiAddress
+  var count = 0
+  for item in ma:
+    let part = item.valueOr:
+      return ma
+    if count > 0:
+      prefix.add(lastPart.data.buffer)
+    lastPart = part
+    inc count
+  if count < 2:
+    return ma
+  let protoCode = lastPart.protoCode().valueOr:
+    return ma
+  if protoCode != multiCodec("p2p"):
+    return ma
+  MultiAddress(data: initVBuffer(prefix))
+
 proc init*(
     mtype: typedesc[MultiAddress], protocol: MultiCodec, value: openArray[byte] = []
 ): MaResult[MultiAddress] =
