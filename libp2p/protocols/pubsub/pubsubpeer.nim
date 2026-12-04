@@ -238,8 +238,7 @@ when defined(libp2p_agents_metrics):
     if p.sendStream.isNil or p.sendStream.getWrapped().isNil:
       "unknown"
     else:
-      #TODO the sendStream is setup before identify,
-      #so we have to read the parents short agent..
+      # sendStream is set up before identify, so read the agent of the parent
       p.sendStream.getWrapped().shortAgent
 
 func len(q: RelayQueue): int =
@@ -463,7 +462,7 @@ proc recvObservers*(p: PubSubPeer, msg: var RPCMsg) =
   # trigger hooks
   if not (isNil(p.observers)) and p.observers[].len > 0:
     for obs in p.observers[]:
-      if not (isNil(obs)): # TODO: should never be nil, but...
+      if not (isNil(obs)):
         if not (isNil(obs.onRecv)):
           obs.onRecv(p, msg)
 
@@ -478,7 +477,7 @@ proc sendObservers(p: PubSubPeer, msg: var RPCMsg) =
   # trigger hooks
   if not (isNil(p.observers)) and p.observers[].len > 0:
     for obs in p.observers[]:
-      if not (isNil(obs)): # TODO: should never be nil, but...
+      if not (isNil(obs)):
         if not (isNil(obs.onSend)):
           obs.onSend(p, msg)
 
