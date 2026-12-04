@@ -113,3 +113,16 @@ suite "Content identifier CID test suite":
       empty.mhash().error() == CidError.Incorrect
       empty.contentType().error() == CidError.Incorrect
       $empty == ""
+
+  test "codes that do not fit in a 32-bit int are rejected":
+    let
+      # content type 2^32 + 0x70, dag-pb in the low 32 bits
+      content =
+        @[byte 0x01, 0xF0, 0x80, 0x80, 0x80, 0x10, 0x12, 0x20] & newSeq[byte](32)
+      # dag-pb with hash code 2^32, identity in the low 32 bits
+      hash = @[byte 0x01, 0x70, 0x80, 0x80, 0x80, 0x80, 0x10, 0x01, 0x41]
+    check:
+      not Cid.validate(content)
+      Cid.init(content).error() == CidError.Incorrect
+      not Cid.validate(hash)
+      Cid.init(hash).error() == CidError.Incorrect

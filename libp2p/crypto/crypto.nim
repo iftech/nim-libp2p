@@ -409,7 +409,9 @@ proc getRawBytes*(key: PrivateKey | PublicKey): CryptoResult[seq[byte]] =
 proc getBytes*(key: PrivateKey): CryptoResult[seq[byte]] =
   ## Return private key ``key`` in binary form (using libp2p's protobuf
   ## serialization).
-  let rawBytes = ?key.getRawBytes()
+  var rawBytes = ?key.getRawBytes()
+  defer:
+    ncrutils.burnMem(rawBytes)
   var encoded: seq[byte]
   try:
     var stream = memoryOutput()
@@ -474,6 +476,9 @@ proc toBytes*(sig: Signature, data: var openArray[byte]): int =
 template initImpl[T: PrivateKey | PublicKey](key: var T, data: openArray[byte]): bool =
   var id: uint64
   var buffer: seq[byte]
+  when T is PrivateKey:
+    defer:
+      ncrutils.burnMem(buffer)
   var gotId = false
   var gotBuffer = false
   var parseOk = false
@@ -491,6 +496,8 @@ template initImpl[T: PrivateKey | PublicKey](key: var T, data: openArray[byte]):
             id = uint64(readValue(stream, puint64))
             gotId = true
           of 2:
+            when T is PrivateKey:
+              ncrutils.burnMem(buffer)
             buffer = seq[byte](readValue(stream, pbytes))
             gotBuffer = true
           else:
@@ -597,6 +604,18 @@ proc init*(t: typedesc[PublicKey], data: openArray[byte]): CryptoResult[PublicKe
     err(CryptoError.KeyError)
   else:
     ok(res)
+
+proc copy*[T: PublicKey | PrivateKey](key: T): CryptoResult[T] =
+  ## Copy key material independently, returning an error if copying fails.
+  if key.scheme notin SupportedSchemes:
+    return err(SchemeError)
+  if key.scheme in {PKScheme.Ed25519, PKScheme.Secp256k1}:
+    return ok(key)
+  var encoded = ?key.getBytes()
+  when T is PrivateKey:
+    defer:
+      ncrutils.burnMem(encoded)
+  T.init(encoded)
 
 proc init*(t: typedesc[Signature], data: openArray[byte]): CryptoResult[Signature] =
   ## Create new public key from libp2p's protobuf serialized binary form.
