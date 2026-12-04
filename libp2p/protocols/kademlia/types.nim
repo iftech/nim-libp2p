@@ -351,7 +351,7 @@ proc toPeerIds*(keys: seq[Key]): seq[PeerId] =
   return peerIds
 
 ## Currently a string, because for some reason, that's what is chosen at the protobuf level
-## TODO: convert between RFC3339 strings and use of integers (i.e. the _correct_ way)
+## TODO:3609 convert between RFC3339 strings and use of integers (i.e. the _correct_ way)
 type Timestamp* = string
 
 const TimestampFormat* = "yyyy-MM-dd'T'HH:mm:ss'Z'"
