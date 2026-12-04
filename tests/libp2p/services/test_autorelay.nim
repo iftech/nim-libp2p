@@ -265,7 +265,7 @@ suite "Autorelay":
     await switchRelay.stop()
     checkUntilTimeout:
       autorelay.getAddresses().len == 0
-    check relayMAs.allIt(it notin switchClient.peerInfo.addrs)
+      relayMAs.allIt(it notin switchClient.peerInfo.addrs)
 
   asyncTest "Three relays connections":
     type RelayReservationState = enum
