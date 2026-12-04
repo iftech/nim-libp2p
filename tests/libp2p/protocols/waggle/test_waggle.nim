@@ -6,15 +6,17 @@
 import std/[importutils, sequtils, sets, tables]
 import chronos
 import ./utils
-import
-  ../../../../libp2p/[protocols/waggle/state, stream/bufferstream, muxers/muxer, varint]
+import ../../../../libp2p/[stream/bufferstream, muxers/muxer, varint]
 import ../../../../libp2p/protocols/waggle {.all.}
+import ../../../../libp2p/protocols/waggle/state {.all.}
 import ../../../tools/[unittest, crypto, bufferstream, futures]
 
 privateAccess(Waggle)
 privateAccess(WaggleConnection)
 privateAccess(TopicSession)
 privateAccess(WaggleState)
+privateAccess(state.TopicState)
+privateAccess(CachedObject)
 
 const topic = @[byte 0, 255, 1]
 
@@ -119,8 +121,11 @@ suite "Waggle direct streams":
     firstPiece = 0b001
     secondPiece = 0b010
     allPieces = 0b011
+    # BitShard and its BitMetadata track three pieces, so both reject metadata naming a fourth
+    fourthPiece = 0b1000
     emptyTopic: seq[byte] = @[]
     otherTopic = @[byte 2]
+    liveMuxerRequired = "Waggle requires a live running muxer"
 
   var
     waggle: Waggle
@@ -909,6 +914,49 @@ suite "Waggle direct streams":
           )
         ]
 
+  test "publish with no subscriber fails and caches nothing":
+    check:
+      # no peer has subscribed to the node
+      waggle.publish(topic, BitShard(id: objectId, have: firstPiece)).error ==
+        "No peers subscribed to the topic"
+      # the refused publish caches no snapshot of the object
+      not waggle.state.hasLocal(topic, objectId)
+
+  asyncTest "publish fails for a nil shard while a peer is subscribed":
+    # a peer subscribes, so publish has someone to send the shard to
+    discard await inboundSubscription()
+    # the nil shard is refused before publish reads it
+    check waggle.publish(topic, nil).error == "Waggle is stopped or the shard is nil"
+
+  asyncTest "publish fails when the cached snapshot rejects the update's metadata":
+    # a peer subscribes, so publish has someone to send the update to
+    let subscription = await inboundSubscription()
+    # the cache holds a snapshot of the object with the first piece
+    check waggle.state.store(topic, BitShard(id: objectId, have: firstPiece)).isOk
+
+    check:
+      # the cached snapshot's metadata rejects the update's, which names the fourth piece
+      waggle.publish(topic, BitShard(id: objectId, have: fourthPiece)).error ==
+        "invalid bit metadata"
+      # the refused update queues nothing
+      subscription.queue.empty()
+      # the cache still holds the snapshot with the first piece
+      BitShard(waggle.state.topics[topic].local[objectId].shard).have == firstPiece
+
+  asyncTest "a published snapshot expires after the configured objectLifetime":
+    const objectLifetime = 50.milliseconds
+    waggle = Waggle.new(config = WaggleConfig(objectLifetime: objectLifetime))
+    # a peer subscribes, so publish has someone to send the snapshot to
+    discard await inboundSubscription()
+
+    check:
+      # the publish sends the snapshot to the peer
+      waggle.publish(topic, BitShard(id: objectId, have: firstPiece)).get() == 1
+      # the publish caches the snapshot
+      waggle.state.hasLocal(topic, objectId)
+      # the snapshot is gone once the configured lifetime has passed
+      not waggle.state.hasLocal(topic, objectId, Moment.now() + objectLifetime)
+
   asyncTest "a message handled after unsubscribe is dropped":
     let events = recordEvents()
     let stream = await outboundSubscription()
@@ -1243,3 +1291,72 @@ suite "Waggle direct streams":
       attempt.blockedConnections == @[blockedLink.id]
       # the refusal raises no event
       events.empty()
+
+  asyncTest "pending stream count against the total stream limit for inbound subscriptions":
+    waggle = Waggle.new(config = WaggleConfig(maxStreams: 1))
+    let connection = openStream()
+    # a stream the node opens on connection stays pending
+    check waggle.addConnection(StalledMuxer(connection: connection)).get()
+    let link = waggle.links[0]
+    discard waggle.subscribe(topic).get()
+    # connection gets a receiver, which is still opening
+    check link.opening == 1
+
+    # another peer opens a stream to subscribe to the node
+    let stream = openStream()
+    await handle(stream)
+    # the pending open fills maxStreams, so the node refuses the stream
+    check stream.wasResetLocally
+
+  asyncTest "addConnection refuses a nil muxer and a missing or closed connection":
+    let connection = openStream()
+    await connection.close()
+    for muxer in [
+      # no muxer
+      Muxer(nil),
+      # a muxer without a connection
+      Muxer(connection: nil),
+      # a muxer whose connection is closed
+      Muxer(connection: connection),
+    ]:
+      check waggle.addConnection(muxer).error == liveMuxerRequired
+
+  test "maxStreams limits registered connections":
+    waggle = Waggle.new(config = WaggleConfig(maxStreams: 1))
+    # one registered connection reaches maxStreams
+    discard registeredConnection()
+    # a second connection is refused
+    check waggle.addConnection(Muxer(connection: openStream())).error ==
+      "Waggle connection limit reached"
+
+  asyncTest "addConnection and subscribe(topic) return errors after stop":
+    await waggle.stop()
+    check:
+      # a live connection is refused while Waggle is stopped
+      waggle.addConnection(Muxer(connection: openStream())).error == liveMuxerRequired
+      # a managed subscription is refused while Waggle is stopped
+      waggle.subscribe(topic).error == "Waggle has stopped"
+
+  asyncTest "a closed connection is unregistered with the peer views it carried":
+    # the node registers a connection to the peer and subscribes to the peer on it
+    let stream = await outboundSubscription()
+    let link = waggle.links[0]
+    # the peer's metadata gives the node a view of the peer's object
+    check:
+      waggle.state.received(
+        topic,
+        link.id,
+        stream.peerId,
+        ObjectPieces(objectId: objectId, piecesMetadata: Opt.some(@[byte firstPiece])),
+      ).isOk
+      waggle.state.trackedObjects(topic, link.id) == 1
+
+    # the connection to the peer closes
+    await link.muxer.connection.close()
+    # the node resets the receive stream once it has unregistered the connection
+    await stream.join()
+    check:
+      link notin waggle.links
+      link.muxer notin waggle.registeredMuxers
+      # the peer never subscribed to the node, so the view goes only with the connection
+      waggle.state.trackedObjects(topic, link.id) == 0
