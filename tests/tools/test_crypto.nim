@@ -33,7 +33,7 @@ suite "PrivateKey testing tools":
 
       randomPrivateKeyCount = 0
       var counts: array[PKScheme, int]
-      for i in 0 ..< inexpensiveSchemes.card:
+      for _ in 0 ..< inexpensiveSchemes.card:
         inc counts[randomKeyScheme()]
 
       when supported(PKScheme.RSA):
