@@ -1,3 +1,3 @@
 {.used.}
 
-import directchat, mdns
+import directchat, kad_custom_store, mdns
