@@ -20,17 +20,21 @@ template rng*(): Rng =
   getRng()
 
 proc random*(T: typedesc[PrivateKey]): PrivateKey =
-  ## Cycle through supported schemes using the shared test rng.
-  let target = nextPrivateKeyScheme
-  nextPrivateKeyScheme = (nextPrivateKeyScheme + 1) mod SupportedSchemes.card
-  var index = 0
-  for scheme in SupportedSchemes:
-    if index == target:
-      return PrivateKey.random(scheme, rng()).expect(
-          "the rng produces a valid private key"
-        ) #nolint
-    inc index
-  raiseAssert "supported private key scheme must exist"
+  ## Cycle through supported non-RSA schemes using the shared test rng.
+  const schemes = SupportedSchemes - {PKScheme.RSA}
+  when schemes.card == 0:
+    raiseAssert "no inexpensive private key scheme is supported"
+  else:
+    let target = nextPrivateKeyScheme
+    nextPrivateKeyScheme = (nextPrivateKeyScheme + 1) mod schemes.card
+    var index = 0
+    for scheme in schemes:
+      if index == target:
+        return PrivateKey.random(scheme, rng()).expect(
+            "the rng produces a valid private key"
+          ) #nolint
+      inc index
+    raiseAssert "supported private key scheme must exist"
 
 proc random*(T: typedesc[PrivateKey], scheme: PKScheme): PrivateKey =
   ## A fresh private key of the requested scheme using the shared test rng.
