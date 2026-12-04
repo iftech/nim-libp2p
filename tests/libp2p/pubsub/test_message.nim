@@ -89,9 +89,8 @@ suite "Message":
       pkHex = """08011240B9EA7F0357B5C1247E4FCB5AD09C46818ECB07318CA84711875F4C6C
         E6B946186A4EB44E0D714B2A2D48263D75CF52D30BEF9D9AE2A9FEB7DAF1775F
         E731065A"""
-      seckey = PrivateKey.init(crypto.fromHex(stripSpaces(pkHex))).expect(
-          "valid private key bytes"
-        )
+      seckey = PrivateKey.init(crypto.fromHex(stripSpaces(pkHex)))
+        .expect("valid private key bytes")
       peer = PeerInfo.new(seckey)
       msg = Message.init(Opt.some(peer), @[], topic, Opt.some(seqno), sign = true)
       msgIdResult = msg.defaultMsgIdProvider()
@@ -107,9 +106,8 @@ suite "Message":
       pkHex = """08011240B9EA7F0357B5C1247E4FCB5AD09C46818ECB07318CA84711875F4C6C
         E6B946186A4EB44E0D714B2A2D48263D75CF52D30BEF9D9AE2A9FEB7DAF1775F
         E731065A"""
-      seckey = PrivateKey.init(crypto.fromHex(stripSpaces(pkHex))).expect(
-          "valid private key bytes"
-        )
+      seckey = PrivateKey.init(crypto.fromHex(stripSpaces(pkHex)))
+        .expect("valid private key bytes")
       peer = PeerInfo.new(seckey)
 
     var msg = Message.init(Opt.some(peer), @[], topic, Opt.some(seqno), sign = true)
@@ -125,9 +123,8 @@ suite "Message":
       pkHex = """08011240B9EA7F0357B5C1247E4FCB5AD09C46818ECB07318CA84711875F4C6C
         E6B946186A4EB44E0D714B2A2D48263D75CF52D30BEF9D9AE2A9FEB7DAF1775F
         E731065A"""
-      seckey = PrivateKey.init(crypto.fromHex(stripSpaces(pkHex))).expect(
-          "valid private key bytes"
-        )
+      seckey = PrivateKey.init(crypto.fromHex(stripSpaces(pkHex)))
+        .expect("valid private key bytes")
       peer = PeerInfo.new(seckey)
       msg = Message.init(Opt.some(peer), @[], topic, Opt.none(uint64), sign = true)
       msgIdResult = msg.defaultMsgIdProvider()

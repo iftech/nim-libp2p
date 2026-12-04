@@ -65,9 +65,8 @@ proc send*(
 proc waitExpectedConnection*[T](
     fut: Future[T]
 ): Future[void].Raising([DialFailedError, CancelledError]) {.raises: [].} =
-  let expected = Future[void].Raising([DialFailedError, CancelledError]).init(
-      "Dcutr.waitExpectedConnection"
-    )
+  let expected = Future[void].Raising([DialFailedError, CancelledError])
+    .init("Dcutr.waitExpectedConnection")
 
   fut.addCallback proc(udata: pointer) {.raises: [].} =
     if expected.finished:

@@ -176,9 +176,8 @@ suite "KadDHT Find":
     # Lookup completed without hanging (proves exclusion works)
     # Returns both known peers sorted by distance to target
     check peerIds ==
-      pluckPeerIds(@[kads[1], kads[2]]).sortPeers(
-        targetKey, kads[0].rtable.config.hasher
-      )
+      pluckPeerIds(@[kads[1], kads[2]])
+      .sortPeers(targetKey, kads[0].rtable.config.hasher)
 
   asyncTest "Find peer":
     let kads = setupKadSwitches(3)

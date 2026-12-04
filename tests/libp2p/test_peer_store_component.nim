@@ -27,9 +27,8 @@ suite "PeerStore Address TTL - Component":
     # The listener never dials the dialer, so nothing upgrades it to High.
     checkUntilTimeout:
       listener.peerStore[AddressBook].entries(dialer.peerInfo.peerId).len > 0
-      listener.peerStore[AddressBook].entries(dialer.peerInfo.peerId).allIt(
-        it.confidence == AddressConfidence.Medium
-      )
+      listener.peerStore[AddressBook].entries(dialer.peerInfo.peerId)
+        .allIt(it.confidence == AddressConfidence.Medium)
 
   asyncTest "successful dial records address at High confidence":
     let
@@ -41,9 +40,8 @@ suite "PeerStore Address TTL - Component":
 
     # A successful dial marks the dialed address High.
     checkUntilTimeout:
-      dialer.peerStore[AddressBook].entries(listener.peerInfo.peerId).anyIt(
-        it.confidence == AddressConfidence.High
-      )
+      dialer.peerStore[AddressBook].entries(listener.peerInfo.peerId)
+        .anyIt(it.confidence == AddressConfidence.High)
 
   asyncTest "kademlia discovery stores discovered addresses at Low confidence":
     # kads[0] is a hub that knows both others.
@@ -88,9 +86,8 @@ suite "PeerStore Address TTL - Component":
     await dialer.connect(listener)
 
     checkUntilTimeout:
-      dialer.peerStore[AddressBook].entries(listener.peerInfo.peerId).anyIt(
-        it.confidence == AddressConfidence.High
-      )
+      dialer.peerStore[AddressBook].entries(listener.peerInfo.peerId)
+        .anyIt(it.confidence == AddressConfidence.High)
 
     await listenerIdentified
 
@@ -103,12 +100,10 @@ suite "PeerStore Address TTL - Component":
     # The extra address is stored at Medium.
     # The already dialed address stays High.
     checkUntilTimeout:
-      dialer.peerStore[AddressBook].entries(listener.peerInfo.peerId).anyIt(
-        it.address == extra and it.confidence == AddressConfidence.Medium
-      )
-      dialer.peerStore[AddressBook].entries(listener.peerInfo.peerId).anyIt(
-        it.confidence == AddressConfidence.High
-      )
+      dialer.peerStore[AddressBook].entries(listener.peerInfo.peerId)
+        .anyIt(it.address == extra and it.confidence == AddressConfidence.Medium)
+      dialer.peerStore[AddressBook].entries(listener.peerInfo.peerId)
+        .anyIt(it.confidence == AddressConfidence.High)
 
   asyncTest "addresses of every confidence are pruned after their TTL":
     let switch = makeStandardSwitchBuilder()
@@ -217,9 +212,8 @@ suite "PeerStore Address TTL - Component":
     # The prune loop refreshes the old address while the connection is still open.
     checkUntilTimeout:
       dialer.peerStore[AddressBook].entries(peerId).len > 0
-      dialer.peerStore[AddressBook].entries(peerId).allIt(
-        not it.isExpired(dialer.peerStore[AddressBook].ttls)
-      )
+      dialer.peerStore[AddressBook].entries(peerId)
+        .allIt(not it.isExpired(dialer.peerStore[AddressBook].ttls))
       dialer.peerStore[AddressBook][peerId].len > 0
 
     await dialer.disconnect(peerId)

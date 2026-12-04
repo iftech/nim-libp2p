@@ -536,9 +536,8 @@ method handshake*(
   let signedPayload =
     p.localPrivateKey.sign(PayloadString & p.noiseKeys.publicKey.getBytes)
   if signedPayload.isErr():
-    raise signedPayload.error().toException(
-        NoiseHandshakeError, "Failed to sign public key"
-      )
+    raise signedPayload.error()
+      .toException(NoiseHandshakeError, "Failed to sign public key")
 
   let msg = NoiseHandshakePayloadMsg(
     identityKey: Opt.some(p.localPublicKey),
@@ -563,8 +562,7 @@ method handshake*(
         remotePubKey: PublicKey
         remoteSig: Signature
 
-      remoteMsg = NoiseHandshakePayloadMsg
-        .decode(handshakeRes.remoteP2psecret)
+      remoteMsg = NoiseHandshakePayloadMsg.decode(handshakeRes.remoteP2psecret)
         .valueOrRaise(NoiseHandshakeError)
 
       if remoteMsg.identityKey.isNone or remoteMsg.identitySig.isNone:

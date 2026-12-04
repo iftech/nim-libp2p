@@ -436,9 +436,8 @@ suite "FloodSub Component", timeout = 120.seconds:
     ]:
       await node.rpcHandler(
         peer,
-        RPCMsg.withSubscriptions(@[SubOpts(subscribe: subscribe, topic: name)]).encode(
-          false
-        ),
+        RPCMsg.withSubscriptions(@[SubOpts(subscribe: subscribe, topic: name)])
+          .encode(false),
       )
     check:
       node.floodsub.hasPeer(first, peer)
@@ -449,9 +448,8 @@ suite "FloodSub Component", timeout = 120.seconds:
     for (name, subscribe) in [(first, false), (replacement, true)]:
       await node.rpcHandler(
         peer,
-        RPCMsg.withSubscriptions(@[SubOpts(subscribe: subscribe, topic: name)]).encode(
-          false
-        ),
+        RPCMsg.withSubscriptions(@[SubOpts(subscribe: subscribe, topic: name)])
+          .encode(false),
       )
     check:
       not node.floodsub.hasPeer(first, peer)

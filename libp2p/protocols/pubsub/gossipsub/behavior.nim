@@ -338,9 +338,8 @@ proc handlePrune*(g: GossipSub, peer: PubSubPeer, prunes: seq[ControlPrune]) =
         peer, score = peer.score, acceptPXThreshold = g.parameters.acceptPXThreshold
 
 proc recordIWantRequest(g: GossipSub, peer: PubSubPeer, saltedId: SaltedId) =
-  g.requestedIWants.mgetOrPut(saltedId, @[]).add(
-    IWantRequest(peerId: peer.peerId, heartbeat: g.heartbeatCount)
-  )
+  g.requestedIWants.mgetOrPut(saltedId, @[])
+    .add(IWantRequest(peerId: peer.peerId, heartbeat: g.heartbeatCount))
 
 proc isIWantInFlight(g: GossipSub, peer: PubSubPeer, saltedId: SaltedId): bool =
   g.requestedIWants.withValue(saltedId, requests):

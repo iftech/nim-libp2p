@@ -86,9 +86,8 @@ proc new*(
       let dialBack = DialBack.decode(await stream.readLp(DialBackLpSize)).valueOr:
         trace "Unable to decode DialBack", err = error
         return
-      if not await client.handleDialBack(stream, dialBack).withTimeout(
-        client.dialBackTimeout
-      ):
+      if not await client.handleDialBack(stream, dialBack)
+        .withTimeout(client.dialBackTimeout):
         trace "Sending DialBackResponse timed out"
     except CancelledError as exc:
       raise exc

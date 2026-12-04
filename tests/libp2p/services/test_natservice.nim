@@ -435,8 +435,8 @@ suite "NATService":
 
     privateAccess(NATService)
     await findNatService(node).observers.notify(
-      NetworkReachability.NotReachable, Opt.some(1.0)
-    )
+        NetworkReachability.NotReachable, Opt.some(1.0)
+      )
     await node.connect(relay.peerInfo.peerId, relay.peerInfo.addrs)
 
     let circuitAddrs = await reserved
@@ -486,8 +486,8 @@ suite "NATService":
 
     privateAccess(NATService)
     await findNatService(node).observers.notify(
-      NetworkReachability.NotReachable, Opt.some(1.0)
-    )
+        NetworkReachability.NotReachable, Opt.some(1.0)
+      )
     await node.connect(relay.peerInfo.peerId, relay.peerInfo.addrs)
     let circuitAddrs = await reserved
     check circuitAddrs.len > 0

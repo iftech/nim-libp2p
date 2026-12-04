@@ -1563,9 +1563,8 @@ suite "Service Discovery Registrar - AdvertisementCache":
     ads.putAd(serviceId, newAd, initMoment(2000))
 
     check ads.len == 2
-    check existingAd in ads.getServiceCachedAds(makeServiceId(99), int.high).mapIt(
-      it.ad
-    )
+    check existingAd in ads.getServiceCachedAds(makeServiceId(99), int.high)
+      .mapIt(it.ad)
     check newAd in ads.getServiceCachedAds(serviceId, int.high).mapIt(it.ad)
 
   test "evicts oldest slot when cache is at capacity":
@@ -1723,9 +1722,8 @@ suite "Service Discovery Registrar - Register Message Validation":
       ticket: Opt.none(Ticket),
     )
 
-    check isValidAdvertisement(regMsg, makeServiceId()).isOfError(
-      OversizedAdvertisementCause
-    )
+    check isValidAdvertisement(regMsg, makeServiceId())
+      .isOfError(OversizedAdvertisementCause)
 
 suite "Service Discovery Registrar - acceptAdvertisement":
   teardown:

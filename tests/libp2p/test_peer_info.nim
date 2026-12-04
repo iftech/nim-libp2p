@@ -68,8 +68,7 @@ suite "PeerInfo":
     let second = @[ma("/ip4/5.6.7.8/tcp/2")]
     check peerInfo.publishAddresses(AddressResolution(revision: 2, addrs: first)).get()
     let record = peerInfo.signedPeerRecord
-    check not peerInfo
-      .publishAddresses(AddressResolution(revision: 1, addrs: second))
+    check not peerInfo.publishAddresses(AddressResolution(revision: 1, addrs: second))
       .get()
     check not peerInfo
       .publishAddresses(AddressResolution(revision: 3, addrs: second, stale: true))
@@ -78,8 +77,7 @@ suite "PeerInfo":
       peerInfo.addrs == first
       peerInfo.addressRevision == 2
       peerInfo.signedPeerRecord == record
-    check not peerInfo
-      .publishAddresses(AddressResolution(revision: 4, addrs: first))
+    check not peerInfo.publishAddresses(AddressResolution(revision: 4, addrs: first))
       .get()
     check:
       peerInfo.addressRevision == 4
@@ -99,8 +97,7 @@ suite "PeerInfo":
     peerInfo.addObserver(observer)
 
     peerInfo.privateKey = PrivateKey(scheme: ECDSA)
-    check peerInfo
-      .publishAddresses(AddressResolution(revision: 2, addrs: second))
+    check peerInfo.publishAddresses(AddressResolution(revision: 2, addrs: second))
       .isOfError(ErrSigningPeerRecordFailed)
 
     check:

@@ -72,9 +72,8 @@ proc tryStartingDirectConn(
 
   trace "Trying to create direct connection", peerId, addrs
   try:
-    await switch.connect(peerId, addrs, forceDial = false, reuseConnection = false).wait(
-      connectTimeout
-    )
+    await switch.connect(peerId, addrs, forceDial = false, reuseConnection = false)
+      .wait(connectTimeout)
   except DialFailedError as e:
     debug "Failed to create direct connection", err = e.msg, peerId, addrs
     return false

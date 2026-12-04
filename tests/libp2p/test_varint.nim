@@ -279,7 +279,8 @@ suite "Variable integer test suite":
       PB.encodeVarint(zint32(-1)).get() == PB.encodeVarint(1'u32).get()
       PB.encodeVarint(zint64(150)).get() == PB.encodeVarint(300'u32).get()
       PB.encodeVarint(zint64(-150)).get() == PB.encodeVarint(299'u32).get()
-      PB.encodeVarint(zint32(-2147483648)).get() == PB.encodeVarint(4294967295'u64).get()
+      PB.encodeVarint(zint32(-2147483648)).get() == PB.encodeVarint(4294967295'u64)
+        .get()
       PB.encodeVarint(zint32(2147483647)).get() == PB.encodeVarint(4294967294'u64).get()
 
   test "[LibP2P] Success edge cases test":

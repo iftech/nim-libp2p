@@ -1066,9 +1066,8 @@ proc makeCustomDial(p: PubSubPeer): TopicStreamDial =
   if p.customStreamCallbacks.isNone:
     return nil
   return proc(): Future[Stream] {.async: (raises: [CancelledError, LPStreamError]).} =
-    let stream = p.customStreamCallbacks.get().customStreamCreationCB(
-        p.address, p.peerId, TopicStreamsCodec
-      )
+    let stream = p.customStreamCallbacks.get()
+      .customStreamCreationCB(p.address, p.peerId, TopicStreamsCodec)
     if stream.isNil:
       raise newException(LPStreamError, "custom stream creation failed")
     return stream

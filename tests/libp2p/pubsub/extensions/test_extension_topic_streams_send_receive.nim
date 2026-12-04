@@ -321,10 +321,12 @@ suite "GossipSub topic stream send side":
       control.len == 0
       recorder.outgoingStreams.len == 2
       (await recorder.outgoingStreams[0].readLp(1024)) == header
-      (await recorder.outgoingStreams[0].readLp(1024)) == messages[0].topicRPC().encode()
+      (await recorder.outgoingStreams[0].readLp(1024)) == messages[0].topicRPC()
+        .encode()
       (await recorder.outgoingStreams[1].readLp(1024)) ==
         TopicRPCHeader(topic: otherTopic).encode()
-      (await recorder.outgoingStreams[1].readLp(1024)) == messages[1].topicRPC().encode()
+      (await recorder.outgoingStreams[1].readLp(1024)) == messages[1].topicRPC()
+        .encode()
 
   test "message with empty data is sent on neither the topic stream nor the control stream":
     let recorder = TopicStreamsRecorder.new()

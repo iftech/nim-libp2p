@@ -53,17 +53,14 @@ proc main() {.async.} =
 
   case transport
   of "tcp":
-    discard switchBuilder.withTcpTransport().withAddress(
-        MultiAddress.init("/ip4/" & ip & "/tcp/0").tryGet()
-      )
+    discard switchBuilder.withTcpTransport()
+      .withAddress(MultiAddress.init("/ip4/" & ip & "/tcp/0").tryGet())
   of "quic-v1":
-    discard switchBuilder.withQuicTransport().withAddress(
-        MultiAddress.init("/ip4/" & ip & "/udp/0/quic-v1").tryGet()
-      )
+    discard switchBuilder.withQuicTransport()
+      .withAddress(MultiAddress.init("/ip4/" & ip & "/udp/0/quic-v1").tryGet())
   of "ws":
-    discard switchBuilder.withWsTransport().withAddress(
-        MultiAddress.init("/ip4/" & ip & "/tcp/0/ws").tryGet()
-      )
+    discard switchBuilder.withWsTransport()
+      .withAddress(MultiAddress.init("/ip4/" & ip & "/tcp/0/ws").tryGet())
   else:
     raiseAssert "unsupported transport"
 

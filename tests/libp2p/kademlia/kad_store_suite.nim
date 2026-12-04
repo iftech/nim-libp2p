@@ -263,9 +263,10 @@ template kadStoreTestSuite*(
       check:
         store.add(key, peers[0], Later + 1, maxPerKey = 2) ==
           AddProviderOutcome.refreshed
-        store.providers(key).sameProviders(
-          @[storedProvider(peers[0], Later + 1), storedProvider(peers[1])]
-        )
+        store.providers(key)
+          .sameProviders(
+            @[storedProvider(peers[0], Later + 1), storedProvider(peers[1])]
+          )
 
     test "a new provider gets keyFull at maxPerKey":
       let store = factory(KadStoreLimits())
@@ -300,9 +301,10 @@ template kadStoreTestSuite*(
 
       check:
         store.add(key, peers[2], Later + 3) == AddProviderOutcome.added
-        store.providers(key).sameProviders(
-          @[storedProvider(peers[0], Later + 2), storedProvider(peers[2], Later + 3)]
-        )
+        store.providers(key)
+          .sameProviders(
+            @[storedProvider(peers[0], Later + 2), storedProvider(peers[2], Later + 3)]
+          )
 
     test "a re-advertisement at the total cap evicts nothing":
       let store = factory(KadStoreLimits(maxProviders: 2))
@@ -312,9 +314,10 @@ template kadStoreTestSuite*(
 
       check:
         store.add(key, peers[1], Later + 1) == AddProviderOutcome.refreshed
-        store.providers(key).sameProviders(
-          @[storedProvider(peers[0]), storedProvider(peers[1], Later + 1)]
-        )
+        store.providers(key)
+          .sameProviders(
+            @[storedProvider(peers[0]), storedProvider(peers[1], Later + 1)]
+          )
 
     test "a full store evicts nothing for a provider that expires no later":
       let store = factory(KadStoreLimits(maxProviders: 1))
@@ -383,9 +386,8 @@ template kadStoreTestSuite*(
         store.add(key, peers[2], Now + 1, maxPerKey = 2) == AddProviderOutcome.added
         store.add(key, peers[3], maxPerKey = 2, now = Now + 1) ==
           AddProviderOutcome.added
-        store.providers(key).sameProviders(
-          @[storedProvider(peers[1]), storedProvider(peers[3])]
-        )
+        store.providers(key)
+          .sameProviders(@[storedProvider(peers[1]), storedProvider(peers[3])])
 
     test "a full key drops a provider added after a drop at the total cap":
       let store = factory(KadStoreLimits(maxProviders: 1))
@@ -423,9 +425,8 @@ template kadStoreTestSuite*(
       check:
         store.providers(key) == @[storedProvider(peers[1])]
         store.add(key, peers[2]) == AddProviderOutcome.added
-        store.providers(key).sameProviders(
-          @[storedProvider(peers[1]), storedProvider(peers[2])]
-        )
+        store.providers(key)
+          .sameProviders(@[storedProvider(peers[1]), storedProvider(peers[2])])
 
     test "getProviders hides expired providers and caps at limit":
       let store = factory(KadStoreLimits())
@@ -474,9 +475,10 @@ template kadStoreTestSuite*(
 
       check:
         store.add(key, peers[2], Later + 9) == AddProviderOutcome.added
-        store.providers(key).sameProviders(
-          @[storedProvider(peers[1], Later + 1), storedProvider(peers[2], Later + 9)]
-        )
+        store.providers(key)
+          .sameProviders(
+            @[storedProvider(peers[1], Later + 1), storedProvider(peers[2], Later + 9)]
+          )
 
     test "many refreshes keep the eviction order and the pruning exact":
       let store = factory(KadStoreLimits(maxProviders: 2))
@@ -489,21 +491,30 @@ template kadStoreTestSuite*(
 
       check:
         store.add(key, peers[2], Later + 30) == AddProviderOutcome.added
-        store.providers(key).sameProviders(
-          @[storedProvider(peers[1], Later + 20), storedProvider(peers[2], Later + 30)]
-        )
+        store.providers(key)
+          .sameProviders(
+            @[
+              storedProvider(peers[1], Later + 20), storedProvider(peers[2], Later + 30)
+            ]
+          )
 
       check:
         store.providers(key, Later + 20) == @[storedProvider(peers[2], Later + 30)]
         store.providers(key, Now) == @[storedProvider(peers[2], Later + 30)]
         store.add(key, peers[3], Later + 31) == AddProviderOutcome.added
-        store.providers(key, Now).sameProviders(
-          @[storedProvider(peers[2], Later + 30), storedProvider(peers[3], Later + 31)]
-        )
+        store.providers(key, Now)
+          .sameProviders(
+            @[
+              storedProvider(peers[2], Later + 30), storedProvider(peers[3], Later + 31)
+            ]
+          )
         store.add(key, peers[4], Later + 32) == AddProviderOutcome.added
-        store.providers(key, Now).sameProviders(
-          @[storedProvider(peers[3], Later + 31), storedProvider(peers[4], Later + 32)]
-        )
+        store.providers(key, Now)
+          .sameProviders(
+            @[
+              storedProvider(peers[3], Later + 31), storedProvider(peers[4], Later + 32)
+            ]
+          )
 
     test "removeProvider of an evicted provider does not free capacity":
       let store = factory(KadStoreLimits(maxProviders: 2))
@@ -518,9 +529,10 @@ template kadStoreTestSuite*(
       check:
         store.add(other, peers[3], Later + 3) == AddProviderOutcome.added
         store.providers(key).len == 0
-        store.providers(other).sameProviders(
-          @[storedProvider(peers[2], Later + 2), storedProvider(peers[3], Later + 3)]
-        )
+        store.providers(other)
+          .sameProviders(
+            @[storedProvider(peers[2], Later + 2), storedProvider(peers[3], Later + 3)]
+          )
 
     test "an expiry after removeProvider does not free capacity twice":
       let store = factory(KadStoreLimits(maxProviders: 2))
@@ -534,9 +546,10 @@ template kadStoreTestSuite*(
 
       check:
         store.add(key, peers[3], Later + 2) == AddProviderOutcome.added
-        store.providers(key).sameProviders(
-          @[storedProvider(peers[2], Later + 1), storedProvider(peers[3], Later + 2)]
-        )
+        store.providers(key)
+          .sameProviders(
+            @[storedProvider(peers[2], Later + 1), storedProvider(peers[3], Later + 2)]
+          )
 
     test "removeProvider of an unknown key or peer leaves the count intact":
       let peers = PeerId.random(2)
@@ -563,22 +576,25 @@ template kadStoreTestSuite*(
         store.add(key, peers[2], Later + 1) == AddProviderOutcome.added
 
       check:
-        store.providers(key).sameProviders(
-          @[storedProvider(peers[1]), storedProvider(peers[2], Later + 1)]
-        )
-        store.providers(key, Now - 1).sameProviders(
-          @[storedProvider(peers[1]), storedProvider(peers[2], Later + 1)]
-        )
+        store.providers(key)
+          .sameProviders(
+            @[storedProvider(peers[1]), storedProvider(peers[2], Later + 1)]
+          )
+        store.providers(key, Now - 1)
+          .sameProviders(
+            @[storedProvider(peers[1]), storedProvider(peers[2], Later + 1)]
+          )
         store.add(key, peers[3], Later + 1) == AddProviderOutcome.added
         store.providers(key).len == 3
         store.add(key, peers[4], Later + 1) == AddProviderOutcome.added
-        store.providers(key).sameProviders(
-          @[
-            storedProvider(peers[2], Later + 1),
-            storedProvider(peers[3], Later + 1),
-            storedProvider(peers[4], Later + 1),
-          ]
-        )
+        store.providers(key)
+          .sameProviders(
+            @[
+              storedProvider(peers[2], Later + 1),
+              storedProvider(peers[3], Later + 1),
+              storedProvider(peers[4], Later + 1),
+            ]
+          )
 
     test "a refreshed provider at the total cap keeps the count unchanged":
       let store = factory(KadStoreLimits(maxProviders: 2))
@@ -592,9 +608,8 @@ template kadStoreTestSuite*(
 
       check:
         store.add(key, peers[2]) == AddProviderOutcome.added
-        store.providers(key).sameProviders(
-          @[storedProvider(peers[1]), storedProvider(peers[2])]
-        )
+        store.providers(key)
+          .sameProviders(@[storedProvider(peers[1]), storedProvider(peers[2])])
 
   suite name & " provided keys":
     test "addProvided stores the key":
@@ -705,8 +720,7 @@ template kadStoreTestSuite*(
 
       check:
         store.putValue(storedValue(1, expiresAt = Now), Now - 1).get()
-        store
-          .addProvider(key, storedProvider(PeerId.random(), Now), Now - 1, Unlimited)
+        store.addProvider(key, storedProvider(PeerId.random(), Now), Now - 1, Unlimited)
           .isOk()
 
       check store.stats(Now).get() == KadStoreStats()

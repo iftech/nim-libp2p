@@ -106,9 +106,8 @@ proc cert_generate_key*(): Result[CertificateKey, CertError] =
 
   EVP_PKEY_keygen_init(kctx).checkIs1(CERT_ERROR_EVP_PKEY_EC_KEY)
 
-  EVP_PKEY_CTX_set_ec_paramgen_curve_nid(kctx, NID_X9_62_prime256v1).checkIs1(
-    CERT_ERROR_ECKEY_GEN
-  )
+  EVP_PKEY_CTX_set_ec_paramgen_curve_nid(kctx, NID_X9_62_prime256v1)
+    .checkIs1(CERT_ERROR_ECKEY_GEN)
 
   var pkey: ptr EVP_PKEY
   EVP_PKEY_keygen(kctx, pkey.addr).checkIs1(CERT_ERROR_KEY_GEN)
@@ -154,9 +153,8 @@ proc cert_serialize_privk*(
     i2d_PrivateKey_bio(bio, key.pkey).checkIs1(CERT_ERROR_BIO_WRITE)
   else:
     # No encryption is used (NULL cipher, NULL password)
-    PEM_write_bio_PrivateKey(bio, key.pkey, nil, nil, 0, nil, nil).checkIs1(
-      CERT_ERROR_BIO_WRITE
-    )
+    PEM_write_bio_PrivateKey(bio, key.pkey, nil, nil, 0, nil, nil)
+      .checkIs1(CERT_ERROR_BIO_WRITE)
   ok(?bioToSeq(bio))
 
 proc cert_serialize_pubk*(
@@ -207,16 +205,14 @@ proc cert_generate*(
   X509_set_version(x509, 2).checkIs1(CERT_ERROR_X509_VER)
 
   var serial_bytes: array[20, byte] # Adjust size as needed
-  RAND_bytes(serial_bytes[0].addr, sizeof(serial_bytes).csize_t).checkIs1(
-    CERT_ERROR_RAND
-  )
+  RAND_bytes(serial_bytes[0].addr, sizeof(serial_bytes).csize_t)
+    .checkIs1(CERT_ERROR_RAND)
   var serial_bn = BN_new().notNil(CERT_ERROR_BIGNUM_GEN)
   defer:
     BN_free(serial_bn)
   discard BN_bin2bn(serial_bytes[0].addr, 20, serial_bn).notNil(CERT_ERROR_BIGNUM_CONV)
-  discard BN_to_ASN1_INTEGER(serial_bn, X509_get_serialNumber(x509)).notNil(
-      CERT_ERROR_SERIAL_WRITE
-    )
+  discard BN_to_ASN1_INTEGER(serial_bn, X509_get_serialNumber(x509))
+    .notNil(CERT_ERROR_SERIAL_WRITE)
 
   # Set subject and issuer using the provided cn
   let name = X509_NAME_new().notNil(CERT_ERROR_X509_NAME)
@@ -259,16 +255,14 @@ proc cert_generate*(
   let oct_pubk = ASN1_OCTET_STRING_new().notNil(CERT_ERROR_ASN1_OCTET)
   defer:
     ASN1_OCTET_STRING_free(oct_pubk)
-  ASN1_OCTET_STRING_set(oct_pubk, ident_pubk[0].addr, ident_pubk.len.cint).checkIs1(
-    CERT_ERROR_EXTENSION_DATA
-  )
+  ASN1_OCTET_STRING_set(oct_pubk, ident_pubk[0].addr, ident_pubk.len.cint)
+    .checkIs1(CERT_ERROR_EXTENSION_DATA)
 
   let oct_sign = ASN1_OCTET_STRING_new().notNil(CERT_ERROR_ASN1_OCTET)
   defer:
     ASN1_OCTET_STRING_free(oct_sign)
-  ASN1_OCTET_STRING_set(oct_sign, signature[0].addr, signature.len.cint).checkIs1(
-    CERT_ERROR_EXTENSION_DATA
-  )
+  ASN1_OCTET_STRING_set(oct_sign, signature[0].addr, signature.len.cint)
+    .checkIs1(CERT_ERROR_EXTENSION_DATA)
 
   # Calculate DER-encoded lengths of the OCTET STRINGs
   let oct_pubk_len = i2d_ASN1_OCTET_STRING(oct_pubk, nil)
@@ -299,9 +293,8 @@ proc cert_generate*(
   ASN1_OCTET_STRING_set(ext_oct, seq_der, total_len).checkIs1(CERT_ERROR_EXTENSION_DATA)
 
   # Create extension with the octet string
-  let ex = X509_EXTENSION_create_by_NID(nil, nid.cint, 0, ext_oct).notNil(
-      CERT_ERROR_EXTENSION_GEN
-    )
+  let ex = X509_EXTENSION_create_by_NID(nil, nid.cint, 0, ext_oct)
+    .notNil(CERT_ERROR_EXTENSION_GEN)
   defer:
     X509_EXTENSION_free(ex)
 

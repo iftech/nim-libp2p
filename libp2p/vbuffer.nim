@@ -123,8 +123,7 @@ proc peekSeq*[T: string | seq[byte]](vb: var VBuffer, value: var T): int =
   var length = 0
   var size = 0'u64
   if not vb.isEmpty() and
-      LP
-      .getUVarint(toOpenArray(vb.buffer, vb.offset, vb.buffer.high), length, size)
+      LP.getUVarint(toOpenArray(vb.buffer, vb.offset, vb.buffer.high), length, size)
       .isOk():
     if size <= uint64(vb.len - length):
       value.setLen(int(size))

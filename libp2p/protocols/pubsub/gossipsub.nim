@@ -999,7 +999,8 @@ proc makePeersForPublishUsingCustomStream(
 
   trace "Selecting peers via custom stream callback"
 
-  return g.customStreamCallbacks.get().customPeerSelectionCB(
+  return g.customStreamCallbacks.get()
+    .customPeerSelectionCB(
       g.gossipsub.getOrDefault(topic),
       g.subscribedDirectPeers.getOrDefault(topic),
       g.mesh.getOrDefault(topic),

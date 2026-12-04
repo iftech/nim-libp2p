@@ -225,7 +225,6 @@ task test, "Run the config unit tests, the C FFI tests and the examples":
   b.buildAndRunC("tests/ffi_contract.c")
   b.buildAndRunC("tests/release_resets.c")
   b.buildAndRunC("tests/mixed_transports.c")
-  setupCBuild(OverflowTestCapacity, "../build/overflow").buildAndRunC(
-    "tests/event_overflow.c"
-  )
+  setupCBuild(OverflowTestCapacity, "../build/overflow")
+    .buildAndRunC("tests/event_overflow.c")
   b.runExamples()

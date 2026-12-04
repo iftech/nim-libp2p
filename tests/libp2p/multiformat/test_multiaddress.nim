@@ -659,10 +659,10 @@ suite "MultiAddress IP utilities":
       MultiAddress
         .init(fits.bytes() & MultiAddress.init("/dns4/" & longName).get().bytes())
         .isErr()
-      MultiAddress.init(multiCodec("dns4"), newSeq[byte](MaxMultiAddressLen + 1)).isErr()
+      MultiAddress.init(multiCodec("dns4"), newSeq[byte](MaxMultiAddressLen + 1))
+        .isErr()
       # the protocol and length headers count toward the cap
-      MultiAddress
-        .init(multiCodec("dns4"), "a".repeat(MaxMultiAddressLen).toBytes())
+      MultiAddress.init(multiCodec("dns4"), "a".repeat(MaxMultiAddressLen).toBytes())
         .isErr()
       MultiAddress.init("/" & "x".repeat(4 * MaxMultiAddressLen)).isErr()
     var address = fits

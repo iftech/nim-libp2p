@@ -55,7 +55,8 @@ suite "MyPartialMessage":
 
     check store.materializeParts("t", pm.groupId, MyPartsMetadata.want(@[1])).get() ==
       pm.data[1]
-    check store.materializeParts("t", "other".toBytes, MyPartsMetadata.want(@[1])).isErr()
+    check store.materializeParts("t", "other".toBytes, MyPartsMetadata.want(@[1]))
+      .isErr()
 
   test "unionPartsMetadata":
     var res: LPResult[PartsData]

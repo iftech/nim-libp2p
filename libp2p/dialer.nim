@@ -192,9 +192,8 @@ proc expandDnsAddr(
   # Recursive lookups share the dial deadline.
   let resolved =
     try:
-      self.nameResolver.resolveDnsAddr(address, peerId = peerId).awaitWithDeadline(
-        deadline
-      )
+      self.nameResolver.resolveDnsAddr(address, peerId = peerId)
+        .awaitWithDeadline(deadline)
     except AsyncTimeoutError:
       trace "DNSADDR resolution timed out", address
       return ok(newSeq[(MultiAddress, Opt[PeerId])]())
@@ -351,9 +350,8 @@ proc directCandidates(
 proc dnsCandidates(peerId: Opt[PeerId], addrs: seq[MultiAddress]): seq[DialCandidate] =
   ## The advertised addresses that need a lookup before anything can dial them.
 
-  addrs.filterIt(it.containsDnsComponent()).mapIt(
-    DialCandidate(address: it, peerId: peerId)
-  )
+  addrs.filterIt(it.containsDnsComponent())
+    .mapIt(DialCandidate(address: it, peerId: peerId))
 
 proc dialInOrder(
     self: Dialer,

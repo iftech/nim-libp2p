@@ -135,9 +135,8 @@ suite "Multiaddress resolution":
     let resolver = CountingResolver()
     for i in 0 ..< MaxDnsaddrRecords:
       let host = "branch" & $i & ".test"
-      resolver.txtResponses.mgetOrPut("_dnsaddr.root.test", @[]).add(
-        "dnsaddr=/dns4/" & host & "/dns4/end.test"
-      )
+      resolver.txtResponses.mgetOrPut("_dnsaddr.root.test", @[])
+        .add("dnsaddr=/dns4/" & host & "/dns4/end.test")
       resolver.ipResponses[(host, false)] = @["192.0.2." & $(i + 1)]
     resolver.ipResponses[("end.test", false)] = @["198.51.100.1"]
     let addresses = await resolver.resolveMAddress(ma("/dnsaddr/root.test"))

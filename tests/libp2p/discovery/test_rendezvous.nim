@@ -319,12 +319,10 @@ suite "RendezVous":
     await allFutures(peerNodes[10 ..< 15].mapIt(it.advertise(namespaceFoo)))
     await allFutures(peerNodes[15 ..< 20].mapIt(it.advertise(namespaceBar)))
 
-    var fooRecords = peerNodes[0 ..< 5].concat(peerNodes[10 ..< 15]).mapIt(
-        it.switch.peerInfo.signedPeerRecord.data
-      )
-    var barRecords = peerNodes[5 ..< 10].concat(peerNodes[15 ..< 20]).mapIt(
-        it.switch.peerInfo.signedPeerRecord.data
-      )
+    var fooRecords = peerNodes[0 ..< 5].concat(peerNodes[10 ..< 15])
+      .mapIt(it.switch.peerInfo.signedPeerRecord.data)
+    var barRecords = peerNodes[5 ..< 10].concat(peerNodes[15 ..< 20])
+      .mapIt(it.switch.peerInfo.signedPeerRecord.data)
 
     # Foo Page 1 with limit
     var peerRecords = await rendezvous.request(

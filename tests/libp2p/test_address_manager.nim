@@ -612,9 +612,8 @@ suite "AddressManager verification":
 
     checkUntilTimeout:
       manager.confirmedAddrs() == @[confirmed]
-      manager.candidates().anyIt(
-        it.address == unreachable and it.state == AddrState.Unreachable
-      )
+      manager.candidates()
+        .anyIt(it.address == unreachable and it.state == AddrState.Unreachable)
       confirmed in verifier.asked
       unreachable in verifier.asked
 
@@ -945,12 +944,10 @@ suite "AddressManager verification":
       )
 
     checkUntilTimeout:
-      manager.candidates().anyIt(
-        it.address == guessed and it.sources == {AddrSource.Identify}
-      )
-      manager.candidates().anyIt(
-        it.address == observed and it.sources == {AddrSource.Identify}
-      )
+      manager.candidates()
+        .anyIt(it.address == guessed and it.sources == {AddrSource.Identify})
+      manager.candidates()
+        .anyIt(it.address == observed and it.sources == {AddrSource.Identify})
 
 suite "AddressManager address mapper":
   teardown:
@@ -1326,18 +1323,18 @@ suite "AddressManager address mapper":
 
     manager.add(mappedAddr, AddrSource.NatPmp)
 
-    check manager.candidates().anyIt(
-      it.address == mappedAddr and it.sources == {AddrSource.Upnp, AddrSource.NatPmp}
-    )
+    check manager.candidates()
+      .anyIt(
+        it.address == mappedAddr and it.sources == {AddrSource.Upnp, AddrSource.NatPmp}
+      )
 
     manager.removeMapper(mapper)
     await peerInfo.update()
 
     check:
       peerInfo.addrs == @[listenAddr, mappedAddr]
-      manager.candidates().anyIt(
-        it.address == mappedAddr and it.sources == {AddrSource.NatPmp}
-      )
+      manager.candidates()
+        .anyIt(it.address == mappedAddr and it.sources == {AddrSource.NatPmp})
 
   asyncTest "with a verifier, an AutoNAT mapper guess is announced only once confirmed":
     let
@@ -1432,12 +1429,10 @@ suite "AddressManager address mapper":
     check:
       peerInfo.addrs == @[announced]
       mapperInput == @[expanded]
-      manager.candidates().anyIt(
-        it.address == announced and it.sources == {AddrSource.Announced}
-      )
-      manager.candidates().anyIt(
-        it.address == mapped and it.sources == {AddrSource.Upnp}
-      )
+      manager.candidates()
+        .anyIt(it.address == announced and it.sources == {AddrSource.Announced})
+      manager.candidates()
+        .anyIt(it.address == mapped and it.sources == {AddrSource.Upnp})
 
 suite "AddressManager verify and announce":
   var observerAddress: ObserverAddress

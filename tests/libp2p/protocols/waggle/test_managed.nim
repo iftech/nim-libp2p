@@ -939,9 +939,8 @@ suite "Waggle managed dissemination":
         a.events.countIt(it.kind == WaggleEventKind.InvalidData) ==
           (if malformed: 1 else: 2)
       await stream.reset()
-    check a.events.filterIt(it.kind == WaggleEventKind.InvalidData).allIt(
-      it.peerId == b.peer and it.connectionId > 0 and it.reason.len > 0
-    )
+    check a.events.filterIt(it.kind == WaggleEventKind.InvalidData)
+      .allIt(it.peerId == b.peer and it.connectionId > 0 and it.reason.len > 0)
 
   asyncTest "malformed object bodies, lengths, and oversized frames emit invalid data":
     let frames = @[@[byte 1, 0], newSeqWith(10, 128.byte), @[byte 129, 128, 4]]

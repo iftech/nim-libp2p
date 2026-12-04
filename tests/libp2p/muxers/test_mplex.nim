@@ -265,12 +265,10 @@ suite "Mplex":
   suite "channel reset":
     asyncTest "cleanup waits for the reset message":
       let
-        resetStarted = Future[void].Raising([]).init(
-            "mplex-reset-started", {FutureFlag.OwnCancelSchedule}
-          )
-        releaseReset = Future[void].Raising([]).init(
-            "mplex-release-reset", {FutureFlag.OwnCancelSchedule}
-          )
+        resetStarted = Future[void].Raising([])
+          .init("mplex-reset-started", {FutureFlag.OwnCancelSchedule})
+        releaseReset = Future[void].Raising([])
+          .init("mplex-release-reset", {FutureFlag.OwnCancelSchedule})
 
       proc blockingWriteHandler(
           data: sink seq[byte]
@@ -569,9 +567,8 @@ suite "Mplex":
 
     asyncTest "handler return unblocks a pending data delivery":
       let
-        handlerGate = Future[void].Raising([]).init(
-            "test_mplex.handlerGate", {FutureFlag.OwnCancelSchedule}
-          )
+        handlerGate = Future[void].Raising([])
+          .init("test_mplex.handlerGate", {FutureFlag.OwnCancelSchedule})
         resetSent = newFuture[void]("test_mplex.resetSent")
         nextHandled = newFuture[void]("test_mplex.nextHandled")
       proc resetWriteHandler(
@@ -613,9 +610,8 @@ suite "Mplex":
       let
         conn = TestBufferStream.new(noopWriteHandler)
         mplex = Mplex.new(conn)
-        gate = Future[void].Raising([]).init(
-            "test_mplex.gate", {FutureFlag.OwnCancelSchedule}
-          )
+        gate = Future[void].Raising([])
+          .init("test_mplex.gate", {FutureFlag.OwnCancelSchedule})
         queued = newFuture[void]("test_mplex.queued")
       var streams: array[3, LPChannel]
       mplex.streamHandler = proc(s: MuxedStream) {.async: (raises: []).} =

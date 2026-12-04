@@ -467,9 +467,8 @@ suite "mDNS discovery":
       try:
         let message = parseMessage(packet)
         if not context.isIpv6 and message.response and
-            service.peers(message, PeerId.random()).anyIt(
-              it.peerId == local.peerInfo.peerId
-            ):
+            service.peers(message, PeerId.random())
+            .anyIt(it.peerId == local.peerInfo.peerId):
           responses.mgetOrPut(context.interfaceIndex, 0).inc
       except ValueError:
         raiseAssert "Unexpected error: " & getCurrentExceptionMsg()
@@ -669,9 +668,8 @@ suite "mDNS discovery":
     await processed
     check book.entries(remoteId).len == discoveryCount
     check expectedAddress in book[remoteId]
-    check book.entries(remoteId).anyIt(
-      it.address == known[0] and it.confidence == AddressConfidence.High
-    )
+    check book.entries(remoteId)
+      .anyIt(it.address == known[0] and it.confidence == AddressConfidence.High)
     book.set(remoteId, @[])
     for port in 1 .. discoveryCount + 2:
       expectedAddress = ma(FixtureTcpPrefix & $port)

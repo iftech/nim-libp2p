@@ -93,9 +93,8 @@ suite "Dcutr":
 
   asyncTest "DCUtR initiator skips DNS-only addresses":
     let switch = makeSwitch()
-    let synced = await DcutrClient.new().tryStartSync(
-      switch, switch.peerInfo.peerId, @[ma("/dns4/example.com/tcp/3456")]
-    )
+    let synced = await DcutrClient.new()
+      .tryStartSync(switch, switch.peerInfo.peerId, @[ma("/dns4/example.com/tcp/3456")])
     check synced.isOk()
 
   asyncTest "DCUtR establishes a new connection":
@@ -147,9 +146,10 @@ suite "Dcutr":
 
     await publicSwitch.connect(behindNATSwitch)
 
-    let synced = await DcutrClient.new(connectTimeout = 300.millis).tryStartSync(
-      behindNATSwitch, publicSwitch.peerInfo.peerId, behindNATSwitch.peerInfo.addrs
-    )
+    let synced = await DcutrClient.new(connectTimeout = 300.millis)
+      .tryStartSync(
+        behindNATSwitch, publicSwitch.peerInfo.peerId, behindNATSwitch.peerInfo.addrs
+      )
     check:
       synced.isErr()
       not synced.isParentErrOf(AsyncTimeoutError) # refused, not attempted
@@ -176,9 +176,10 @@ suite "Dcutr":
     )
     check publicSwitch.connManager.connCount(behindNATSwitch.peerInfo.peerId) == 2
 
-    let synced = await DcutrClient.new(connectTimeout = 300.millis).tryStartSync(
-      behindNATSwitch, publicSwitch.peerInfo.peerId, behindNATSwitch.peerInfo.addrs
-    )
+    let synced = await DcutrClient.new(connectTimeout = 300.millis)
+      .tryStartSync(
+        behindNATSwitch, publicSwitch.peerInfo.peerId, behindNATSwitch.peerInfo.addrs
+      )
     check:
       synced.isErr()
       publicSwitch.connManager.connCount(behindNATSwitch.peerInfo.peerId) == 2
@@ -208,9 +209,10 @@ suite "Dcutr":
       t.networkReachability = NetworkReachability.NotReachable
 
     # Both peers share a machine, so the listener-role hole punch must time out.
-    let synced = await DcutrClient.new(connectTimeout = 300.millis).tryStartSync(
-      behindNATSwitch, publicSwitch.peerInfo.peerId, behindNATSwitch.peerInfo.addrs
-    )
+    let synced = await DcutrClient.new(connectTimeout = 300.millis)
+      .tryStartSync(
+        behindNATSwitch, publicSwitch.peerInfo.peerId, behindNATSwitch.peerInfo.addrs
+      )
     check synced.isParentErrOf(AsyncTimeoutError)
 
   template ductrClientTest(
@@ -262,9 +264,10 @@ suite "Dcutr":
     ductrClientTest(behindNATSwitch, publicSwitch, relayClient):
       # stubbed only now, so the relayed connection is a real one
       behindNATSwitch.connectStub = connectTimeoutProc
-      let synced = await DcutrClient.new(connectTimeout = 5.millis).tryStartSync(
-        behindNATSwitch, publicSwitch.peerInfo.peerId, behindNATSwitch.peerInfo.addrs
-      )
+      let synced = await DcutrClient.new(connectTimeout = 5.millis)
+        .tryStartSync(
+          behindNATSwitch, publicSwitch.peerInfo.peerId, behindNATSwitch.peerInfo.addrs
+        )
       check synced.isParentErrOf(AsyncTimeoutError)
 
   asyncTest "All client connect attempts fail":
@@ -285,9 +288,10 @@ suite "Dcutr":
     ductrClientTest(behindNATSwitch, publicSwitch, relayClient):
       # stubbed only now, so the relayed connection is a real one
       behindNATSwitch.connectStub = connectErrorProc
-      let synced = await DcutrClient.new(connectTimeout = 5.millis).tryStartSync(
-        behindNATSwitch, publicSwitch.peerInfo.peerId, behindNATSwitch.peerInfo.addrs
-      )
+      let synced = await DcutrClient.new(connectTimeout = 5.millis)
+        .tryStartSync(
+          behindNATSwitch, publicSwitch.peerInfo.peerId, behindNATSwitch.peerInfo.addrs
+        )
       check synced.isParentErrOf(AllFuturesFailedError)
 
   proc ductrServerTest(connectStub: connectStubType) {.async.} =

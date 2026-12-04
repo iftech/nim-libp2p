@@ -604,8 +604,7 @@ suite "RSA 2048/3072/4096 test suite":
         RsaPrivateKey.init(pkcs1PrivateKeyDer(modulus, exponent)).expect("private key")
       check:
         RsaPublicKey.init(spkiPublicKeyDer(modulus, exponent)).isOk()
-        RsaPublicKey
-          .init(privateKey.getPublicKey().getBytes().expect("public key"))
+        RsaPublicKey.init(privateKey.getPublicKey().getBytes().expect("public key"))
           .isOk()
 
   test "Oversized public exponents are rejected":
@@ -629,7 +628,8 @@ suite "RSA 2048/3072/4096 test suite":
     exponent[^1] = 0x01
     let pubDer = spki(exponent)
     check:
-      RsaPublicKey.init(spkiPublicKeyDer(rsa2048BitModulus(), uint64(high(int32)))).isOk()
+      RsaPublicKey.init(spkiPublicKeyDer(rsa2048BitModulus(), uint64(high(int32))))
+        .isOk()
       RsaPublicKey.init(pubDer).error == RsaKeyIncorrectError
       PublicKey.init(libp2pPublicKeyBytes(pubDer)).error == KeyError
 

@@ -381,9 +381,8 @@ proc republishProvidedKeys(kad: KadDHT) {.async: (raises: [CancelledError]).} =
 
 proc manageRepublishProvidedKeys*(kad: KadDHT) {.async: (raises: [CancelledError]).} =
   heartbeat "republish provided keys", kad.config.republishProvidedKeysInterval:
-    if not await kad.republishProvidedKeys().withTimeout(
-      kad.config.republishProvidedKeysInterval
-    ):
+    if not await kad.republishProvidedKeys()
+      .withTimeout(kad.config.republishProvidedKeysInterval):
       warn "Provider republishing timed out",
         timeout = kad.config.republishProvidedKeysInterval
 

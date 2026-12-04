@@ -154,8 +154,8 @@ suite "Waggle switch integration":
     await nodes[0].waitForSubscribers()
     # nodes[0] receives nodes[1]'s piece, which triggers a metadata advertisement to
     # its other subscribers
-    check nodes[1].waggle.publish(topic, BitShard(id: objectId, have: secondPiece)).get() ==
-      1
+    check nodes[1].waggle.publish(topic, BitShard(id: objectId, have: secondPiece))
+      .get() == 1
     let advertisement = await nodes[2].waitForEvent(WaggleEventKind.Received)
     check advertisement.message ==
       ObjectPieces(objectId: objectId, piecesMetadata: Opt.some(@[byte firstPiece]))
@@ -229,8 +229,8 @@ suite "Waggle switch integration":
     for node in nodes:
       await node.waitForSubscribers()
     # nodes[1]'s snapshot holds the fourth piece, so its metadata names it
-    check nodes[1].waggle.publish(topic, BitShard(id: objectId, have: fourthPiece)).get() ==
-      1
+    check nodes[1].waggle.publish(topic, BitShard(id: objectId, have: fourthPiece))
+      .get() == 1
     # nodes[0] holds no snapshot of the object, so it keeps the metadata unchecked
     let received = await nodes[0].waitForEvent(WaggleEventKind.Received)
 
@@ -270,8 +270,8 @@ suite "Waggle switch integration":
 
     # nodes[1]'s metadata names a fourth piece, and BitMetadata tracks only three,
     # so nodes[0] rejects the metadata
-    check nodes[1].waggle.publish(topic, BitShard(id: objectId, have: fourthPiece)).get() ==
-      1
+    check nodes[1].waggle.publish(topic, BitShard(id: objectId, have: fourthPiece))
+      .get() == 1
     let rejected = await nodes[0].waitForEvent(WaggleEventKind.InvalidData)
     check rejected.reason == invalidBitMetadata
 

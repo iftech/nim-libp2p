@@ -135,8 +135,7 @@ proc handleDialDataResponses(
   var dataReceived: uint64 = 0
 
   while dataReceived < self.config.dialDataSize:
-    let msg = AutonatV2Msg
-      .decode(await stream.readLp(DialDataResponseLpSize))
+    let msg = AutonatV2Msg.decode(await stream.readLp(DialDataResponseLpSize))
       .valueOrRaise(AutonatV2Error)
     trace "Received message"
 
@@ -256,9 +255,8 @@ proc handleDialRequest(
     trace "Starting amplification attack prevention",
       observedIPAddr = observedIPAddr, testAddr = req.addrs[addrIdx]
     try:
-      await self.amplificationAttackPrevention(stream, addrIdx).wait(
-        self.config.amplificationAttackTimeout
-      )
+      await self.amplificationAttackPrevention(stream, addrIdx)
+        .wait(self.config.amplificationAttackTimeout)
     except AsyncTimeoutError:
       warn "Amplification attack prevention timed out",
         peer = stream.peerId, timeout = self.config.amplificationAttackTimeout

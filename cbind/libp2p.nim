@@ -716,9 +716,8 @@ proc libp2pDialCircuitRelay*(
     return err(error)
   let stream =
     try:
-      await lib.switch.dial(dstPeerId, @[relayCircuitAddr], req.proto).wait(
-        callTimeout(req.timeoutMs)
-      )
+      await lib.switch.dial(dstPeerId, @[relayCircuitAddr], req.proto)
+        .wait(callTimeout(req.timeoutMs))
     except AsyncTimeoutError:
       return err("dial timeout")
     except DialFailedError as e:

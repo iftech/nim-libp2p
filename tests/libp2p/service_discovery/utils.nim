@@ -287,9 +287,8 @@ proc seedAds*(
 proc containsPeer*(
     response: LPResult[seq[Advertisement]], node: ServiceDiscovery
 ): bool =
-  response.isOk() and response.get().anyIt(
-    it.data.peerId == node.switch.peerInfo.peerId
-  )
+  response.isOk() and response.get()
+    .anyIt(it.data.peerId == node.switch.peerInfo.peerId)
 
 const
   serviceName = "service"

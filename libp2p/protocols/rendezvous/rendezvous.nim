@@ -499,9 +499,8 @@ proc advertise*[E](
     r = Register(ns: ns, signedPeerRecord: sprBuff, ttl: Opt.some(ttl.seconds.uint64))
     msg = encode(Message(msgType: MessageType.Register, register: Opt.some(r)))
 
-  rdv.save(ns, rdv.switch.peerInfo.peerId, r, isLocal = true).onErrorRaise(
-    AdvertiseError
-  )
+  rdv.save(ns, rdv.switch.peerInfo.peerId, r, isLocal = true)
+    .onErrorRaise(AdvertiseError)
 
   let futs = peers.mapIt(rdv.advertisePeer(it, msg))
   await allFutures(futs.mapIt(it.withTimeout(5.seconds)))

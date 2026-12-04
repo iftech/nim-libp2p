@@ -45,11 +45,12 @@ proc new*(
 proc selectPeer(self: AutonatV2Verifier, excluded: openArray[PeerId]): Opt[PeerId] =
   ## A peer which dialed us proves nothing. It has a path to us already.
   self.switch.rng.pickOne(
-    self.switch.connectedPeers(Direction.Out).filterIt(
-      it notin excluded and
-        $AutonatV2Codec.DialRequest in self.switch.peerStore[ProtoBook][it] and
-        not self.switch.hasIncomingConn(it)
-    )
+    self.switch.connectedPeers(Direction.Out)
+      .filterIt(
+        it notin excluded and
+          $AutonatV2Codec.DialRequest in self.switch.peerStore[ProtoBook][it] and
+          not self.switch.hasIncomingConn(it)
+      )
   )
 
 proc askPeer(

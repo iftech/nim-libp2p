@@ -205,15 +205,18 @@ proc addTransport*(
   ## Supports `tcp`, `ws`, `quic-v1`.
   case transport
   of "tcp":
-    discard builder.withTcpTransport(tcpFlags).withAddress(
+    discard builder.withTcpTransport(tcpFlags)
+      .withAddress(
         MultiAddress.init("/ip4/" & bindIp & "/tcp/0").expect("valid bind IP")
       )
   of "ws":
-    discard builder.withWsTransport(flags = tcpFlags).withAddress(
+    discard builder.withWsTransport(flags = tcpFlags)
+      .withAddress(
         MultiAddress.init("/ip4/" & bindIp & "/tcp/0/ws").expect("valid bind IP")
       )
   of "quic-v1":
-    discard builder.withQuicTransport().withAddress(
+    discard builder.withQuicTransport()
+      .withAddress(
         MultiAddress.init("/ip4/" & bindIp & "/udp/0/quic-v1").expect("valid bind IP")
       )
   else:

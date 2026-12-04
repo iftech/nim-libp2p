@@ -310,8 +310,8 @@ func candidates*(self: AddressManager): seq[AddrCandidate] =
 func confirmedAddrs*(self: AddressManager): seq[MultiAddress] =
   ## The addresses a verifier confirmed. Empty while no verifier runs.
   toSeq(self.candidates.values).filterIt(it.state == AddrState.Confirmed).mapIt(
-    it.address
-  )
+      it.address
+    )
 
 func refutedReachability(self: AddressManager): NetworkReachability =
   ## A refuted guess is no candidate any more, and it still proves a failed dial-back.
@@ -749,9 +749,8 @@ proc runVerifier(self: AddressManager) {.async: (raises: [CancelledError]).} =
   self.addIdentifyCandidates()
 
   # a relayed candidate stays unverified: no AutoNAT peer dials a circuit address back
-  let addresses = toSeq(self.candidates.keys).filterIt(
-      not it.isRelayed() and self.allowedByPolicy(it)
-    )
+  let addresses = toSeq(self.candidates.keys)
+    .filterIt(not it.isRelayed() and self.allowedByPolicy(it))
   if addresses.len == 0:
     return
 
