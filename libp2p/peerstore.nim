@@ -356,9 +356,9 @@ proc `[]=`*(addressBook: AddressBook, peerId: PeerId, addrs: openArray[MultiAddr
 proc `[]`*(addressBook: AddressBook, peerId: PeerId): seq[MultiAddress] =
   ## Return non-expired addresses for `peerId`.
   ## Connected peers keep their known addresses visible until disconnect.
-  addressBook.book.getOrDefault(peerId).filterIt(addressBook.isLive(peerId, it)).mapIt(
-      it.address
-    )
+  addressBook.book.getOrDefault(peerId)
+    .filterIt(addressBook.isLive(peerId, it))
+    .mapIt(it.address)
 
 func entries*(addressBook: AddressBook, peerId: PeerId): seq[AddressEntry] =
   ## Return the raw entry list for `peerId`, including expired entries.

@@ -17,9 +17,9 @@ export chronicles
 type Dcutr* = ref object of LPProtocol
 
 proc hasDirectConnection(switch: Switch, peerId: PeerId): bool =
-  switch.connManager.getConnections(peerId).valueOr(@[]).anyIt(
-      not it.connection.isRelayed()
-    )
+  switch.connManager.getConnections(peerId)
+    .valueOr(@[])
+    .anyIt(not it.connection.isRelayed())
 
 logScope:
   topics = "libp2p hole-punching"

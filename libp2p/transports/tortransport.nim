@@ -317,7 +317,10 @@ proc new*(
     addresses: seq[MultiAddress] = @[],
     flags: set[ServerFlags] = {},
 ): TorSwitch {.raises: [LPError].} =
-  var builder = SwitchBuilder.new().withRng(rng).withTransport(
+  var builder = SwitchBuilder
+    .new()
+    .withRng(rng)
+    .withTransport(
       proc(config: TransportConfig): Transport =
         TorTransport.new(torServer, flags, config.upgr)
     )

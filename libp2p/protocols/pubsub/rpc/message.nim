@@ -94,8 +94,7 @@ proc init*(
     msg.fromPeer = peer.peerId
     if sign:
       msg.signature = sign(msg, peer.privateKey).expect("Couldn't sign message!")
-      msg.key = peer.privateKey
-        .getPublicKey()
+      msg.key = peer.privateKey.getPublicKey()
         .expect("Invalid private key!")
         .getBytes().valueOr:
           @[]

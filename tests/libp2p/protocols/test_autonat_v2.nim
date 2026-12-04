@@ -99,7 +99,8 @@ template dialbackConnectionTest(transport, scenario: string) =
     try:
       let req = AutonatV2Msg
         .decode(await stream.readLp(AutonatV2MsgLpSize))
-        .get().oneof.dialRequest
+        .get()
+        .oneof.dialRequest
       if fresh:
         check not await sendBack(req.nonce xor 1)
       acknowledged = await sendBack(req.nonce)

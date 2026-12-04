@@ -1907,9 +1907,10 @@ suite "Service Discovery Registrar - acceptAdvertisement":
     check disco.registrar.ads.serviceCacheAdsLen(serviceId) == 1
     check disco.registrar.ads.len == 1
     check not disco.registrar.ads.contains(serviceId, relay)
-    check disco.registrar.ads
-      .getCachedAd(serviceId, newerAd.data.peerId)
-      .get().ad.data.seqNo == 10
+    check disco.registrar.ads.getCachedAd(serviceId, newerAd.data.peerId)
+      .get()
+      .ad
+      .data.seqNo == 10
 
   test "different advertisers each store their own ad":
     let disco =

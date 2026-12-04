@@ -309,9 +309,9 @@ func candidates*(self: AddressManager): seq[AddrCandidate] =
 
 func confirmedAddrs*(self: AddressManager): seq[MultiAddress] =
   ## The addresses a verifier confirmed. Empty while no verifier runs.
-  toSeq(self.candidates.values).filterIt(it.state == AddrState.Confirmed).mapIt(
-      it.address
-    )
+  toSeq(self.candidates.values)
+    .filterIt(it.state == AddrState.Confirmed)
+    .mapIt(it.address)
 
 func refutedReachability(self: AddressManager): NetworkReachability =
   ## A refuted guess is no candidate any more, and it still proves a failed dial-back.

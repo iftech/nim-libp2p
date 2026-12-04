@@ -218,7 +218,9 @@ method onHandleRPC*(
     ext.handleIDontWant(peerId, v.idontwant)
 
 func filterOutMessagesBelowThreshold(msg: RPCMsg): RPCMsg =
-  let preamble = msg.preambleExtension.get().preamble.filterIt(
+  let preamble = msg.preambleExtension.get()
+    .preamble
+    .filterIt(
       it.messageLength.isSome and it.messageLength.get() >= preambleMessageSizeThreshold
     )
   return RPCMsg(preambleExtension: Opt.some(PreambleExtensionRPC(preamble: preamble)))
