@@ -3,7 +3,6 @@
 
 {.push raises: [].}
 
-import std/sequtils
 import pkg/[chronicles]
 import ./results
 import
