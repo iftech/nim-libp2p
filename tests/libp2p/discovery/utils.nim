@@ -74,7 +74,7 @@ proc populatePeerRegistrations*(
   targetRdv.registeredCount[record.peerId] = count
 
 proc createCorruptedSignedPeerRecord*(peerId: PeerId): SignedPeerRecord =
-  let wrongPrivKey = PrivateKey.random(rng()).tryGet()
+  let wrongPrivKey = PrivateKey.random()
   let record = PeerRecord.init(peerId, @[])
   SignedPeerRecord.init(wrongPrivKey, record).tryGet()
 

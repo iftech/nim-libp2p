@@ -69,9 +69,7 @@ proc new*(
     sema: newAsyncSemaphore(SemaphoreDefaultSize),
     peerRecordValidator: peerRecordValidator,
   )
-  let pr = CustomPeerRecord.init(
-    PeerId.init(PrivateKey.random(ECDSA, rng()).get()).tryGet(), 0
-  )
+  let pr = CustomPeerRecord.init(PeerId.init(PrivateKey.random()).tryGet(), 0)
 
   proc handleStream(
       stream: Stream, proto: string

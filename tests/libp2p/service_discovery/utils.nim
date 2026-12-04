@@ -44,9 +44,6 @@ converter toOptMessageType*(a: MessageType): Opt[MessageType] =
 converter toOptSeqByte*(a: seq[byte]): Opt[seq[byte]] =
   Opt.some(a)
 
-proc randomKey*(): PrivateKey =
-  PrivateKey.random(rng()).get()
-
 proc makePeerInfo*(
     peerId: PeerId = PeerId.random(), addrs: seq[MultiAddress] = @[]
 ): PeerInfo =
@@ -80,7 +77,7 @@ proc makeMultiAddress*(ip: string): MultiAddress =
 
 proc makeAdvertisement*(
     serviceId: string = $1,
-    privateKey: PrivateKey = PrivateKey.random(rng()).get(),
+    privateKey: PrivateKey = PrivateKey.random(),
     addrs: seq[MultiAddress] = @[],
     seqNo: uint64 = UnixTimestamp.now().uint64,
 ): Advertisement =
@@ -94,7 +91,7 @@ proc makeAdvertisement*(
   SignedExtendedPeerRecord.init(privateKey, extRecord).get()
 
 proc makeOversizedAdvertisement*(
-    serviceId: string, privateKey: PrivateKey = PrivateKey.random(rng()).get()
+    serviceId: string, privateKey: PrivateKey = PrivateKey.random()
 ): Advertisement =
   ## Decodes cleanly but fails `isValid`: its service data exceeds `MaxServiceDataSize`.
   let extRecord = ExtendedPeerRecord(

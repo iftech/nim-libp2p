@@ -191,9 +191,9 @@ suite "AutoTLS peer ID label":
   # RSA and ECDSA public keys exceed maxInlineKeyLength, so their PeerIds carry a
   # sha2-256 multihash rather than an inlined identity multihash.
   let peerIds = @[
-    PeerId.init(PrivateKey.random(PKScheme.Ed25519, rng()).get()).get(),
-    PeerId.init(PrivateKey.random(PKScheme.Secp256k1, rng()).get()).get(),
-    PeerId.init(PrivateKey.random(PKScheme.ECDSA, rng()).get()).get(),
+    PeerId.init(PrivateKey.random(PKScheme.Ed25519)).get(),
+    PeerId.init(PrivateKey.random(PKScheme.Secp256k1)).get(),
+    PeerId.init(PrivateKey.random(PKScheme.ECDSA)).get(),
     PeerId.init(PrivateKey.init(rfc7517Key())).get(),
   ]
 
