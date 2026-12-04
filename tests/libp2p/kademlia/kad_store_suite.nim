@@ -11,9 +11,9 @@ import ../../tools/[unittest, crypto]
 export sequtils, chronos, results, peerid, kademlia, unittest, crypto
 
 const
-  Now: UnixTimestamp = 1_000
-  Later: UnixTimestamp = Now + 60
-  Unlimited = high(int)
+  Now*: UnixTimestamp = 1_000 ## the clock of the contract tests
+  Later*: UnixTimestamp = Now + 60 ## a live expiry at ``Now``
+  Unlimited* = high(int) ## a ``limit`` that returns every entry
   PageSize = 3
 
 type
@@ -25,22 +25,26 @@ type
     provider: Peer
     cause: string
 
-func recordKey(b: byte): RecordKey =
+func recordKey*(b: byte): RecordKey =
+  ## A one-byte record key.
   RecordKey.init(Key.fromBytes(@[b])).get()
 
-proc providedKey(b: byte): ProvidedKey =
+proc providedKey*(b: byte): ProvidedKey =
+  ## The provided key of a raw CID over ``[b]``.
   let cid =
     Cid.init(CIDv1, multiCodec("raw"), MultiHash.digest("sha2-256", [b]).get()).get()
   ProvidedKey.init(cid).tryGet()
 
-proc storedValue(b: byte, expiresAt = Later): StoredValue =
+proc storedValue*(b: byte, expiresAt = Later, time = Timestamp.now()): StoredValue =
+  ## A value record of ``b`` under ``recordKey(b)``.
   StoredValue(
     key: recordKey(b),
-    record: EntryRecord(value: Value.init([b]), time: Timestamp.now()),
+    record: EntryRecord(value: Value.init([b]), time: time),
     expiresAt: expiresAt,
   )
 
-proc storedProvider(peerId: PeerId, expiresAt = Later): StoredProvider =
+proc storedProvider*(peerId: PeerId, expiresAt = Later): StoredProvider =
+  ## A provider record of ``peerId``.
   StoredProvider(provider: Peer(id: Opt.some(peerId.getBytes())), expiresAt: expiresAt)
 
 func peerOf(p: StoredProvider): PeerId =
