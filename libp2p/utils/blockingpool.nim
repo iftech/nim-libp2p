@@ -67,6 +67,11 @@ type
 
   BlockingPool*[T] = ref BlockingPoolObj[T]
 
+when defined(libp2p_testing):
+  const SpawnFailure* = "test spawn failure" ## Message of the injected spawn error.
+  var failSpawnAt* = -1
+    ## Worker index whose spawn raises `ResourceExhaustedError`; -1 spawns all.
+
 proc settle[T](job: ptr Job[T], state: JobState) =
   var expected = ord(JobState.Pending)
   discard job.state.compareExchange(expected, ord(state))
@@ -168,6 +173,9 @@ proc startWorkers[T](p: BlockingPool[T]): LPResult[void] =
   var started = 0
   try:
     for i in 0 ..< p.workers.len:
+      when defined(libp2p_testing):
+        if i == failSpawnAt:
+          raise newException(ResourceExhaustedError, SpawnFailure)
       createThread(p.workers[i], workerLoop[T], shared)
       discard shared[].workersRunning.fetchAdd(1)
       inc started
