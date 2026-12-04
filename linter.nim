@@ -87,4 +87,4 @@ runLint:
     check patterns:
       severity = error
       settings:
-        forbidden = ["check false", r"check\(false\)", r"false.check(\(\))?"]
+        forbidden = [r"\bcheck\s+false\b", r"\bcheck\(false\)", r"\bfalse\.check(\(\))?"]
