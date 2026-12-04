@@ -22,10 +22,7 @@ import ./stream_tests
 import ./utils
 
 proc quicTransProvider(): Transport {.gcsafe, raises: [].} =
-  try:
-    return QuicTransport.new(Upgrade(), PrivateKey.random(), rng())
-  except ResultError[crypto.CryptoError]:
-    raiseAssert "should not happen"
+  QuicTransport.new(Upgrade(), PrivateKey.random(), rng())
 
 proc streamProvider(conn: RawConn, handle: bool = true): Muxer {.raises: [].} =
   QuicMuxer.tryNew(conn).expect("valid QUIC connection")
