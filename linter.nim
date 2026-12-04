@@ -83,7 +83,7 @@ runLint:
       severity = error
 
   step "Avoid `check false`":
-    ignoredPatterns = ["linter.nim"]
+    ignoredPatterns = ["./linter.nim"]
     check patterns:
       severity = error
       settings:
