@@ -76,7 +76,15 @@ runLint:
       settings:
         ignoredTypes =
           @["Duration", "MultiAddress", "IpAddress", "GroupId", "RateLimit"]
+
   step "PeerId.random usage":
     ignoredPatterns = ["./libp2p/**/*"]
     semCheck peerIdRandom:
       severity = error
+
+  step "Avoid `check false`":
+    ignoredPatterns = ["linter.nim"]
+    check patterns:
+      severity = error
+      settings:
+        forbidden = ["check false", r"check\(false\)", r"false.check(\(\))?"]
