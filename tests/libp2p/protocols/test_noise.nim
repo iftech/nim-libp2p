@@ -72,7 +72,7 @@ suite "Noise":
   asyncTest "e2e: handle write + noise":
     let
       server = @[maddr]
-      serverPrivKey = PrivateKey.random(ECDSA, rng()).get()
+      serverPrivKey = PrivateKey.random()
       serverInfo = PeerInfo.new(serverPrivKey, server)
       serverNoise = Noise.new(rng(), serverPrivKey, outgoing = false)
 
@@ -91,7 +91,7 @@ suite "Noise":
     let
       acceptFut = acceptHandler()
       transport2: TcpTransport = TcpTransport.new(upgrade = Upgrade())
-      clientPrivKey = PrivateKey.random(ECDSA, rng()).get()
+      clientPrivKey = PrivateKey.random()
       clientNoise = Noise.new(rng(), clientPrivKey, outgoing = true)
       conn = await transport2.dial(transport1.addrs[0])
 
@@ -111,7 +111,7 @@ suite "Noise":
   asyncTest "e2e: handle write + noise (wrong prologue)":
     let
       server = @[maddr]
-      serverPrivKey = PrivateKey.random(ECDSA, rng()).get()
+      serverPrivKey = PrivateKey.random()
       serverNoise = Noise.new(rng(), serverPrivKey, outgoing = false)
 
     let transport1: TcpTransport = TcpTransport.new(upgrade = Upgrade())
@@ -128,7 +128,7 @@ suite "Noise":
     let
       handlerWait = acceptHandler()
       transport2: TcpTransport = TcpTransport.new(upgrade = Upgrade())
-      clientPrivKey = PrivateKey.random(ECDSA, rng()).get()
+      clientPrivKey = PrivateKey.random()
       clientNoise = Noise.new(
         rng(), clientPrivKey, outgoing = true, commonPrologue = @[1'u8, 2'u8, 3'u8]
       )
@@ -146,7 +146,7 @@ suite "Noise":
   asyncTest "e2e: handle read + noise":
     let
       server = @[maddr]
-      serverPrivKey = PrivateKey.random(ECDSA, rng()).get()
+      serverPrivKey = PrivateKey.random()
       serverInfo = PeerInfo.new(serverPrivKey, server)
       serverNoise = Noise.new(rng(), serverPrivKey, outgoing = false)
 
@@ -167,7 +167,7 @@ suite "Noise":
     let
       acceptFut = acceptHandler()
       transport2: TcpTransport = TcpTransport.new(upgrade = Upgrade())
-      clientPrivKey = PrivateKey.random(ECDSA, rng()).get()
+      clientPrivKey = PrivateKey.random()
       clientNoise = Noise.new(rng(), clientPrivKey, outgoing = true)
       conn = await transport2.dial(transport1.addrs[0])
     let sconn = await clientNoise.secure(conn, Opt.some(serverInfo.peerId))
@@ -182,7 +182,7 @@ suite "Noise":
   asyncTest "e2e: handle read + noise fragmented":
     let
       server = @[maddr]
-      serverPrivKey = PrivateKey.random(ECDSA, rng()).get()
+      serverPrivKey = PrivateKey.random()
       serverInfo = PeerInfo.new(serverPrivKey, server)
       serverNoise = Noise.new(rng(), serverPrivKey, outgoing = false)
       readTask = newFuture[void]()
@@ -206,7 +206,7 @@ suite "Noise":
     let
       acceptFut = acceptHandler()
       transport2: TcpTransport = TcpTransport.new(upgrade = Upgrade())
-      clientPrivKey = PrivateKey.random(ECDSA, rng()).get()
+      clientPrivKey = PrivateKey.random()
       clientNoise = Noise.new(rng(), clientPrivKey, outgoing = true)
       conn = await transport2.dial(transport1.addrs[0])
     let sconn = await clientNoise.secure(conn, Opt.some(serverInfo.peerId))

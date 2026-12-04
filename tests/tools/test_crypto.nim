@@ -19,7 +19,6 @@ suite "PeerId testing tools":
   test "random accepts an empty batch":
     check PeerId.random(0).len == 0
 
-
 suite "PrivateKey testing tools":
   test "random uses the default supported scheme and generates fresh keys":
     let

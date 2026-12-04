@@ -36,7 +36,7 @@ suite "AutoTLS broker":
   asyncSetup:
     client = PeerIDAuthClientStub.new()
     broker = AutotlsBroker.new(rng(), parseUri(RegistrationURL), client)
-    peerInfo = PeerInfo.new(PrivateKey.random(PKScheme.Ed25519, rng()).get())
+    peerInfo = PeerInfo.new(PrivateKey.random())
     addrs = Addresses.mapIt(ma(it))
 
   asyncTest "an empty address set is refused before the broker is contacted":

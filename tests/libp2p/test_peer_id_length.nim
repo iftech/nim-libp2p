@@ -55,7 +55,7 @@ suite "PeerId length bound":
       (PKScheme.ECDSA, 34),
     ]:
       let
-        pid = PeerId.init(PrivateKey.random(scheme, rng()).get()).get()
+        pid = PeerId.init(PrivateKey.random(scheme)).get()
         address = MultiAddress.init("/ip4/127.0.0.1/tcp/1/p2p/" & $pid)
       checkpoint $scheme
       check:
