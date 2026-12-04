@@ -6,7 +6,6 @@ import ../../libp2p/[crypto/crypto, peerid, transports/tls/certificate]
 
 var
   rngSingleton {.threadvar.}: Rng
-  nextPrivateKeyScheme {.threadvar.}: int
   randomPrivateKeyCount {.threadvar.}: int
 
 rngSingleton = newRng()
@@ -24,24 +23,27 @@ proc random*(T: typedesc[PrivateKey], scheme: PKScheme): PrivateKey =
   ## A fresh private key of the requested scheme using the shared test rng.
   PrivateKey.random(scheme, rng()).expect("the rng produces a valid private key") #nolint
 
-proc random*(T: typedesc[PrivateKey]): PrivateKey =
-  ## Generate an RSA key every 100 calls and cycle through inexpensive schemes.
+proc randomKeyScheme(): PKScheme =
+  ## Select RSA every 100 calls and otherwise cycle through inexpensive schemes.
   const schemes = SupportedSchemes - {PKScheme.RSA}
   when schemes.card == 0:
     raiseAssert "no inexpensive private key scheme is supported"
   else:
+    randomPrivateKeyCount = (randomPrivateKeyCount + 1) mod (100 * schemes.card)
     when supported(PKScheme.RSA):
-      randomPrivateKeyCount = (randomPrivateKeyCount + 1) mod 100
-      if randomPrivateKeyCount == 0:
-        return PrivateKey.random(PKScheme.RSA)
-    let target = nextPrivateKeyScheme
-    nextPrivateKeyScheme = (nextPrivateKeyScheme + 1) mod schemes.card
+      if randomPrivateKeyCount mod 100 == 0:
+        return PKScheme.RSA
+    let target = randomPrivateKeyCount mod schemes.card
     var index = 0
     for scheme in schemes:
       if index == target:
-        return PrivateKey.random(scheme)
+        return scheme
       inc index
     raiseAssert "supported private key scheme must exist"
+
+proc random*(T: typedesc[PrivateKey]): PrivateKey =
+  ## Generate a fresh key using a selected supported scheme.
+  PrivateKey.random(randomKeyScheme())
 
 proc random*(T: typedesc[PeerId]): PeerId =
   ## A random peer id drawn from the shared test rng.

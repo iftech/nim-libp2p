@@ -4,7 +4,8 @@
 {.used.}
 
 import ../../libp2p/[peerid, crypto/crypto]
-import ./[unittest, crypto]
+import ./unittest
+import ./crypto {.all.}
 
 suite "PeerId testing tools":
   test "random returns a valid peer id":
@@ -20,27 +21,32 @@ suite "PeerId testing tools":
     check PeerId.random(0).len == 0
 
 suite "PrivateKey testing tools":
-  test "random generates one RSA key per 100 calls when supported":
+  test "randomKeyScheme selects inexpensive schemes and occasionally RSA":
     const inexpensiveSchemes = SupportedSchemes - {PKScheme.RSA}
     when inexpensiveSchemes.card == 0:
       expect AssertionDefect:
-        discard PrivateKey.random()
+        discard randomKeyScheme()
     else:
-      var
-        counts: array[PKScheme, int]
-        previousKey = PrivateKey.random()
-      inc counts[previousKey.scheme]
-      for i in 1 ..< 100:
-        let key = PrivateKey.random()
-        check key.getPublicKey().get() != previousKey.getPublicKey().get()
-        inc counts[key.scheme]
-        previousKey = key
+      let savedCount = randomPrivateKeyCount
+      defer:
+        randomPrivateKeyCount = savedCount
+
+      randomPrivateKeyCount = 0
+      var counts: array[PKScheme, int]
+      for i in 0 ..< inexpensiveSchemes.card:
+        inc counts[randomKeyScheme()]
+
       when supported(PKScheme.RSA):
-        check counts[PKScheme.RSA] == 1
-      else:
-        check counts[PKScheme.RSA] == 0
-      for scheme in inexpensiveSchemes:
-        check counts[scheme] > 0
+        randomPrivateKeyCount = 99
+        inc counts[randomKeyScheme()]
+        check randomPrivateKeyCount == 100 mod (100 * inexpensiveSchemes.card)
+
+      for scheme in SupportedSchemes:
+        check counts[scheme] == 1
+
+  test "random generates a key with default scheme":
+    let key = PrivateKey.random()
+    check key.getPublicKey().isOk()
 
   test "random generates keys with the requested scheme":
     when supported(PKScheme.Ed25519):
@@ -49,3 +55,5 @@ suite "PrivateKey testing tools":
       check PrivateKey.random(PKScheme.ECDSA).scheme == PKScheme.ECDSA
     when supported(PKScheme.Secp256k1):
       check PrivateKey.random(PKScheme.Secp256k1).scheme == PKScheme.Secp256k1
+    when supported(PKScheme.RSA):
+      check PrivateKey.random(PKScheme.RSA).scheme == PKScheme.RSA
