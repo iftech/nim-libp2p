@@ -27,8 +27,8 @@ proc random*(T: typedesc[PrivateKey]): PrivateKey =
   for scheme in SupportedSchemes:
     if index == target:
       return PrivateKey.random(scheme, rng()).expect(
-        "the rng produces a valid private key"
-      ) #nolint
+          "the rng produces a valid private key"
+        ) #nolint
     inc index
   raiseAssert "supported private key scheme must exist"
 
