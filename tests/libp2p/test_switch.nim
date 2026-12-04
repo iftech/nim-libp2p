@@ -9,6 +9,7 @@ import
     errors,
     dial,
     switch,
+    address_manager,
     multistream,
     builders,
     stream/bufferstream,
@@ -39,6 +40,18 @@ const TestCodec = "/test/proto/1.0.0"
 
 type TestProto = ref object of LPProtocol
 
+type BlockingStartProto = ref object of LPProtocol
+  entered: AsyncEvent
+  gate: Future[void]
+  stopCalls: int
+
+method start(self: BlockingStartProto) {.async: (raises: [CancelledError]).} =
+  self.entered.fire()
+  await self.gate.join()
+
+method stop(self: BlockingStartProto) {.async: (raises: []).} =
+  inc self.stopCalls
+
 type FailingWsTransport = ref object of WsTransport
   fail: bool
   entered: AsyncEvent
@@ -65,6 +78,9 @@ proc makeFailingWsSwitch(
     )
     .build()
   (switch, FailingWsTransport(switch.transports.filterIt(it of FailingWsTransport)[0]))
+
+proc noopHandler(stream: Stream, proto: string) {.async: (raises: [CancelledError]).} =
+  discard
 
 suite "Switch":
   teardown:
@@ -762,7 +778,13 @@ suite "Switch":
       switches.add(switch)
       await switch.start()
 
-      check await switch.connect(destPeerInfo).withTimeout(1000.millis)
+      await switch.connect(destPeerInfo)
+      # The dialer can finish before the receiver completes its upgrade. Wait
+      # for admission to settle so the next dial tests the connection limit.
+      checkUntilTimeout:
+        destSwitch.isConnected(switch) and destSwitch.pendingUpgrades == 0
+
+    check destSwitch.connManager.availableSlots(Direction.In) == 0
 
     let switchFail = makeStandardSwitch(TcpAutoAddress)
     switches.add(switchFail)
@@ -801,18 +823,19 @@ suite "Switch":
       .withConnectionLimits(ConnectionLimits.maxTotal(3))
       .build()
     await srcSwitch.start()
-    switches.add(srcSwitch)
 
     let dstSwitch = makeStandardSwitch(TcpAutoAddress)
     await dstSwitch.start()
-    switches.add(dstSwitch)
 
     for s in switches:
-      check await srcSwitch.connect(s).withTimeout(1000.millis)
+      await srcSwitch.connect(s)
 
+    check srcSwitch.connManager.availableSlots(Direction.Out) == 0
     expect DialFailedError:
       await srcSwitch.connect(dstSwitch)
 
+    switches.add(srcSwitch)
+    switches.add(dstSwitch)
     await allFuturesRaising(switches.mapIt(it.stop()))
 
   asyncTest "e2e max incoming connection limits":
@@ -829,7 +852,11 @@ suite "Switch":
       switches.add(switch)
       await switch.start()
 
-      check await switch.connect(destPeerInfo).withTimeout(1000.millis)
+      await switch.connect(destPeerInfo)
+      checkUntilTimeout:
+        destSwitch.isConnected(switch) and destSwitch.pendingUpgrades == 0
+
+    check destSwitch.connManager.availableSlots(Direction.In) == 0
 
     let switchFail = makeStandardSwitch(TcpAutoAddress)
     switches.add(switchFail)
@@ -855,7 +882,7 @@ suite "Switch":
     await dstSwitch.start()
 
     for s in switches:
-      check await srcSwitch.connect(s).withTimeout(1000.millis)
+      await srcSwitch.connect(s)
 
     expect DialFailedError:
       await srcSwitch.connect(dstSwitch)
@@ -1181,16 +1208,16 @@ suite "Switch":
 
     expect LPError:
       await switch.start()
-    check switch.peerInfo.listenAddrs == listenAddrs
+    check switch.addressManager.boundAddrs == listenAddrs
 
     ws.fail = false
     await switch.start()
     defer:
       await switch.stop()
 
-    check switch.peerInfo.listenAddrs.len == listenAddrs.len
-    check switch.peerInfo.listenAddrs.countIt(TCP.match(it)) == 1
-    check switch.peerInfo.listenAddrs.countIt(WebSockets.match(it)) == 1
+    check switch.addressManager.boundAddrs.len == listenAddrs.len
+    check switch.addressManager.boundAddrs.countIt(TCP.match(it)) == 1
+    check switch.addressManager.boundAddrs.countIt(WebSockets.match(it)) == 1
     check switch.transports.allIt(it.running)
 
   asyncTest "cancelled start restores the original listen addresses":
@@ -1202,10 +1229,45 @@ suite "Switch":
     let startFut = switch.start()
     await ws.entered.wait()
     await startFut.cancelAndWait()
-    check switch.peerInfo.listenAddrs == listenAddrs
+    check switch.addressManager.boundAddrs == listenAddrs
 
     ws.gate.complete()
     await switch.stop()
+
+  asyncTest "stopping during transport startup prevents a late listener":
+    let (switch, ws) = makeFailingWsSwitch(@[WsAutoAddress])
+    ws.entered = newAsyncEvent()
+    ws.gate = Future[void].Raising([CancelledError]).init("test.transportStartGate")
+
+    let startFut = switch.start()
+    await ws.entered.wait()
+    await switch.stop()
+    ws.gate.complete()
+    expect LPError:
+      await startFut
+    check:
+      not switch.started
+      not ws.running
+
+  asyncTest "stopping during protocol startup fails startup":
+    let switch = makeStandardSwitch()
+    let protocol = BlockingStartProto(
+      entered: newAsyncEvent(),
+      gate: Future[void].Raising([CancelledError]).init("test.protocolStartGate"),
+    )
+    protocol.codec = TestCodec
+    protocol.handler = noopHandler
+    switch.mount(protocol)
+
+    let startFut = switch.start()
+    await protocol.entered.wait()
+    await switch.stop()
+    protocol.gate.complete()
+    expect LPError:
+      await startFut
+    check not switch.started
+    check switch.stopping
+    check protocol.stopCalls == 1
 
   asyncTest "starting two times does not crash":
     let switch = makeStandardSwitch()
@@ -1232,8 +1294,8 @@ suite "Switch":
 
     # Transport actually bound a local socket — listenAddrs is populated, and
     # the *original* zero-port address has been resolved to something else.
-    check switch.peerInfo.listenAddrs.len == 1
-    check switch.peerInfo.listenAddrs[0] != TcpAutoAddress
+    check switch.addressManager.boundAddrs.len == 1
+    check switch.addressManager.boundAddrs[0] != TcpAutoAddress
 
     # Announced set wins regardless of wildcard-resolver or other mappers.
     check switch.peerInfo.addrs == @[announcedAddr]
@@ -1341,8 +1403,8 @@ suite "Switch :: IdentifyPusher Service":
 
     # switch2 starts listening on new address
     let extra = ma("/ip4/127.0.0.1/tcp/999")
-    switch2.peerInfo.listenAddrs.add(extra)
-    await switch2.peerInfo.update()
+    switch2.addressManager.setBoundAddrs(switch2.addressManager.boundAddrs & @[extra])
+    await switch2.refreshAddresses()
 
     # switch1 should receive new address
     checkUntilTimeout:

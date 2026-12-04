@@ -83,6 +83,25 @@ suite "Autonat Service":
   teardown:
     checkTrackers()
 
+  asyncTest "Unknown probe answers do not invalidate addresses":
+    privateAccess(AutonatService)
+    let client = AutonatClientStub.new(expectedDials = 1)
+    client.answer = Unknown
+    client.release = newAsyncEvent()
+    let service = AutonatService.new(client, rng())
+    let switch1 = createSwitch()
+    let switch2 = createSwitch()
+    await startAutonatSwitch(switch1, service)
+    await switch2.start()
+    await switch1.connect(switch2)
+    await client.finished
+    let revision = switch1.addressManager.revision
+    let probe = service.askPeerFuts[0]
+    client.release.fire()
+    check (await probe) == Unknown
+    check switch1.addressManager.revision == revision
+    await allFuturesRaising(stopAutonatSwitch(switch1, service), switch2.stop())
+
   asyncTest "Peer must be not reachable":
     let autonatClientStub = AutonatClientStub.new(expectedDials = 3)
     autonatClientStub.answer = NotReachable

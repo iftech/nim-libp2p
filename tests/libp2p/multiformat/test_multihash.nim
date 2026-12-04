@@ -156,3 +156,20 @@ suite "MultiHash test suite":
       $digestSize("no-such-hash").error() == "Incorrect hash name"
       $MultiHash.digest("no-such-hash", [byte 1]).error() == "Incorrect hash name"
       $MultiHash.digest("dag-pb", [byte 1]).error() == "Hash not supported"
+
+  test "codes that do not fit in a 32-bit int are rejected":
+    for data in [
+      # code 2^32, identity in the low 32 bits
+      @[byte 0x80, 0x80, 0x80, 0x80, 0x10, 0x01, 0x41],
+      # code 2^32 + 0x12, sha2-256 in the low 32 bits
+      @[byte 0x92, 0x80, 0x80, 0x80, 0x10, 0x20] & newSeq[byte](32),
+      # code 2^31
+      @[byte 0x80, 0x80, 0x80, 0x80, 0x08, 0x01, 0x41],
+      # code 2^63 - 1, the largest code a varint can hold
+      @[byte 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x7F, 0x01, 0x41],
+    ]:
+      var mh: MultiHash
+      check:
+        not MultiHash.validate(data)
+        $MultiHash.decode(data, mh).error() == "Decoding error from bytes"
+        $MultiHash.init(data).error() == "Decoding error from bytes"

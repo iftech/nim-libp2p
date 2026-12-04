@@ -233,7 +233,9 @@ proc clearQueues(channel: YamuxChannel, error: ref LPStreamEOFError = nil) =
   channel.sendQueue = @[]
   channel.recvQueue.clear()
 
-proc reset(channel: YamuxChannel, isLocal: bool = false) {.async: (raises: []).} =
+proc reset(
+    channel: YamuxChannel, isLocal: bool = false, forceRst: bool = false
+) {.async: (raises: []).} =
   # If we reset locally, we want to flush up to a maximum of recvWindow
   # bytes. It's because the peer we're connected to can send us data before
   # it receives the reset.
@@ -246,12 +248,12 @@ proc reset(channel: YamuxChannel, isLocal: bool = false) {.async: (raises: []).}
   channel.clearQueues(newLPStreamEOFError())
 
   channel.sendWindow = 0
+  if isLocal and not channel.isSending and (forceRst or not channel.closedLocally):
+    try:
+      await channel.conn.write(YamuxHeader.data(channel.id, 0, {Rst}))
+    except CancelledError, LPStreamError:
+      discard
   if not channel.closedLocally:
-    if isLocal and not channel.isSending:
-      try:
-        await channel.conn.write(YamuxHeader.data(channel.id, 0, {Rst}))
-      except CancelledError, LPStreamError:
-        discard
     await channel.closeImpl()
   if not channel.closedRemotely.isSet():
     await channel.remoteClosed()
@@ -606,6 +608,8 @@ proc handleStream(m: Yamux, channel: YamuxChannel) {.async: (raises: []).} =
   await m.streamHandler(channel)
   trace "Yamux stream handler completed", channel = $channel
   doAssert(channel.isClosed, "connection not closed by handler!")
+  # Nobody will read the data the handler left behind.
+  channel.recvQueue.clear()
 
 func openStreamProtocols(m: Yamux): seq[string] =
   ## Distinct negotiated protocols of the still-open streams, bounded for logs
@@ -723,11 +727,24 @@ method handle*(m: Yamux) {.async: (raises: []).} =
             # check before allocating the buffer
             raise newException(YamuxError, "Peer exhausted the recvWindow")
 
-          if header.length > 0:
+          if header.length > 0 and not channel.handlerFut.isNil() and
+              channel.handlerFut.finished():
+            # The handler owned the stream and returned: nobody will read this.
+            trace "Yamux data after the stream handler returned, resetting",
+              channel = $channel
+            await m.connection.discardData(header.length)
+            channel.recvWindow -= int(header.length)
+            await channel.reset(isLocal = true, forceRst = true)
+          elif header.length > 0:
             var buffer = newSeqUninit[byte](header.length)
             await m.connection.readExactly(addr buffer[0], int(header.length))
             trace "Yamux data frame received", messageSize = buffer.len
-            await channel.gotDataFromRemote(move(buffer))
+            if not channel.handlerFut.isNil() and channel.handlerFut.finished():
+              # The handler may have returned while we awaited the frame body.
+              channel.recvWindow -= buffer.len
+              await channel.reset(isLocal = true, forceRst = true)
+            else:
+              await channel.gotDataFromRemote(move(buffer))
 
         if MsgFlags.Fin in header.flags:
           trace "Remote closed channel"

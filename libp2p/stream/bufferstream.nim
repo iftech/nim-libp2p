@@ -100,6 +100,17 @@ method pushEof*(
   finally:
     s.pushing = false
 
+proc dropBuffered*(s: BufferStream) =
+  ## Frees received data that will not be read; a queued EOF is kept.
+  if s.reading:
+    return
+  s.readBuf.clear()
+  if not s.pushing and not s.readQueue.empty() and s.readQueue[0].len > 0:
+    try:
+      discard s.readQueue.popFirstNoWait()
+    except AsyncQueueEmptyError as e:
+      raiseAssert("dropBuffered failed queue empty: " & e.msg)
+
 method atEof*(s: BufferStream): bool =
   s.isEof and s.readBuf.isEmpty
 

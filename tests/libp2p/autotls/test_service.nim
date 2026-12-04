@@ -12,6 +12,7 @@ import
     autotls/broker,
     autotls/utils,
     autotls/acme/client,
+    address_manager,
     crypto/crypto,
     crypto/rsa,
     transports/tls/certificate,
@@ -119,6 +120,24 @@ suite "AutoTLS certificate issuance and renewal":
       certResult.isErr()
       certResult.error == "ACMEApiStub refused https://acme.example/new-account"
 
+  asyncTest "shutdown cancels issuance without exhausting retries":
+    service = newService(
+      AutotlsConfig.new(
+        ipAddress = Opt.some(parseIpAddress(NodeIP)),
+        issueRetries = 2,
+        issueRetryTime = 1.milliseconds,
+      )
+    )
+    switch.addressManager.beginShutdown()
+    await service.start(switch)
+
+    expect CancelledError:
+      discard await service.issueCertificate(switch)
+
+    check:
+      not service.certReady.isSet
+      acmeApi.requestedUris.len == 0
+
   asyncTest "address discovery can recover on a later issuance attempt":
     service = newService(
       AutotlsConfig.new(
@@ -130,15 +149,23 @@ suite "AutoTLS certificate issuance and renewal":
       )
     )
     var discoveryAttempts = 0
-    switch.peerInfo.addressMappers.add(
+    var firstDiscoveryCancelled = false
+    # This standalone service test drives resolution explicitly.
+    switch.addressManager.onAddressChange = nil
+    switch.addressManager.addMapper(
       proc(
           addrs: seq[MultiAddress]
       ): Future[seq[MultiAddress]] {.async: (raises: [CancelledError]).} =
         discoveryAttempts.inc()
         if discoveryAttempts == 1:
           # Stay blocked until the discovery timeout cancels this attempt.
-          await waitForCancellation()
-        return addrs
+          try:
+            await waitForCancellation()
+          except CancelledError as e:
+            firstDiscoveryCancelled = true
+            raise e
+        return addrs,
+      AddrSource.PortMapped,
     )
 
     await service.start(switch)
@@ -148,7 +175,8 @@ suite "AutoTLS certificate issuance and renewal":
     # The second attempt reaches ACME instead of spending the whole certificate
     # budget on the first address discovery attempt.
     check:
-      discoveryAttempts == 2
+      firstDiscoveryCancelled
+      discoveryAttempts >= 2
       acmeApi.requestedUris.len == 1
       certResult.isOfError("ACMEApiStub refused https://acme.example/new-account")
 
@@ -162,21 +190,23 @@ suite "AutoTLS certificate issuance and renewal":
       )
     )
     var discoveryPasses = 0
-    switch.peerInfo.addressMappers.add(
+    switch.addressManager.onAddressChange = nil
+    switch.addressManager.addMapper(
       proc(
           addrs: seq[MultiAddress]
       ): Future[seq[MultiAddress]] {.async: (raises: [CancelledError]).} =
         discoveryPasses.inc()
         if discoveryPasses == 1:
           return @[]
-        return addrs
+        return addrs,
+      AddrSource.PortMapped,
     )
 
     await service.start(switch)
     let certResult = await service.getCertWhenReady().wait(10.seconds)
 
     check:
-      discoveryPasses == 2
+      discoveryPasses >= 2
       acmeApi.requestedUris.len == 1
       certResult.isOfError("ACMEApiStub refused https://acme.example/new-account")
 
@@ -288,7 +318,7 @@ suite "AutoTLS certificate issuance and renewal":
   asyncTest "the broker is sent the addresses the peer announces":
     const AnnouncedAddrs =
       ["/ip4/" & NodeIP & "/tcp/9000", "/ip4/" & NodeIP & "/tcp/9001/ws"]
-    switch.peerInfo.announcedAddrs = AnnouncedAddrs.mapIt(ma(it))
+    switch.addressManager.setAnnouncedAddrs(AnnouncedAddrs.mapIt(ma(it)))
 
     acmeApi.scriptChallenge(ChallengeToken)
 
@@ -592,7 +622,7 @@ suite "AutoTLS on a switch":
 
     await switch.start()
 
-    let wsAddr = switch.peerInfo.listenAddrs.filterIt(WS.match(it))[0]
+    let wsAddr = switch.addressManager.boundAddrs.filterIt(WS.match(it))[0]
     check switch.addressManager.candidates.anyIt(it.address == wsAddr)
 
     installedCert.expiry = now()
@@ -639,7 +669,7 @@ suite "AutoTLS on a switch":
     service.acmeClient = ACMEClient.new(rng(), api = ACMEApi(acmeApi))
     var discoveryAttempts = 0
     var cancelledAttempts = 0
-    switch.peerInfo.addressMappers.add(
+    switch.addressManager.addMapper(
       proc(
           addrs: seq[MultiAddress]
       ): Future[seq[MultiAddress]] {.async: (raises: [CancelledError]).} =
@@ -651,7 +681,8 @@ suite "AutoTLS on a switch":
           await waitForCancellation()
           return addrs
         finally:
-          cancelledAttempts.inc()
+          cancelledAttempts.inc(),
+      AddrSource.PortMapped,
     )
     defer:
       await switch.stop()

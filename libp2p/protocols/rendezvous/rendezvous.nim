@@ -38,8 +38,11 @@ const
   MaximumMessageLen = 1 shl 22 # 4MB
   MinimumNamespaceLen = 1
   MaximumNamespaceLen = 255
-  RegistrationLimitPerPeer* = 1000
+  RegistrationLimitPerPeer* = 100
+    ## Well below `MaximumNamespaces`, so one peer cannot fill the namespace table.
   MaximumNamespaces* = 1000
+  MaximumRegistrations* = 10_000
+    ## Registrations kept across all namespaces; each holds up to 4 KiB.
   DiscoverLimit = 1000'u64
   SemaphoreDefaultSize* = 5
 
@@ -52,16 +55,22 @@ type RendezVousConfig* = object
   minTTL*: uint64
   maxTTL*: uint64
   maxNamespaces*: int
+  maxRegistrations*: int
+  maxRegistrationsPerPeer*: int
 
 proc new*(
     T: typedesc[RendezVousConfig],
     minDuration: Duration = MinimumDuration,
     maxDuration: Duration = MaximumDuration,
     maxNamespaces: int = MaximumNamespaces,
+    maxRegistrations: int = MaximumRegistrations,
+    maxRegistrationsPerPeer: int = RegistrationLimitPerPeer,
 ): T =
   var minD = minDuration
   var maxD = maxDuration
   var maxNs = maxNamespaces
+  var maxRegs = maxRegistrations
+  var maxRegsPerPeer = maxRegistrationsPerPeer
   if minD < MinimumAcceptedDuration:
     warn "TTL too short: 1 minute minimum"
     minD = MinimumAcceptedDuration
@@ -75,17 +84,34 @@ proc new*(
   if maxNs <= 0:
     warn "Namespace limit must be positive"
     maxNs = MaximumNamespaces
+  if maxRegs <= 0:
+    warn "Registration limit must be positive"
+    maxRegs = MaximumRegistrations
+  if maxRegsPerPeer <= 0:
+    warn "Per-peer registration limit must be positive"
+    maxRegsPerPeer = RegistrationLimitPerPeer
   T(
     minDuration: minD,
     maxDuration: maxD,
     minTTL: minD.seconds.uint64,
     maxTTL: maxD.seconds.uint64,
     maxNamespaces: maxNs,
+    maxRegistrations: maxRegs,
+    maxRegistrationsPerPeer: maxRegsPerPeer,
   )
 
 # A config built with an object literal leaves maxNamespaces at 0.
 func namespaceLimit*(config: RendezVousConfig): int =
   if config.maxNamespaces <= 0: MaximumNamespaces else: config.maxNamespaces
+
+func registrationLimit*(config: RendezVousConfig): int =
+  if config.maxRegistrations <= 0: MaximumRegistrations else: config.maxRegistrations
+
+func registrationLimitPerPeer*(config: RendezVousConfig): int =
+  if config.maxRegistrationsPerPeer <= 0:
+    RegistrationLimitPerPeer
+  else:
+    config.maxRegistrationsPerPeer
 
 type
   RendezVousError* = object of LPError
@@ -99,13 +125,12 @@ type
     namespaces*: Table[string, seq[RegistrationId]]
     # Number of entries of `registered` per peer.
     registeredCount*: Table[PeerId, int]
+    nextExpiry: Opt[Moment] ## Conservative lower bound until the next cleanup.
     rng*: Rng
     config*: RendezVousConfig
     salt*: string
     expiredDT*: Moment
     registerDeletionLoop*: Future[void]
-    #registerEvent: AsyncEvent # TODO: to raise during the heartbeat
-    # + make the heartbeat sleep duration "smarter"
     sema*: AsyncSemaphore
     peers*: seq[PeerId]
     cookiesSaved*: Table[PeerId, Table[string, seq[byte]]]
@@ -194,10 +219,46 @@ proc sendDiscoverResponseError*(
 func countRegister*[E](rdv: GenericRendezVous[E], peerId: PeerId): int =
   rdv.registeredCount.getOrDefault(peerId)
 
+proc noteExpiry[E](rdv: GenericRendezVous[E], expiration: Moment) =
+  if rdv.nextExpiry.isNone() or expiration < rdv.nextExpiry.get():
+    rdv.nextExpiry = Opt.some(expiration)
+
 proc recountRegistered[E](rdv: GenericRendezVous[E]) =
   rdv.registeredCount.clear()
   for entry in rdv.registered:
     rdv.registeredCount.mgetOrPut(entry.registration.peerId, 0).inc()
+
+proc dropExpiredNamespaces[E](
+    rdv: GenericRendezVous[E], dropped: HashSet[RegistrationId]
+) =
+  var emptied: seq[string] = @[]
+
+  for ns, ids in rdv.namespaces.mpairs():
+    ids.keepItIf(it notin dropped)
+    if ids.len == 0:
+      emptied.add(ns)
+
+  for ns in emptied:
+    rdv.namespaces.del(ns)
+
+func liveRegistrations[E](rdv: GenericRendezVous[E]): int =
+  var total = 0
+  for indexes in rdv.namespaces.values():
+    total += indexes.len
+  total
+
+proc dropExpired[E](rdv: GenericRendezVous[E]) =
+  rdv.dropExpiredNamespaces(rdv.registered.dropExpired(Moment.now()))
+  rdv.recountRegistered()
+  rdv.nextExpiry = Opt.none(Moment)
+  for entry in rdv.registered:
+    rdv.noteExpiry(entry.registration.expiration)
+  libp2p_rendezvous_registered.set(int64(rdv.liveRegistrations()))
+  libp2p_rendezvous_namespaces.set(int64(rdv.namespaces.len))
+
+proc dropExpiredIfDue[E](rdv: GenericRendezVous[E]) =
+  if rdv.nextExpiry.isSome() and rdv.nextExpiry.get() < Moment.now():
+    rdv.dropExpired()
 
 proc indexOfPeer[E](
     rdv: GenericRendezVous[E], ids: openArray[RegistrationId], peerId: PeerId
@@ -228,6 +289,7 @@ proc store[E](
     rdv.registeredCount.mgetOrPut(reg.peerId, 0).inc()
 
   ids.add(rdv.registered.add(reg))
+  rdv.noteExpiry(reg.expiration)
 
 proc save*[E](
     rdv: GenericRendezVous[E],
@@ -235,11 +297,21 @@ proc save*[E](
     peerId: PeerId,
     r: Register,
     update: bool = true,
+    isLocal: bool = false,
 ): LPResult[void] =
+  ## The table caps bound remote input only; `isLocal` exempts our own advertise.
   let nsSalted = ns & rdv.salt
-  if not rdv.namespaces.hasKey(nsSalted) and
-      rdv.namespaces.len >= rdv.config.namespaceLimit():
-    return err("Namespace limit reached")
+  if not isLocal and not rdv.isRegistered(ns, peerId):
+    if (
+      not rdv.namespaces.hasKey(nsSalted) and
+      rdv.namespaces.len >= rdv.config.namespaceLimit()
+    ) or rdv.registered.len >= rdv.config.registrationLimit():
+      rdv.dropExpiredIfDue()
+    if not rdv.namespaces.hasKey(nsSalted) and
+        rdv.namespaces.len >= rdv.config.namespaceLimit():
+      return err("Namespace limit reached")
+    if rdv.registered.len >= rdv.config.registrationLimit():
+      return err("Registration limit reached")
 
   let reg = RegisteredData(
     peerId: peerId,
@@ -262,12 +334,14 @@ proc register*[E](
     return stream.sendRegisterResponseError(InvalidTTL)
   rdv.peerRecordValidator(peerRecord, r.signedPeerRecord, stream.peerId).isOkOr:
     return stream.sendRegisterResponseError(InvalidSignedPeerRecord, $error)
-  if rdv.countRegister(stream.peerId) >= RegistrationLimitPerPeer and
+  if rdv.countRegister(stream.peerId) >= rdv.config.registrationLimitPerPeer() and
       not rdv.isRegistered(r.ns, stream.peerId):
-    return stream.sendRegisterResponseError(NotAuthorized, "Registration limit reached")
+    rdv.dropExpiredIfDue()
+    if rdv.countRegister(stream.peerId) >= rdv.config.registrationLimitPerPeer():
+      return stream.sendRegisterResponseError(Unavailable, "Registration limit reached")
 
   rdv.save(r.ns, stream.peerId, r).isOkOr:
-    return stream.sendRegisterResponseError(NotAuthorized, $error)
+    return stream.sendRegisterResponseError(Unavailable, $error)
   libp2p_rendezvous_registered.inc()
   libp2p_rendezvous_namespaces.set(int64(rdv.namespaces.len))
   stream.sendRegisterResponse(ttl)
@@ -278,6 +352,7 @@ proc unregister*[E](rdv: GenericRendezVous[E], stream: Stream, u: Unregister) =
   for index in rdv.namespaces.getOrDefault(nsSalted):
     if rdv.registered[index].peerId == stream.peerId:
       rdv.registered[index].expiration = rdv.expiredDT
+      rdv.noteExpiry(rdv.expiredDT)
       libp2p_rendezvous_registered.dec()
 
 iterator discoverIds[E](
@@ -424,7 +499,9 @@ proc advertise*[E](
     r = Register(ns: ns, signedPeerRecord: sprBuff, ttl: Opt.some(ttl.seconds.uint64))
     msg = encode(Message(msgType: MessageType.Register, register: Opt.some(r)))
 
-  rdv.save(ns, rdv.switch.peerInfo.peerId, r).onErrorRaise(AdvertiseError)
+  rdv.save(ns, rdv.switch.peerInfo.peerId, r, isLocal = true).onErrorRaise(
+    AdvertiseError
+  )
 
   let futs = peers.mapIt(rdv.advertisePeer(it, msg))
   await allFutures(futs.mapIt(it.withTimeout(5.seconds)))
@@ -542,6 +619,7 @@ proc unsubscribeLocally*[E](rdv: GenericRendezVous[E], ns: string) =
   for index in rdv.namespaces.getOrDefault(nsSalted):
     if rdv.registered[index].peerId == rdv.switch.peerInfo.peerId:
       rdv.registered[index].expiration = rdv.expiredDT
+      rdv.noteExpiry(rdv.expiredDT)
 
 proc unsubscribe*[E](
     rdv: GenericRendezVous[E], ns: string, peerIds: seq[PeerId]
@@ -607,7 +685,6 @@ proc new*(
     config: config,
     salt: string.fromBytes(generateBytes(rng, 8)),
     expiredDT: Moment.now() - 1.days,
-    #registerEvent: newAsyncEvent(),
     sema: newAsyncSemaphore(SemaphoreDefaultSize),
     peerRecordValidator: checkPeerRecord,
   )
@@ -663,33 +740,12 @@ proc new*(
   rdv.setup(switch)
   return rdv
 
-proc dropExpiredNamespaces[E](
-    rdv: GenericRendezVous[E], dropped: HashSet[RegistrationId]
-) =
-  var emptied: seq[string] = @[]
-
-  for ns, ids in rdv.namespaces.mpairs():
-    ids.keepItIf(it notin dropped)
-    if ids.len == 0:
-      emptied.add(ns)
-
-  for ns in emptied:
-    rdv.namespaces.del(ns)
-
-func liveRegistrations[E](rdv: GenericRendezVous[E]): int =
-  var total = 0
-  for indexes in rdv.namespaces.values():
-    total += indexes.len
-  total
-
 proc deletesRegister*[E](
     rdv: GenericRendezVous[E], interval = 1.minutes
 ) {.async: (raises: [CancelledError]).} =
+  # TODO:3581 Wake on registration changes and sleep until the next expiration.
   heartbeat "Register timeout", interval:
-    rdv.dropExpiredNamespaces(rdv.registered.dropExpired(Moment.now()))
-    rdv.recountRegistered()
-    libp2p_rendezvous_registered.set(int64(rdv.liveRegistrations()))
-    libp2p_rendezvous_namespaces.set(int64(rdv.namespaces.len))
+    rdv.dropExpired()
 
 method start*[E](
     rdv: GenericRendezVous[E]
