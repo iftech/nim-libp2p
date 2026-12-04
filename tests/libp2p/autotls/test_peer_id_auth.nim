@@ -27,10 +27,9 @@ suite "PeerID Auth Client":
       )
       .get()
 
-  # RSA generation dominates the runtime of every test here, so one key for all.
   let peerInfo =
     try:
-      PeerInfo.new(PrivateKey.random(PKScheme.RSA, rng()).get())
+      PeerInfo.new(PrivateKey.random())
     except LPError as exc:
       raiseAssert "could not build the client PeerInfo: " & exc.msg
 

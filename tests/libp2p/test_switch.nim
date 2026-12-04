@@ -497,7 +497,7 @@ suite "Switch":
     let switch1 = makeStandardSwitchBuilder().withMaxConnsPerPeer(2).build()
 
     # use same private keys to emulate two connection from same peer
-    let privKey = PrivateKey.random(rng()).tryGet()
+    let privKey = PrivateKey.random()
     let switch2 = makeStandardSwitchBuilder().withPrivateKey(privKey).build()
 
     let switch3 = makeStandardSwitchBuilder().withPrivateKey(privKey).build()
@@ -555,7 +555,7 @@ suite "Switch":
   asyncTest "e2e should allow dropping peer from connection events":
     # use same private keys to emulate two connection from same peer
     let
-      privateKey = PrivateKey.random(rng()).tryGet()
+      privateKey = PrivateKey.random()
       peerInfo = PeerInfo.new(privateKey)
 
     var switches: seq[Switch]
@@ -589,7 +589,7 @@ suite "Switch":
     await allFuturesRaising(switches.mapIt(it.stop()))
 
   asyncTest "e2e should allow dropping multiple connections for peer from connection events":
-    let privateKey = PrivateKey.random(rng()).tryGet()
+    let privateKey = PrivateKey.random()
     let peerInfo = PeerInfo.new(privateKey)
 
     var switches: seq[Switch]
@@ -704,7 +704,7 @@ suite "Switch":
 
     await switch.start()
 
-    var peerId = PeerId.init(PrivateKey.random(ECDSA, rng()).get()).get()
+    var peerId = PeerId.init(PrivateKey.random()).get()
     expect DialFailedError:
       await switch.connect(peerId, transport.addrs)
 
@@ -758,7 +758,7 @@ suite "Switch":
     let switch2 = makeStandardSwitch(TcpAutoAddress)
     await switch2.start()
     let someAddr = ma("/ip4/127.128.0.99")
-    let seckey = PrivateKey.random(ECDSA, rng()).get()
+    let seckey = PrivateKey.random()
     let somePeer = PeerInfo.new(seckey, [someAddr])
     expect(DialFailedError):
       discard await switch2.dial(somePeer, TestCodec)
