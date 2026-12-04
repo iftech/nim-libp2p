@@ -15,7 +15,7 @@ import
     protocols/service_discovery/advertiser,
     stream/connection,
   ]
-import ../../tools/[fault_stream, lifecycle, multiaddress, protobuf, unittest]
+import ../../tools/[crypto, fault_stream, lifecycle, multiaddress, protobuf, unittest]
 import ./utils
 
 proc holdUntil(gate: AsyncEvent) {.async: (raises: [CancelledError]).} =
@@ -374,7 +374,7 @@ suite "Advertiser - caller-supplied advertisement":
     check disco.advertiser.providedAdverts[service.id.hashServiceId()].bytes == advert
 
   test "an advertisement signed with this node's key replaces the own XPR":
-    let key = PrivateKey.random(rng()).get()
+    let key = PrivateKey.random()
     let disco = setupServiceDiscoveryNode(privateKey = Opt.some(key))
     let service = makeServiceInfo()
     let advert = makeAdvertisement(service.id, key).encode()

@@ -10,7 +10,7 @@ import ../tools/[unittest, crypto]
 suite "Signed envelope":
   test "Encode -> decode -> encode -> decode test":
     let
-      privKey = PrivateKey.random(rng()).tryGet()
+      privKey = PrivateKey.random()
       envelope =
         Envelope.init(privKey, @[byte 12, 0], "payload".toBytes(), "domain").tryGet()
       buffer = envelope.encode()
@@ -45,7 +45,7 @@ suite "Signed envelope":
     check Envelope.decode(inputData, "domain").error == EnvelopeInvalidProtobuf
 
   test "Empty signature":
-    let privKey = PrivateKey.random(rng()).tryGet()
+    let privKey = PrivateKey.random()
     var envelope =
       Envelope.init(privKey, @[byte 12, 0], "payload".toBytes(), "domain").tryGet()
     envelope.signature = Signature()
@@ -105,7 +105,7 @@ proc payloadType(T: typedesc[RejectedPayload]): seq[byte] =
 suite "Signed payload":
   test "Simple encode -> decode":
     let
-      privKey = PrivateKey.random(rng()).tryGet()
+      privKey = PrivateKey.random()
       dummyPayload = DummyPayload(awesome: 12.byte)
       signed = SignedDummy.init(privKey, dummyPayload).tryGet()
       encoded = signed.encode()
@@ -117,7 +117,7 @@ suite "Signed payload":
 
   test "Invalid payload":
     let
-      privKey = PrivateKey.random(rng()).tryGet()
+      privKey = PrivateKey.random()
       dummyPayload = DummyPayload(awesome: 30.byte)
       signed = SignedDummy.init(privKey, dummyPayload).tryGet()
       encoded = signed.encode()
@@ -126,7 +126,7 @@ suite "Signed payload":
 
   test "Invalid payload type":
     let
-      privKey = PrivateKey.random(rng()).tryGet()
+      privKey = PrivateKey.random()
       dummyPayload = DummyPayload(awesome: 30.byte)
       signed = Envelope
         .init(privKey, @[55.byte], dummyPayload.encode(), DummyPayload.payloadDomain)
@@ -137,7 +137,7 @@ suite "Signed payload":
 
   test "Envelope overload verifies the signature":
     let
-      privKey = PrivateKey.random(rng()).tryGet()
+      privKey = PrivateKey.random()
       signed = SignedDummy.init(privKey, DummyPayload(awesome: 12.byte)).tryGet()
       other = SignedDummy.init(privKey, DummyPayload(awesome: 13.byte)).tryGet()
     var tampered = signed.envelope
@@ -147,7 +147,7 @@ suite "Signed payload":
 
   test "Payload decode error reaches the caller":
     let
-      privKey = PrivateKey.random(rng()).tryGet()
+      privKey = PrivateKey.random()
       envelope = Envelope
         .init(
           privKey,

@@ -12,7 +12,7 @@ import ../../tools/[unittest, crypto, multiaddress]
 suite "Extended peer record":
   test "Encoding roundtrip test":
     let
-      privKey = PrivateKey.random(rng()).tryGet()
+      privKey = PrivateKey.random()
       peerId = PeerId.init(privKey).tryGet()
       multiAddresses = @[ma("/ip4/0.0.0.0/tcp/24"), ma("/ip4/0.0.0.0/tcp/25")]
       services = @[ServiceInfo(id: "test_service", data: Opt.none(seq[byte]))]
@@ -42,7 +42,7 @@ suite "Extended peer record":
 suite "Signed Extended Peer Record":
   test "Encoding roundtrip test":
     let
-      privKey = PrivateKey.random(rng()).tryGet()
+      privKey = PrivateKey.random()
       peerId = PeerId.init(privKey).tryGet()
       multiAddresses = @[ma("/ip4/0.0.0.0/tcp/24"), ma("/ip4/0.0.0.0/tcp/25")]
       services = @[ServiceInfo(id: "test_service", data: Opt.none(seq[byte]))]
@@ -62,8 +62,8 @@ suite "Signed Extended Peer Record":
 
   test "Can't use mismatched public key":
     let
-      privKey = PrivateKey.random(rng()).tryGet()
-      privKey2 = PrivateKey.random(rng()).tryGet()
+      privKey = PrivateKey.random()
+      privKey2 = PrivateKey.random()
       peerId = PeerId.init(privKey).tryGet()
       multiAddresses = @[ma("/ip4/0.0.0.0/tcp/24"), ma("/ip4/0.0.0.0/tcp/25")]
       services = @[ServiceInfo(id: "test_service", data: Opt.none(seq[byte]))]
@@ -82,7 +82,7 @@ suite "Signed Extended Peer Record":
 
   test "Decode fails if some addresses are invalid":
     let
-      privKey = PrivateKey.random(rng()).tryGet()
+      privKey = PrivateKey.random()
       peerId = PeerId.init(privKey).tryGet()
       multiAddresses = @[MultiAddress(), ma("/ip4/0.0.0.0/tcp/25")]
       services = @[ServiceInfo(id: "test_service", data: Opt.none(seq[byte]))]
@@ -96,7 +96,7 @@ suite "Signed Extended Peer Record":
 
   test "Decode doesn't fail if there are no addresses":
     let
-      privKey = PrivateKey.random(rng()).tryGet()
+      privKey = PrivateKey.random()
       peerId = PeerId.init(privKey).tryGet()
       multiAddresses = newSeq[MultiAddress]()
       services = @[ServiceInfo(id: "test_service", data: Opt.none(seq[byte]))]
@@ -111,7 +111,7 @@ suite "Signed Extended Peer Record":
 
   test "Decode fails if all addresses are invalid":
     let
-      privKey = PrivateKey.random(rng()).tryGet()
+      privKey = PrivateKey.random()
       peerId = PeerId.init(privKey).tryGet()
       multiAddresses = @[MultiAddress(), MultiAddress()]
       services = @[ServiceInfo(id: "test_service", data: Opt.none(seq[byte]))]
@@ -121,7 +121,7 @@ suite "Signed Extended Peer Record":
 
   test "Decode doesn't fail if there are no services":
     let
-      privKey = PrivateKey.random(rng()).tryGet()
+      privKey = PrivateKey.random()
       peerId = PeerId.init(privKey).tryGet()
       multiAddresses = @[ma("/ip4/0.0.0.0/tcp/25")]
       services: seq[ServiceInfo] = @[]
@@ -136,7 +136,7 @@ suite "Signed Extended Peer Record":
 
 suite "Signed record compatibility":
   test "peer and extended records can be decoded interchangeably":
-    let key = PrivateKey.random(rng()).get()
+    let key = PrivateKey.random()
     let peer = PeerId.init(key).get()
     let extended = SignedExtendedPeerRecord
       .init(key, ExtendedPeerRecord.init(peer, @[], 42, @[ServiceInfo(id: "test")]))

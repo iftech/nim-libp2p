@@ -4,7 +4,8 @@
 {.used.}
 
 import std/[sequtils, strutils]
-import ../../../libp2p/[extended_peer_record, multiaddress, peerid, peerinfo]
+import
+  ../../../libp2p/[crypto/crypto, extended_peer_record, multiaddress, peerid, peerinfo]
 import ../../../libp2p/protocols/service_discovery/[connection, types]
 import ../../tools/[unittest]
 import ../kademlia/utils
@@ -98,7 +99,7 @@ suite "Service Discovery types":
     check ExtEntrySelector().select(PeerId.random(), records).isErr()
 
   test "ExtEntrySelector skips undecodable records and picks the highest seqNo":
-    let privateKey = randomKey()
+    let privateKey = PrivateKey.random()
     let key = PeerId.init(privateKey).get()
     let records = @[
       EntryRecord(value: @[1'u8, 2, 3], time: Timestamp.now()),
