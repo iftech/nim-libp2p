@@ -55,10 +55,15 @@ type
 
   JobFuture[T] = Future[LPResult[T]].Raising([CancelledError])
 
+  SpawnProc[S] = proc(
+    worker: var Thread[S], entry: proc(shared: S) {.thread, nimcall.}, shared: S
+  ) {.closure, gcsafe, raises: [ResourceExhaustedError].}
+
   BlockingPoolObj[T] = object
     work: WorkProc[T]
     shared: ptr SharedState[T]
     workers: seq[Thread[ptr SharedState[T]]]
+    spawn: SpawnProc[ptr SharedState[T]]
     workerCount: int
     pending: Table[ptr Job[T], JobFuture[T]]
     dispatcherFut: Future[void].Raising([])
@@ -66,6 +71,11 @@ type
     stopped: bool
 
   BlockingPool*[T] = ref BlockingPoolObj[T]
+
+proc spawnThread[S](
+    worker: var Thread[S], entry: proc(shared: S) {.thread, nimcall.}, shared: S
+) {.raises: [ResourceExhaustedError].} =
+  createThread(worker, entry, shared)
 
 proc settle[T](job: ptr Job[T], state: JobState) =
   var expected = ord(JobState.Pending)
@@ -84,7 +94,9 @@ proc workerLoop[T](shared: ptr SharedState[T]) {.thread.} =
     while shared[].running.load():
       discard shared[].requestSignal.waitSync()
       while true:
-        var job: ptr Job[T]
+        var
+          job: ptr Job[T]
+          more = false
         withLock shared[].lock:
           if shared[].running.load():
             job = shared[].queueHead
@@ -92,8 +104,13 @@ proc workerLoop[T](shared: ptr SharedState[T]) {.thread.} =
               shared[].queueHead = job.next
               if shared[].queueHead.isNil:
                 shared[].queueTail = nil
+              more = not shared[].queueHead.isNil
         if job.isNil:
           break
+
+        # The eventfd coalesces fires, so hand the rest of the queue to an idle worker.
+        if more:
+          discard shared[].requestSignal.fireSync()
 
         if JobState(job.state.load()) == JobState.Pending:
           let done = shared[].work(job.payload)
@@ -168,7 +185,7 @@ proc startWorkers[T](p: BlockingPool[T]): LPResult[void] =
   var started = 0
   try:
     for i in 0 ..< p.workers.len:
-      createThread(p.workers[i], workerLoop[T], shared)
+      p.spawn(p.workers[i], workerLoop[T], shared)
       discard shared[].workersRunning.fetchAdd(1)
       inc started
   except ResourceExhaustedError as e:
@@ -189,7 +206,9 @@ proc new*[T](_: type BlockingPool[T], work: WorkProc[T], workers = 2): BlockingP
     {.error: "BlockingPool payload must be plain data".}
   doAssert workers >= 1
   doAssert not work.isNil
-  BlockingPool[T](work: work, workerCount: workers)
+  BlockingPool[T](
+    work: work, workerCount: workers, spawn: spawnThread[ptr SharedState[T]]
+  )
 
 func isStopped*[T](p: BlockingPool[T]): bool =
   p.stopped
