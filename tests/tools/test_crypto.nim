@@ -20,24 +20,27 @@ suite "PeerId testing tools":
     check PeerId.random(0).len == 0
 
 suite "PrivateKey testing tools":
-  test "random cycles through supported inexpensive schemes":
-    const expectedSchemes = SupportedSchemes - {PKScheme.RSA}
-    when expectedSchemes.card == 0:
+  test "random generates one RSA key per 100 calls when supported":
+    const inexpensiveSchemes = SupportedSchemes - {PKScheme.RSA}
+    when inexpensiveSchemes.card == 0:
       expect AssertionDefect:
         discard PrivateKey.random()
     else:
-      var schemes: set[PKScheme]
-      var previousKey = PrivateKey.random()
-      let firstScheme = previousKey.scheme
-      schemes.incl(firstScheme)
-      for i in 1 ..< expectedSchemes.card:
+      var
+        counts: array[PKScheme, int]
+        previousKey = PrivateKey.random()
+      inc counts[previousKey.scheme]
+      for i in 1 ..< 100:
         let key = PrivateKey.random()
-        check key.scheme notin schemes
         check key.getPublicKey().get() != previousKey.getPublicKey().get()
-        schemes.incl(key.scheme)
+        inc counts[key.scheme]
         previousKey = key
-      check schemes == expectedSchemes
-      check PrivateKey.random().scheme == firstScheme
+      when supported(PKScheme.RSA):
+        check counts[PKScheme.RSA] == 1
+      else:
+        check counts[PKScheme.RSA] == 0
+      for scheme in inexpensiveSchemes:
+        check counts[scheme] > 0
 
   test "random generates keys with the requested scheme":
     when supported(PKScheme.Ed25519):
