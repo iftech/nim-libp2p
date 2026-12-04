@@ -113,7 +113,7 @@ suite "AutoTLS against a local ACME server and broker", timeout = 3 * IssueTimeo
 
     startAndDeferStop(@[server, client])
 
-    let port = server.peerInfo.listenAddrs.filterIt(WSS.match(it))[0]
+    let port = server.addressManager.boundAddrs.filterIt(WSS.match(it))[0]
       .initTAddress()
       .tryGet().port
     let serverDomain =

@@ -112,6 +112,19 @@ proc noopReachabilityHandler(
 ) {.async: (raises: [CancelledError]).} =
   discard
 
+proc resolveBound(
+    switch: Switch, addrs: seq[MultiAddress]
+): Future[seq[MultiAddress]] {.async: (raises: [CancelledError]).} =
+  # Exercise the full manager pipeline without scheduling a separate publication.
+  let handler = switch.addressManager.onAddressChange
+  switch.addressManager.onAddressChange = nil
+  defer:
+    switch.addressManager.onAddressChange = handler
+  switch.addressManager.setBoundAddrs(addrs)
+  let resolution = await switch.addressManager.resolve()
+  doAssert not resolution.stale, "address resolution was invalidated"
+  resolution.addrs
+
 suite "NATService":
   teardown:
     checkTrackers()
@@ -155,8 +168,8 @@ suite "NATService":
     defer:
       await switch.stop()
 
-    check switch.peerInfo.listenAddrs.len == 1
-    let boundPort = switch.peerInfo.listenAddrs[0][multiCodec("tcp")].get
+    check switch.addressManager.boundAddrs.len == 1
+    let boundPort = switch.addressManager.boundAddrs[0][multiCodec("tcp")].get
     let expected = ma("/ip4/" & $explicitIp & $boundPort)
 
     check switch.peerInfo.addrs == @[expected]
@@ -170,9 +183,9 @@ suite "NATService":
     defer:
       await switch.stop()
 
-    check switch.peerInfo.announcedAddrs.len == 0
+    check switch.addressManager.announcedAddrs.len == 0
     # addrs falls back to mapper-chain output (which here is just listenAddrs).
-    check switch.peerInfo.addrs == switch.peerInfo.listenAddrs
+    check switch.peerInfo.addrs == switch.addressManager.boundAddrs
     # No reachability config, so there is nothing to subscribe to.
     let nat = findNatService(switch)
     check:
@@ -191,12 +204,23 @@ suite "NATService":
     # Start ran addressMapper against loopback listenAddrs which findMappable
     # filters out, so no map yet.
     check mock.calls.len == 0
-    check switch.peerInfo.addressMappers.len == 1
+    check switch.addressManager.mapperSources().len == 1
 
-    let announced =
-      await switch.peerInfo.addressMappers[0](@[ma("/ip4/192.168.1.10/tcp/4242")])
+    let announced = await resolveBound(switch, @[ma("/ip4/192.168.1.10/tcp/4242")])
     check announced == @[ma("/ip4/203.0.113.7/tcp/4242")]
     check mock.countCalls(mckMap) == 1
+
+  asyncTest "resolving bound addresses preserves automatic publication":
+    let switch = makeSwitch(upnpConfig(), @[TcpAutoAddress], mapperFactory(newMock()))
+    await switch.start()
+    defer:
+      await switch.stop()
+
+    discard await resolveBound(switch, @[ma("/ip4/192.168.1.10/tcp/4242")])
+    let publicAddr = ma("/ip4/198.51.100.5/tcp/4001")
+    switch.addressManager.setBoundAddrs(@[publicAddr])
+    checkUntilTimeout:
+      publicAddr in switch.peerInfo.addrs
 
   asyncTest "Upnp preserves already-public listenAddrs alongside mapped ones":
     let mock = newMock(extPorts = @[Port(9000)])
@@ -210,7 +234,7 @@ suite "NATService":
     let
       pub = ma("/ip4/198.51.100.5/tcp/4001")
       priv = ma("/ip4/192.168.1.10/tcp/4242")
-      announced = await switch.peerInfo.addressMappers[0](@[pub, priv])
+      announced = await resolveBound(switch, @[pub, priv])
     check:
       pub in announced
       ma("/ip4/203.0.113.7/tcp/9000") in announced
@@ -225,8 +249,8 @@ suite "NATService":
       await switch.stop()
 
     let priv = @[ma("/ip4/192.168.1.10/tcp/4242")]
-    let first = await switch.peerInfo.addressMappers[0](priv)
-    let second = await switch.peerInfo.addressMappers[0](priv)
+    let first = await resolveBound(switch, priv)
+    let second = await resolveBound(switch, priv)
 
     check first == @[ma("/ip4/203.0.113.7/tcp/9000")]
     check second == @[ma("/ip4/203.0.113.7/tcp/9001")]
@@ -243,8 +267,8 @@ suite "NATService":
     defer:
       await switch.stop()
 
-    discard await switch.peerInfo.addressMappers[0](@[ma("/ip4/192.168.1.10/tcp/4242")])
-    discard await switch.peerInfo.addressMappers[0](@[])
+    discard await resolveBound(switch, @[ma("/ip4/192.168.1.10/tcp/4242")])
+    discard await resolveBound(switch, @[])
 
     check Port(7000) in mock.unmappedPorts()
 
@@ -261,7 +285,7 @@ suite "NATService":
 
     # No addressMapper installed; peerInfo.addrs falls back to listenAddrs.
     check switch.addressManager.mapperSources().len == 0
-    check switch.peerInfo.addrs == switch.peerInfo.listenAddrs
+    check switch.peerInfo.addrs == switch.addressManager.boundAddrs
 
   asyncTest "stop unmaps active mappings and closes the mapper":
     let mock = newMock(extPorts = @[Port(5555)])
@@ -269,7 +293,7 @@ suite "NATService":
 
     let switch = makeSwitch(upnpConfig(), @[TcpAutoAddress], factory)
     await switch.start()
-    discard await switch.peerInfo.addressMappers[0](@[ma("/ip4/192.168.1.10/tcp/4242")])
+    discard await resolveBound(switch, @[ma("/ip4/192.168.1.10/tcp/4242")])
     await switch.stop()
 
     check Port(5555) in mock.unmappedPorts()
@@ -312,7 +336,7 @@ suite "NATService":
       await switch.stop()
 
     let priv = @[ma("/ip4/192.168.1.10/tcp/4242")]
-    let res = await switch.peerInfo.addressMappers[0](priv)
+    let res = await resolveBound(switch, priv)
     # No successful mapping → addressMapper falls back to listenAddrs unchanged.
     check res == priv
     check mock.countCalls(mckMap) == 1
@@ -328,7 +352,7 @@ suite "NATService":
     defer:
       await switch.stop()
 
-    let res = await switch.peerInfo.addressMappers[0](@[ma("/ip6/fc00::1/tcp/4242")])
+    let res = await resolveBound(switch, @[ma("/ip6/fc00::1/tcp/4242")])
     check res == @[ma("/ip6/fc00::1/tcp/4242")] # fall-through, no map()
     check mock.countCalls(mckMap) == 0
 
@@ -347,7 +371,7 @@ suite "NATService":
       nat.autonatV2Service.isNone()
       not dcutrMounted(switch)
       # AutonatService registers exactly one reachability addressMapper.
-      switch.peerInfo.addressMappers.len == 1
+      switch.addressManager.mapperSources().len == 1
       nat.networkReachability == NetworkReachability.Unknown
 
   asyncTest "autonat v2 spins up the AutonatV2 service":
@@ -536,7 +560,7 @@ suite "NATService":
     let nat = findNatService(switch)
     check:
       nat.autonatV2Service.isNone()
-      switch.peerInfo.addressMappers.len == 1
+      switch.addressManager.mapperSources().len == 1
 
   asyncTest "stop resets networkReachability to Unknown":
     let switch = makeSwitch(autonatConfig(AutonatV1), @[TcpAutoAddress])
@@ -685,13 +709,13 @@ suite "NATService (setupMappings)":
       cfg = upnpConfig()
       switch = makeSwitch(cfg, @[TcpAutoAddress], factory)
 
-    switch.peerInfo.announcedAddrs = @[userAddr]
+    switch.addressManager.setAnnouncedAddrs(@[userAddr])
 
     await switch.start()
     defer:
       await switch.stop()
 
-    check switch.peerInfo.announcedAddrs == @[userAddr]
+    check switch.addressManager.announcedAddrs == @[userAddr]
     # expandAddrs uses announcedAddrs directly when set, bypassing the
     # addressMapper chain — so the mapper should never have been consulted.
     check mapper.mapCalls.len == 0
