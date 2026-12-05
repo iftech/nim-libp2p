@@ -313,3 +313,51 @@ jobs:
 
       - name: Run Rust and Nim together
         run: python3 interop/waggle/run.py
+
+  run-noise-pq-interop:
+    name: Run NoiseHFS interoperability tests
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    env:
+      NIM_VERSION: 2.2.14
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Nim
+        uses: "./.github/actions/install_nim"
+        with:
+          os: linux
+          cpu: amd64
+          shell: bash
+          nim_ref: v${{ env.NIM_VERSION }}
+
+      - name: Build the Nim listener and dialer
+        run: |
+          nimble --noLockfile --requires:"nim == $NIM_VERSION" --resolver:minver -l setup -y
+          cd interop/noise-pq
+          nim c -d:release --outdir:. interop_listen.nim
+          nim c -d:release --outdir:. interop_dial.nim
+
+      - name: Run the Nim dialer against the Nim listener
+        working-directory: interop/noise-pq
+        run: |
+          ./interop_listen > listen.log &
+          listener=$!
+          # The listener prints READY once it accepts connections. If it
+          # exits before that, fail instead of dialing.
+          until grep -q '^READY ' listen.log; do
+            if ! kill -0 "$listener" 2>/dev/null; then
+              cat listen.log
+              exit 1
+            fi
+            sleep 0.2
+          done
+          dialer_status=0
+          ./interop_dial || dialer_status=$?
+          listener_status=0
+          wait "$listener" || listener_status=$?
+          cat listen.log
+          echo "dialer exit code: $dialer_status, listener exit code: $listener_status"
+          [ "$dialer_status" -eq 0 ] && [ "$listener_status" -eq 0 ]
