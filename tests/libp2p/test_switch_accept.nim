@@ -65,9 +65,9 @@ method stop(p: SlowStopProtocol) {.async: (raises: []).} =
 
 proc newSlowStopProtocol(): SlowStopProtocol =
   let protocol = SlowStopProtocol(stopping: newAsyncEvent(), release: newAsyncEvent())
-  protocol.codec = "/test/slow-stop/1.0.0"
+  protocol.codec = ProtoCodec("/test/slow-stop/1.0.0")
   protocol.handler = proc(
-      stream: Stream, proto: string
+      stream: Stream, proto: ProtoCodec
   ) {.async: (raises: [CancelledError]).} =
     await stream.close()
   protocol

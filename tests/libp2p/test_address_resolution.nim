@@ -446,9 +446,9 @@ suite "Explicit address resolution":
   asyncTest "protocol startup sees the final initial publication":
     let switch = makeStandardSwitch(ma("/memorytransport/*"))
     let protocol = AddressConsumerProtocol(peerInfo: switch.peerInfo)
-    protocol.codec = "/test/address-consumer/1.0.0"
+    protocol.codec = ProtoCodec("/test/address-consumer/1.0.0")
     protocol.handler = proc(
-        stream: Stream, proto: string
+        stream: Stream, proto: ProtoCodec
     ) {.async: (raises: [CancelledError]).} =
       discard
 

@@ -29,6 +29,7 @@
 {.push raises: [].}
 
 import chronos, results, chronicles
+import ../../protocodec
 import nimcrypto/utils
 import ../../stream/connection
 import ../../peerid
@@ -44,7 +45,7 @@ logScope:
 const
   # Working identifier for this profile; not yet IANA/libp2p-specs
   # registered. See NOISE_HFS_SPEC.md for the standardization status.
-  NoiseHFSCodec* = "/noise-mlkem768-hfs/0.2.0"
+  NoiseHFSCodec* = ProtoCodec("/noise-mlkem768-hfs/0.2.0") ## Protocol id of Noise XXhfs.
 
   ProtocolXXHFSName* = "Noise_XXhfs_25519+MLKEM768_ChaChaPoly_SHA256"
 
@@ -67,7 +68,7 @@ type
     localPublicKey: seq[byte]
     noiseKeys: noisecommon.KeyPair
     commonPrologue: seq[byte]
-    muxers: seq[string]
+    muxers: seq[ProtoCodec]
 
   NoiseHFSHandshakeError* = object of NoiseHandshakeError
     ## A malformed XXhfs handshake message. Failures of the peer
@@ -254,7 +255,7 @@ method handshake*(
   return secure
 
 proc newNoiseHFS(
-    rng: Rng, privateKey: PrivateKey, commonPrologue: seq[byte], muxers: seq[string]
+    rng: Rng, privateKey: PrivateKey, commonPrologue: seq[byte], muxers: seq[ProtoCodec]
 ): NoiseHFS =
   # Not generic on purpose: `Secure.new` logs through Chronicles, and
   # instantiating it from the generic `new` below would resolve the log
@@ -279,6 +280,6 @@ proc new*(
     rng: Rng,
     privateKey: PrivateKey,
     commonPrologue: seq[byte] = @[],
-    muxers: seq[string] = @[],
+    muxers: seq[ProtoCodec] = @[],
 ): T =
   newNoiseHFS(rng, privateKey, commonPrologue, muxers)
