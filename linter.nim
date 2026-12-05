@@ -76,7 +76,16 @@ runLint:
       settings:
         ignoredTypes =
           @["Duration", "MultiAddress", "IpAddress", "GroupId", "RateLimit"]
+
   step "PeerId.random usage":
     ignoredPatterns = ["./libp2p/**/*"]
     semCheck peerIdRandom:
       severity = error
+
+  step "Forbidden patterns in tests":
+    ignoredPatterns = ["./libp2p/**/*", "./examples/**/*", "./linter.nim"]
+    check patterns:
+      severity = error
+      settings:
+        forbidden = [r"\bcheck\s+false\b", r"\bcheck\(false\)"]
+        findingMsg = "Use `raiseAssert \"msg\"` instead of $forbiddenMatch"
