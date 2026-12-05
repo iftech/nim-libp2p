@@ -23,7 +23,7 @@ import
   ../../../utils/future,
   ../../../signed_envelope
 
-# TODO:
+# TODO iftech/nim-libp2p#3616
 # * Eventually replace std/times by chronos/timer. Currently chronos/timer
 #   doesn't offer the possibility to get a datetime in UNIX UTC
 # * Eventually add an access control list in the handleReserve, handleConnect
