@@ -25,7 +25,7 @@ import
   ../../utils/[opt, shortlog, collections],
   ../../switch
 import
-  ./gossipsub/[types, scoring, behavior, preamblestore, extensions],
+  ./gossipsub/[types, scoring, behavior, preamblestore, extensions, rpclimits],
   ../../utils/heartbeat,
   ../../utils/future
 
@@ -528,13 +528,19 @@ proc handleControl(g: GossipSub, peer: PubSubPeer, control: ControlMessage) =
 
     # should we send preamble here? (Not in specs so far)
     # So receiver will send IMReciving only for preambles received from mesh members
-    g.extensionsState.preambleBroadcast(
-      RPCMsg.withPreamble(messages, msgIDs), @[peer.peerId]
-    )
+    const maxPreambles = (MaxNonMessageFieldsPerRpc - 1) div 4
+      # one extension field, then one wrapper and three fields per preamble
+    for (msgs, ids) in zip(
+      messages.toChunks(maxPreambles), msgIDs.toChunks(maxPreambles)
+    ):
+      g.extensionsState.preambleBroadcast(
+        RPCMsg.withPreamble(msgs, ids), @[peer.peerId]
+      )
 
     # iwant replies have lower priority
     trace "sending iwant reply messages", peer
-    g.sendResponse(peer, RPCMsg.withMessages(messages), MessagePriority.Low)
+    for chunk in messages.toChunks(MaxMessagesPerRpc):
+      g.sendResponse(peer, RPCMsg.withMessages(chunk), MessagePriority.Low)
 
 proc sendIDontWant(
     g: GossipSub,
@@ -933,6 +939,31 @@ method rpcHandler*(
     if not g.extensionsState.negotiationPending(peer.peerId):
       return
 
+  # Decoding and handling work grows with the number of fields in the RPC,
+  # not with its size, so bound the fields before decoding
+  case checkRpcLimits(data)
+  of rpcWithinLimits:
+    discard
+  of rpcOverLimits:
+    # Dropped whole and not penalized, as other implementations do: an honest
+    # peer may batch more messages into one RPC than we accept
+    if graylisted:
+      return
+    trace "PubSub RPC dropped, over the per-RPC limits",
+      peerId = peer.peerId,
+      messageSize = msgSize,
+      maxMessages = MaxMessagesPerRpc,
+      maxFields = MaxFieldsPerRpc
+    await rateLimit(g, peer, msgSize)
+    return
+  of rpcMalformed:
+    if graylisted:
+      return
+    trace "PubSub RPC malformed", peerId = peer.peerId, messageSize = msgSize
+    await rateLimit(g, peer, msgSize)
+    peer.behaviourPenalty += 0.1
+    raise newException(PeerMessageDecodeError, "Peer msg couldn't be decoded")
+
   var rpcMsg = RPCMsg.decode(move(data)).valueOr:
     if graylisted:
       return
@@ -1026,7 +1057,8 @@ proc makePeersForPublishDefault(
       if g.parameters.bandwidthEstimatebps > 0:
         let
           bandwidth = (g.parameters.bandwidthEstimatebps) div 8 div 1000
-            # Divisions are to convert it to Bytes per ms TODO #3582: use measured bandwidth
+            # Convert bits per second to bytes per millisecond.
+            # TODO:3582 Use measured bandwidth when available.
           msToTransmit = max(dataLen div bandwidth, 1)
         max(
           g.parameters.heartbeatInterval.milliseconds div msToTransmit,

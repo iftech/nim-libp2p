@@ -871,9 +871,20 @@ proc onHeartbeat(g: GossipSub) =
 
   for peer, control in g.makeGossipControlMessages():
     # only ihave from here
+    var
+      batch = ControlMessage()
+      fields = 1 # control wrapper
     for ihave in control.ihave:
       libp2p_pubsub_broadcast_ihave.inc(labelValues = [g.topicLabel(ihave.topicID)])
-    g.sendResponse(peer, RPCMsg.withControl(control), MessagePriority.High)
+      let ihaveFields = 2 + ihave.messageIDs.len # wrapper, topic and IDs
+      if fields + ihaveFields > MaxNonMessageFieldsPerRpc:
+        g.sendResponse(peer, RPCMsg.withControl(batch), MessagePriority.High)
+        batch = ControlMessage()
+        fields = 1
+      batch.ihave.add(ihave)
+      fields += ihaveFields
+    if batch.ihave.len > 0:
+      g.sendResponse(peer, RPCMsg.withControl(batch), MessagePriority.High)
 
   g.mcache.shift() # shift the cache
 

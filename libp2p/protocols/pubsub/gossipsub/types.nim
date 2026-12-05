@@ -54,6 +54,10 @@ const
   IHaveMaxLength* = 5000
   IDontWantMaxCount* = 1000
     # maximum number of IDontWant messages in one slot of the history
+  MaxMessagesPerRpc* = 5000 # published messages; checked before decoding
+  MaxFieldsPerMessage* = 64 # counts duplicate fields on the wire
+  MaxNonMessageFieldsPerRpc* = 8192 # allows an IHAVE with 5000 IDs
+  MaxFieldsPerRpc* = 65536 # includes nested fields
   MaxOpportunisticGraftPeers* = 2
   IWantHistoryLen* = 3 # number of heartbeats that an IWANT request stays in flight
   DefaultMaxIWantsPerMessage* = 2
