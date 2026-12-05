@@ -82,10 +82,10 @@ runLint:
     semCheck peerIdRandom:
       severity = error
 
-  step "Avoid `check false`":
-    ignoredPatterns = ["./linter.nim"]
+  step "Forbidden patterns in tests":
+    ignoredPatterns = ["./libp2p/**/*", "./examples/**/*", "./linter.nim"]
     check patterns:
       severity = error
       settings:
         forbidden = [r"\bcheck\s+false\b", r"\bcheck\(false\)"]
-        findingMsg = "Use `raiseAssert \"msg\"` instead"
+        findingMsg = "Use `raiseAssert \"msg\"` instead of $forbiddenMatch"
