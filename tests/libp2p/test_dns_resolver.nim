@@ -68,8 +68,31 @@ type TcpReply = enum
   Timeout
   Cancel
 
+proc createDnsServers(
+    callback: DatagramCallback
+): Future[tuple[tcp: StreamServer, udp: DatagramTransport]] {.async.} =
+  # TCP and UDP choose ephemeral ports independently. Retry if the UDP port
+  # happens to be unavailable for TCP (including on Windows).
+  var failures: seq[string]
+  for attempt in 1 .. 10:
+    var udp: DatagramTransport
+    try:
+      udp = newDatagramTransport(callback, local = initTAddress("127.0.0.1:0"))
+    except TransportOsError as e:
+      failures.add("attempt " & $attempt & " (UDP 127.0.0.1:0): " & e.msg)
+      continue
+    try:
+      let tcp = createStreamServer(udp.localAddress)
+      return (tcp, udp)
+    except TransportOsError as e:
+      failures.add("attempt " & $attempt & " (TCP " & $udp.localAddress & "): " & e.msg)
+      await udp.closeWait()
+  raise newException(
+    TransportOsError,
+    "DNS fixture socket creation failed after all attempts: " & failures.join("; "),
+  )
+
 proc checkTcpFallback(reply: TcpReply, rejectEdns = false) {.async.} =
-  let tcp = createStreamServer(initTAddress("127.0.0.1:0"))
   var udpQuery: seq[byte]
   proc answerTruncated(
       transport: DatagramTransport, address: TransportAddress
@@ -92,14 +115,17 @@ proc checkTcpFallback(reply: TcpReply, rejectEdns = false) {.async.} =
     except CancelledError, TransportError, ValueError:
       raiseAssert "Unexpected DNS fixture error: " & getCurrentExceptionMsg()
 
-  let udp = newDatagramTransport(answerTruncated, local = tcp.local)
+  let (tcp, udp) = await createDnsServers(answerTruncated)
   let resolver = DnsResolver.new(@[udp.localAddress], rng())
   let resolution = resolver.resolveTxt("_dnsaddr.example.test")
   var client: StreamTransport
+  var stage = "accepting TCP connection"
   try:
     client = await tcp.accept()
+    stage = "reading TCP query length"
     let size = await client.readSize()
     var query = newSeq[byte](size)
+    stage = "reading TCP query"
     await client.readExactly(addr query[0], query.len)
     check query == udpQuery
     if rejectEdns:
@@ -107,6 +133,7 @@ proc checkTcpFallback(reply: TcpReply, rejectEdns = false) {.async.} =
 
     var response = txtResponse(query, 10)
     check response.len > DnsUdpPayloadSize
+    stage = "sending TCP response or awaiting resolution (reply=" & $reply & ")"
     case reply
     of Complete:
       # Split both the prefix and payload to exercise stream framing.
@@ -143,6 +170,11 @@ proc checkTcpFallback(reply: TcpReply, rejectEdns = false) {.async.} =
       var data: array[1, byte]
       expect TransportIncompleteError:
         await client.readExactly(addr data[0], 1)
+  except TransportOsError as e:
+    e.msg =
+      "DNS fixture failed while " & stage & " (server=" & $tcp.local & ", reply=" &
+      $reply & ", rejectEdns=" & $rejectEdns & "): " & e.msg
+    raise e
   finally:
     await resolution.cancelAndWait()
     if not client.isNil:

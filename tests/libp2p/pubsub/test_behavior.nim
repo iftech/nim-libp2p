@@ -149,8 +149,8 @@ suite "GossipSub Behavior":
 
     # And some peers have signed peer records in the SPRBook
     let
-      mockPrivKey0 = PrivateKey.random(ECDSA, rng()).tryGet()
-      mockPrivKey2 = PrivateKey.random(ECDSA, rng()).tryGet()
+      mockPrivKey0 = PrivateKey.random()
+      mockPrivKey2 = PrivateKey.random()
       peerRecord0 = PeerRecord.init(peers[0].peerId, @[TcpAutoAddress], 1)
       peerRecord2 = PeerRecord.init(peers[2].peerId, @[TcpAutoAddress], 1)
       mockRecord0 = SignedPeerRecord.init(mockPrivKey0, peerRecord0).tryGet()

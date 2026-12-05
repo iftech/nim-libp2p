@@ -291,15 +291,15 @@
       }
     },
     "boringssl": {
-      "version": "0.0.14",
-      "vcsRevision": "a57b97f5ba45353a1a38c81b4f5e6f537469a63e",
+      "version": "0.0.17",
+      "vcsRevision": "f01306e54d9cc6d5c61c937a58bc804a762e1571",
       "url": "https://github.com/vacp2p/nim-boringssl",
       "downloadMethod": "git",
       "dependencies": [
         "nim"
       ],
       "checksums": {
-        "sha1": "a3e25afd96fc983d7d6eef29a319c35bf540c182"
+        "sha1": "f97386b229b0dec8df2913f75143e49f90bebd00"
       }
     },
     "lsquic": {

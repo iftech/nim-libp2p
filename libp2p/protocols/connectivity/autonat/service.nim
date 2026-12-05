@@ -159,13 +159,21 @@ proc askPeer(
     except CatchableError as error:
       trace "dialMe unexpected error", err = error.msg
       Unknown
+  if switch.isStopping():
+    return ans
   let hasReachabilityOrConfidenceChanged = await self.handleAnswer(ans)
+  if hasReachabilityOrConfidenceChanged:
+    # Invalidate before observers can suspend, so an in-flight mapper cannot
+    # publish the old state. Refresh after notification so observers can update
+    # services such as AutoRelay first.
+    switch.addressManager.invalidate()
   # A probe cancelled mid-notify leaves the flag set, so the next answer re-notifies.
   if hasReachabilityOrConfidenceChanged or self.notifyPending:
     self.notifyPending = true
     await self.reachabilityObservers.notify(self.networkReachability, self.confidence)
     self.notifyPending = false
-  await switch.peerInfo.update()
+  if hasReachabilityOrConfidenceChanged:
+    await switch.refreshAddresses()
   return ans
 
 proc askConnectedPeers(
@@ -257,7 +265,7 @@ method start*(
 
   if self.enableAddressMapper:
     switch.addressManager.addMapper(self.addressMapper, AddrSource.Autonat)
-    await switch.peerInfo.update()
+    await switch.refreshAddresses()
 
   self.scheduleInterval.ifValue(interval):
     if self.scheduleHandle.isNil:
@@ -284,7 +292,8 @@ method stop*(
   self.networkReachability = Unknown
   self.confidence = Opt.none(float)
   self.reachabilityObservers.reset()
-  await switch.peerInfo.update()
+  switch.addressManager.invalidate()
+  await switch.refreshAddresses()
 
 proc statusAndConfidenceHandler*(
     self: AutonatService, handler: StatusAndConfidenceHandler

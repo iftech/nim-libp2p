@@ -163,7 +163,7 @@ suite "Service Discovery Component - Advertise Discover":
     let service = makeServiceInfo("service")
     let serviceId = service.id.hashServiceId()
 
-    let key = PrivateKey.random(rng()).get()
+    let key = PrivateKey.random()
     let seqNo = 1234'u64
     let ad1 = makeAdvertisement(
       serviceId = service.id,

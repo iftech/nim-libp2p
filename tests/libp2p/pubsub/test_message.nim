@@ -45,7 +45,7 @@ suite "Message":
   test "signature":
     var seqno = 11'u64
     let
-      peer = PeerInfo.new(PrivateKey.random(ECDSA, rng()).get())
+      peer = PeerInfo.new(PrivateKey.random())
       msg = Message.init(Opt.some(peer), @[], topic, Opt.some(seqno), sign = true)
 
     check verify(msg)
@@ -53,7 +53,7 @@ suite "Message":
   test "signature with missing key":
     let
       seqno = 11'u64
-      seckey = PrivateKey.random(Ed25519, rng()).get()
+      seckey = PrivateKey.random(Ed25519)
       peer = PeerInfo.new(seckey)
     check peer.peerId.hasPublicKey() == true
     var msg = Message.init(Opt.some(peer), @[], topic, Opt.some(seqno), sign = true)
@@ -64,7 +64,7 @@ suite "Message":
   test "signature rejects padded inline PeerId":
     let
       seqno = 11'u64
-      seckey = PrivateKey.random(Ed25519, rng()).get()
+      seckey = PrivateKey.random(Ed25519)
       peer = PeerInfo.new(seckey)
     var msg = Message.init(Opt.some(peer), @[], topic, Opt.some(seqno), sign = true)
     msg.fromPeer.data.add(0'u8)
@@ -76,7 +76,7 @@ suite "Message":
   test "signature without inlined pubkey in peerId":
     let
       seqno = 11'u64
-      peer = PeerInfo.new(PrivateKey.random(RSA, rng()).get())
+      peer = PeerInfo.new(PrivateKey.random(RSA))
     var msg = Message.init(Opt.some(peer), @[], topic, Opt.some(seqno), sign = true)
     msg.key = @[]
     # shouldn't work since there's no key field
@@ -323,7 +323,7 @@ suite "Message":
     check decoded.testExtension.isNone()
 
   test "anonymize Message - anonymize=true strips identity fields":
-    let peer = PeerInfo.new(PrivateKey.random(ECDSA, rng()).get())
+    let peer = PeerInfo.new(PrivateKey.random(ECDSA))
     let msg =
       Message.init(Opt.some(peer), @[1'u8, 2, 3], topic, Opt.some(1'u64), sign = true)
     let anon = msg.anonymize(true)
@@ -336,7 +336,7 @@ suite "Message":
       anon.key.len == 0
 
   test "anonymize Message - anonymize=false returns message unchanged":
-    let peer = PeerInfo.new(PrivateKey.random(ECDSA, rng()).get())
+    let peer = PeerInfo.new(PrivateKey.random(ECDSA))
     let msg =
       Message.init(Opt.some(peer), @[1'u8, 2, 3], topic, Opt.some(1'u64), sign = true)
     let anon = msg.anonymize(false)
@@ -349,7 +349,7 @@ suite "Message":
       anon.topic == msg.topic
 
   test "anonymize RPCMsg - anonymize=true strips identity fields from all messages":
-    let peer = PeerInfo.new(PrivateKey.random(ECDSA, rng()).get())
+    let peer = PeerInfo.new(PrivateKey.random(ECDSA))
     let msg1 =
       Message.init(Opt.some(peer), @[1'u8], topic, Opt.some(1'u64), sign = true)
     let msg2 =
@@ -367,7 +367,7 @@ suite "Message":
       anon.messages[1].data == msg2.data
 
   test "anonymize RPCMsg - anonymize=false returns RPCMsg unchanged":
-    let peer = PeerInfo.new(PrivateKey.random(ECDSA, rng()).get())
+    let peer = PeerInfo.new(PrivateKey.random(ECDSA))
     let msg = Message.init(Opt.some(peer), @[1'u8], topic, Opt.some(1'u64), sign = true)
     let rpc = RPCMsg(messages: @[msg])
     let anon = rpc.anonymize(false)

@@ -286,6 +286,25 @@ suite "Protobuf serialization of types containing MultiAddress":
     check decoded.ma == base.ma
 
 suite "MultiAddress test suite":
+  test "Strip only a terminal peer ID from a multiaddress":
+    const peer = "QmcgpsyWgH8Y8ajJz1Cu72KnS5uo2Aa2LpzU7kinSupNKC"
+    let
+      direct = MultiAddress.init("/ip4/127.0.0.1/tcp/1234").get()
+      full = MultiAddress.init($direct & "/p2p/" & peer).get()
+      relay = MultiAddress.init($full & "/p2p-circuit").get()
+      relayFull = MultiAddress.init($relay & "/p2p/" & peer).get()
+      peerOnly = MultiAddress.init("/p2p/" & peer).get()
+      nonterminal = MultiAddress.init($full & "/tcp/5678").get()
+      empty = MultiAddress.init()
+    check:
+      full.stripPeerId() == direct
+      direct.stripPeerId() == direct
+      relayFull.stripPeerId() == relay
+      relay.stripPeerId() == relay
+      peerOnly.stripPeerId() == peerOnly
+      nonterminal.stripPeerId() == nonterminal
+      empty.stripPeerId() == empty
+
   test "go-multiaddr success test vectors":
     for item in SuccessVectors:
       var a = MultiAddress.init(item).get()
@@ -405,16 +424,14 @@ suite "MultiAddress test suite":
       MultiAddress.init(multiCodec("sctp"), -1).isErr()
 
   test "MultiAddress protoAddress(fixed) test":
-    var
-      address_v4: array[4, byte]
-      address_v6: array[16, byte]
     let
       onionMa = MultiAddress.init("/onion/timaq4ygg2iegci7:1234/http").get()
       onionPart = onionMa.getPart(multiCodec("onion")).get()
       onionArg = onionPart.protoAddress().get()
     check:
-      MultiAddress.init("/ip4/0.0.0.0").get().protoAddress().get() == address_v4
-      MultiAddress.init("/ip6/::0").get().protoAddress().get() == address_v6
+      MultiAddress.init("/ip4/0.0.0.0").get().protoAddress().get() == [0'u8, 0, 0, 0]
+      MultiAddress.init("/ip6/::0").get().protoAddress().get() ==
+        [0'u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
       $onionMa == "/onion/timaq4ygg2iegci7:1234/http"
       onionMa.protocols().get() == @[multiCodec("onion"), multiCodec("http")]
       len(onionMa).get() == 2
@@ -490,6 +507,13 @@ suite "MultiAddress test suite":
     for item in CrashesVectors:
       let res = MultiAddress.init(hexToSeqByte(item))
       check res.isErr()
+
+  test "protocol codes that do not fit in a 32-bit int are rejected":
+    check:
+      # code 2^31 + 4
+      MultiAddress.init(@[byte 0x84, 0x80, 0x80, 0x80, 0x08]).isErr()
+      # code 2^32 + 4, ip4 in the low 32 bits
+      MultiAddress.init(@[byte 0x84, 0x80, 0x80, 0x80, 0x10, 1, 2, 3, 4]).isErr()
 
   test "areAddrsConsistent":
     # same address should be consistent

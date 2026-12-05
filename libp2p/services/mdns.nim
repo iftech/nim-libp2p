@@ -148,7 +148,12 @@ proc announcement*(
   var ips: seq[string]
   var textBytes = 0
   var srvPort: uint16
-  for address in service.network.expandAddresses(peer.listenAddrs):
+  for address in service.network.expandAddresses(
+    if not service.owner.isNil() and service.owner.peerInfo == peer:
+      service.owner.addressManager.boundAddrs
+    else:
+      peer.addrs
+  ):
     if not suitable(address):
       continue
     let text = "dnsaddr=" & $address & "/p2p/" & $peer.peerId

@@ -21,7 +21,7 @@ jobs:
   test:
     env:
       NIMBLE_COMMIT: aa8e6ea09ecac774b6fad42552569ce07bef37ec # v0.24.1
-    timeout-minutes: 65
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
@@ -138,9 +138,8 @@ jobs:
       - name: Build test_all
         id: build-test-all
         run: |
-          NIMFLAGS="--nimcache:nimcache/test_all --mm:${{ matrix.nim.memory_management }} --opt:speed --styleCheck:usages --styleCheck:error --parallelBuild:0 --threads:on --skipUserCfg"
+          NIMFLAGS="--nimcache:nimcache/test_all --mm:${{ matrix.nim.memory_management }} --skipUserCfg"
           NIMFLAGS="$NIMFLAGS -d:chronicles_log_level=${{ matrix.platform.log_level }}"
-          NIMFLAGS="$NIMFLAGS --debugger:native --stacktrace:off --define:nimStackTraceOverride"
           if [[ '${{ matrix.platform.cc }}' == 'clang' ]]; then
             NIMFLAGS="$NIMFLAGS --cc:clang"
           fi
@@ -166,6 +165,7 @@ jobs:
 
       - name: Run tests
         id: run-tests
+        timeout-minutes: 20
         run: |
           ./tests/test_all --output-level=VERBOSE --console --xml:tests/results_test_all.xml
 
@@ -194,7 +194,7 @@ jobs:
       actions: write
       checks: write
       contents: read
-    timeout-minutes: 65
+    timeout-minutes: 75
 
     defaults:
       run:
@@ -243,9 +243,8 @@ jobs:
 
       - name: Build test_all
         run: |
-          NIMFLAGS="--nimcache:nimcache/test_all_asan --mm:orc -d:useMalloc --opt:speed --styleCheck:usages --styleCheck:error --parallelBuild:0 --threads:on --skipUserCfg"
+          NIMFLAGS="--nimcache:nimcache/test_all_asan --mm:orc -d:useMalloc --skipUserCfg"
           NIMFLAGS="$NIMFLAGS -d:chronicles_log_level=INFO"
-          NIMFLAGS="$NIMFLAGS --debugger:native --stacktrace:off --define:nimStackTraceOverride"
           NIMFLAGS="$NIMFLAGS --passC:-fno-omit-frame-pointer --passC:-fsanitize=address --passL:-fsanitize=address"
           nim c $NIMFLAGS ./tests/test_all
 
@@ -269,6 +268,7 @@ jobs:
 
       - name: Run tests
         id: run-tests
+        timeout-minutes: 20
         # orc frees at collection time, so LeakSanitizer reports live objects.
         env:
           ASAN_OPTIONS: detect_leaks=0

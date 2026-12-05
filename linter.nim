@@ -2,14 +2,21 @@
 # Copyright (c) Status Research & Development GmbH
 
 import lint
+import lint/checks
+
 import tools/chronicles_linter
 import tools/log_payload_linter
 import tools/forbidden_call_linter
+import tools/check_until_timeout_linter
+import tools/completed_cancel_linter
+import tools/peer_id_random_linter
+import tools/todo_linter
 import tools/code_style_linter
 
 runLint:
   sources = ["."]
-  ignoredPatterns = ["**/nimbledeps/**", "**/nimcache*/**", "./build/**/*"]
+  ignoredPatterns =
+    ["**/nimbledeps/**/*", "**/nimcache*/**", "./build/**/*", "./nim_runtime/**/*"]
 
   step "Check chronicles messages":
     check messageEndsWithPunctuation:
@@ -45,16 +52,40 @@ runLint:
       settings:
         minArgs = 1
         literalOnly = true
+  step "Check polling assertions":
+    check checkUntilTimeout:
+      severity = hint
+
+  step "Check future cancellation":
+    check completedCancel:
+      severity = hint
+
+  step "Check license headers":
+    ignoredPatterns = ["./examples/**/*"]
+    check header:
+      severity = error
+      settings:
+        header = """# SPDX-License-Identifier: Apache-2.0 OR MIT
+# Copyright (c) Status Research & Development GmbH
+"""
+        findingMsg = "missing or incorrect license header"
+
+  step "Check TODO issue references":
+    check todoWithIssue:
+      severity = error
 
   step "Check code style":
     ignoredPatterns = ["./tools/**/*"]
     check implicitResult:
       severity = hint
 
-  step "Semantic checks":
-    ignoredPatterns = ["./**/*"]
+  step "Unbounded log payloads":
     semCheck boundedLogPayloads:
       severity = error
       settings:
         ignoredTypes =
           @["Duration", "MultiAddress", "IpAddress", "GroupId", "RateLimit"]
+  step "PeerId.random usage":
+    ignoredPatterns = ["./libp2p/**/*"]
+    semCheck peerIdRandom:
+      severity = error

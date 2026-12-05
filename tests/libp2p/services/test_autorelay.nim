@@ -122,25 +122,25 @@ suite "Autorelay":
 
     manager.add(directIp6, AddrSource.Upnp)
     manager.update(directIp6, AddrState.Confirmed)
-    await switchClient.peerInfo.update()
+    await switchClient.refreshAddresses()
     for relayMA in relayMAs:
       check relayMA in switchClient.peerInfo.addrs
 
     # a confirmed private address proves only LAN reachability: the relay stays
     manager.add(directPrivate, AddrSource.Upnp)
     manager.update(directPrivate, AddrState.Confirmed)
-    await switchClient.peerInfo.update()
+    await switchClient.refreshAddresses()
     for relayMA in relayMAs:
       check relayMA in switchClient.peerInfo.addrs
 
     manager.add(directIp4, AddrSource.Upnp)
     manager.update(directIp4, AddrState.Confirmed)
-    await switchClient.peerInfo.update()
+    await switchClient.refreshAddresses()
     for relayMA in relayMAs:
       check relayMA notin switchClient.peerInfo.addrs
 
     manager.update(directIp4, AddrState.Unreachable)
-    await switchClient.peerInfo.update()
+    await switchClient.refreshAddresses()
     for relayMA in relayMAs:
       check relayMA in switchClient.peerInfo.addrs
 
@@ -173,12 +173,12 @@ suite "Autorelay":
       relayMAs.allIt(it in switchClient.peerInfo.addrs)
 
     manager.update(directAddr, AddrState.Confirmed)
-    await switchClient.peerInfo.update()
+    await switchClient.refreshAddresses()
     check relayMAs.allIt(it notin switchClient.peerInfo.addrs)
 
     # the candidate stays confirmed until this pass ends, so AutoRelay reads the pass
     mappingAvailable = false
-    await switchClient.peerInfo.update()
+    await switchClient.refreshAddresses()
     check relayMAs.allIt(it in switchClient.peerInfo.addrs)
 
   asyncTest "stopping cancels an in-flight reservation":
@@ -265,7 +265,7 @@ suite "Autorelay":
     await switchRelay.stop()
     checkUntilTimeout:
       autorelay.getAddresses().len == 0
-    check relayMAs.allIt(it notin switchClient.peerInfo.addrs)
+      relayMAs.allIt(it notin switchClient.peerInfo.addrs)
 
   asyncTest "Three relays connections":
     type RelayReservationState = enum

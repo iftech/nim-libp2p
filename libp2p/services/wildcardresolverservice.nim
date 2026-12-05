@@ -26,7 +26,7 @@ method start*(
     self: WildcardAddressResolverService, switch: Switch
 ) {.async: (raises: [CancelledError, LPError]).} =
   switch.addressManager.networkInterfaceProvider = self.networkInterfaceProvider
-  await switch.peerInfo.update()
+  await switch.refreshAddresses()
   info "Wildcard address resolver service started"
 
 method stop*(
@@ -34,4 +34,4 @@ method stop*(
 ) {.async: (raises: [CancelledError]).} =
   info "Stopping WildcardAddressResolverService"
   switch.addressManager.networkInterfaceProvider = nil
-  await switch.peerInfo.update()
+  await switch.refreshAddresses()

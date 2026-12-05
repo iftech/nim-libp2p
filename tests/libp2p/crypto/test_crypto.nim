@@ -349,6 +349,44 @@ proc testStretcher(s, e: int, cs: string, ds: string): bool =
   allMatch
 
 suite "Key interface test suite":
+  test "Explicit key copies preserve independent key material":
+    for scheme in PKScheme:
+      let privateKey = PrivateKey.random(scheme, rng(), 2048).get()
+      let publicKey = privateKey.getPublicKey().get()
+      let privateBytes = privateKey.getBytes().get()
+      let publicBytes = publicKey.getBytes().get()
+      var privateCopy = privateKey.copy().get()
+      var publicCopy = publicKey.copy().get()
+      check:
+        privateCopy.getBytes().get() == privateBytes
+        publicCopy.getBytes().get() == publicBytes
+      case scheme
+      of RSA:
+        privateCopy.rsakey.seck.p[] = privateCopy.rsakey.seck.p[] xor 1
+        publicCopy.rsakey.key.n[] = publicCopy.rsakey.key.n[] xor 1
+        check:
+          privateCopy.getBytes().get() != privateBytes
+          publicCopy.getBytes().get() != publicBytes
+      of ECDSA:
+        privateCopy.eckey.buffer[0] = privateCopy.eckey.buffer[0] xor 1
+        publicCopy.eckey.buffer[0] = publicCopy.eckey.buffer[0] xor 1
+      of Ed25519:
+        privateCopy.edkey.data[0] = privateCopy.edkey.data[0] xor 1
+        publicCopy.edkey.data[0] = publicCopy.edkey.data[0] xor 1
+      of Secp256k1:
+        privateCopy.skkey = default(typeof(privateCopy.skkey))
+        publicCopy.skkey = default(typeof(publicCopy.skkey))
+      check:
+        privateKey.getBytes().get() == privateBytes
+        publicKey.getBytes().get() == publicBytes
+
+  test "Copy returns errors for missing keys":
+    check:
+      PrivateKey(scheme: RSA).copy().isErr
+      PublicKey(scheme: RSA).copy().isErr
+      PrivateKey(scheme: ECDSA).copy().isErr
+      PublicKey(scheme: ECDSA).copy().isErr
+
   test "Go test vectors":
     for i in 0 ..< len(PrivateKeys):
       var seckey =
