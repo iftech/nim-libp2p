@@ -134,11 +134,6 @@ proc hashProtocol(name: string): MDigest[256] =
     h = sha256.digest(name)
   h
 
-proc dh*(priv: Curve25519Key, pub: Curve25519Key): Curve25519Key =
-  var key = pub
-  Curve25519.mul(key, priv)
-  key
-
 # Cipherstate
 
 proc hasKey(cs: CipherState): bool =
@@ -201,7 +196,17 @@ proc mixKey*(ss: var SymmetricState, ikm: ChaChaPolyKey) =
   sha256.hkdf(ss.ck, ikm, [], temp_keys)
   ss.ck = temp_keys[0]
   ss.cs = CipherState(k: temp_keys[1])
+  burnMem(temp_keys)
   trace "Noise handshake key mixed"
+
+proc mixKeyDh*(ss: var SymmetricState, priv: Curve25519Key, pub: Curve25519Key) =
+  ## `MixKey(DH(priv, pub))`. The X25519 output is computed in a local that
+  ## is wiped before returning. Returning it by value and passing it on
+  ## (`mixKey(dh(...))`) left it in a compiler temporary that nothing wiped.
+  var shared = pub
+  Curve25519.mul(shared, priv)
+  ss.mixKey(shared)
+  burnMem(shared)
 
 proc mixHash*(ss: var SymmetricState, data: openArray[byte]) =
   var ctx: sha256
