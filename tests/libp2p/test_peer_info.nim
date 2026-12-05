@@ -14,7 +14,7 @@ import ../tools/[unittest, crypto, multiaddress]
 
 suite "PeerInfo":
   test "Should init with private key":
-    let seckey = PrivateKey.random(ECDSA, rng()).get()
+    let seckey = PrivateKey.random()
     var peerInfo = PeerInfo.new(seckey)
     var peerId = PeerId.init(seckey).get()
 
@@ -22,7 +22,7 @@ suite "PeerInfo":
     check seckey.getPublicKey().get() == peerInfo.publicKey
 
   test "tryNew returns the peer info without raising":
-    let seckey = PrivateKey.random(Ed25519, rng()).get()
+    let seckey = PrivateKey.random()
     let peerInfo = PeerInfo.tryNew(seckey, protocols = ["/test/1.0.0"]).get()
 
     check:
@@ -36,7 +36,7 @@ suite "PeerInfo":
       ExpectedPayloadType = @[(byte) 0x03, (byte) 0x01]
 
     let
-      seckey = PrivateKey.random(rng()).tryGet()
+      seckey = PrivateKey.random()
       peerId = PeerId.init(seckey).get()
       multiAddresses = @[ma("/ip4/0.0.0.0/tcp/24"), ma("/ip4/0.0.0.0/tcp/25")]
       peerInfo = PeerInfo.new(seckey, multiAddresses)
@@ -64,7 +64,7 @@ suite "PeerInfo":
       rec.addresses[1].address == multiAddresses[1]
 
   test "Publication rejects stale and older address revisions":
-    let peerInfo = PeerInfo.new(PrivateKey.random(Ed25519, rng()).get())
+    let peerInfo = PeerInfo.new(PrivateKey.random())
     let first = @[ma("/ip4/1.2.3.4/tcp/1")]
     let second = @[ma("/ip4/5.6.7.8/tcp/2")]
     check peerInfo.publishAddresses(AddressResolution(revision: 2, addrs: first)).get()
@@ -87,7 +87,7 @@ suite "PeerInfo":
       peerInfo.signedPeerRecord == record
 
   test "Signing failure preserves the published address snapshot":
-    let peerInfo = PeerInfo.new(PrivateKey.random(Ed25519, rng()).get())
+    let peerInfo = PeerInfo.new(PrivateKey.random())
     let first = @[ma("/ip4/1.2.3.4/tcp/1")]
     let second = @[ma("/ip4/5.6.7.8/tcp/2")]
     check peerInfo.publishAddresses(AddressResolution(revision: 1, addrs: first)).get()
@@ -111,7 +111,7 @@ suite "PeerInfo":
       calls == 0
 
   test "Empty initial publication creates a signed record":
-    let peerInfo = PeerInfo.new(PrivateKey.random(Ed25519, rng()).get())
+    let peerInfo = PeerInfo.new(PrivateKey.random())
     check not peerInfo.publishAddresses(AddressResolution(revision: 1)).get()
     let rec = PeerRecord.decode(peerInfo.signedPeerRecord.envelope.payload()).get()
     check:
@@ -119,7 +119,7 @@ suite "PeerInfo":
       rec.addresses.len == 0
 
   test "Reordered addresses are published and signed in the new order":
-    let peerInfo = PeerInfo.new(PrivateKey.random(Ed25519, rng()).get())
+    let peerInfo = PeerInfo.new(PrivateKey.random())
     let first = ma("/ip4/1.2.3.4/tcp/1")
     let second = ma("/ip4/5.6.7.8/tcp/2")
     check peerInfo
@@ -148,7 +148,7 @@ suite "PeerInfo":
       calls == 1
 
   test "Changed publications advance the signed record sequence number":
-    let key = PrivateKey.random(Ed25519, rng()).get()
+    let key = PrivateKey.random()
     let peerInfo = PeerInfo.new(key)
     let first = @[ma("/ip4/1.2.3.4/tcp/1")]
     let second = @[ma("/ip4/5.6.7.8/tcp/2")]
@@ -172,7 +172,7 @@ suite "PeerInfo":
 
   test "Observers fire on notifyObservers":
     let
-      seckey = PrivateKey.random(ECDSA, rng()).get()
+      seckey = PrivateKey.random()
       multiAddresses = @[ma("/ip4/0.0.0.0/tcp/24")]
       peerInfo = PeerInfo.new(seckey, multiAddresses)
 
@@ -209,7 +209,7 @@ suite "PeerInfo":
 
   test "Observers fire only when published addresses change":
     let
-      seckey = PrivateKey.random(ECDSA, rng()).get()
+      seckey = PrivateKey.random()
       multiAddresses = @[ma("/ip4/0.0.0.0/tcp/24")]
       peerInfo = PeerInfo.new(seckey)
 

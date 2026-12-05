@@ -10,7 +10,7 @@ import ../tools/[unittest, crypto, multiaddress]
 suite "Routing record":
   test "Encode -> decode test":
     let
-      privKey = PrivateKey.random(rng()).tryGet()
+      privKey = PrivateKey.random()
       peerId = PeerId.init(privKey).tryGet()
       multiAddresses = @[ma("/ip4/0.0.0.0/tcp/24"), ma("/ip4/0.0.0.0/tcp/25")]
       routingRecord = PeerRecord.init(peerId, multiAddresses, 42)
@@ -43,7 +43,7 @@ suite "Routing record":
 suite "Signed Routing Record":
   test "Encode -> decode test":
     let
-      privKey = PrivateKey.random(rng()).tryGet()
+      privKey = PrivateKey.random()
       peerId = PeerId.init(privKey).tryGet()
       multiAddresses = @[ma("/ip4/0.0.0.0/tcp/24"), ma("/ip4/0.0.0.0/tcp/25")]
       routingRecord = SignedPeerRecord
@@ -62,8 +62,8 @@ suite "Signed Routing Record":
 
   test "Can't use mismatched public key":
     let
-      privKey = PrivateKey.random(rng()).tryGet()
-      privKey2 = PrivateKey.random(rng()).tryGet()
+      privKey = PrivateKey.random()
+      privKey2 = PrivateKey.random()
       peerId = PeerId.init(privKey).tryGet()
       multiAddresses = @[ma("/ip4/0.0.0.0/tcp/24"), ma("/ip4/0.0.0.0/tcp/25")]
       routingRecord = SignedPeerRecord
@@ -76,7 +76,7 @@ suite "Signed Routing Record":
 
   test "Decode fails if some addresses are invalid":
     let
-      privKey = PrivateKey.random(rng()).tryGet()
+      privKey = PrivateKey.random()
       peerId = PeerId.init(privKey).tryGet()
       multiAddresses = @[MultiAddress(), ma("/ip4/0.0.0.0/tcp/25")]
       routingRecord = PeerRecord.init(peerId, multiAddresses, 42)
@@ -87,7 +87,7 @@ suite "Signed Routing Record":
 
   test "Decode doesn't fail if there are no addresses":
     let
-      privKey = PrivateKey.random(rng()).tryGet()
+      privKey = PrivateKey.random()
       peerId = PeerId.init(privKey).tryGet()
       multiAddresses = newSeq[MultiAddress]()
       routingRecord = PeerRecord.init(peerId, multiAddresses, 42)
@@ -99,7 +99,7 @@ suite "Signed Routing Record":
 
   test "Decode fails if all addresses are invalid":
     let
-      privKey = PrivateKey.random(rng()).tryGet()
+      privKey = PrivateKey.random()
       peerId = PeerId.init(privKey).tryGet()
       multiAddresses = @[MultiAddress(), MultiAddress()]
       routingRecord = PeerRecord.init(peerId, multiAddresses, 42)

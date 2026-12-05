@@ -42,7 +42,7 @@ suite "Representative secret key types are redacted":
       chroniclesFormatItIMPL(pair) == marker
 
   test "generic libp2p PrivateKey and composite KeyPair are redacted":
-    let priv = PrivateKey.random(PKScheme.Ed25519, rng()).get()
+    let priv = PrivateKey.random()
     let pair = KeyPair.random(PKScheme.Ed25519, rng()).get()
     check:
       $priv == marker

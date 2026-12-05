@@ -40,7 +40,7 @@ proc makePeerInfo(
   manager.setListenAddrs(listenAddrs)
   manager.setAnnouncedAddrs(announcedAddrs)
   manager.setAddressPolicy(addressPolicy)
-  PeerInfo.new(PrivateKey.random(PKScheme.Ed25519, rng()).get())
+  PeerInfo.new(PrivateKey.random())
 
 proc resolveAndPublish(
     manager: AddressManager, peerInfo: PeerInfo

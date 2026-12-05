@@ -47,7 +47,7 @@ suite "Identify":
 
   test "makeIdentifyMsg sends at most the cap of addresses and protocols":
     for extra in [0, 1]:
-      let pi = PeerInfo.new(PrivateKey.random(ECDSA, rng()).get())
+      let pi = PeerInfo.new(PrivateKey.random())
       pi.addEntries(MaxIdentifyAddrs + extra, MaxIdentifyProtos + extra)
 
       let msg = makeIdentifyMsg(pi, Opt.none(MultiAddress), sign = false)
@@ -59,7 +59,7 @@ suite "Identify":
   test "makeIdentifyInfo caps protocols and drops an oversized peer record":
     for extra in [0, 1]:
       let
-        key = PrivateKey.random(ECDSA, rng()).get()
+        key = PrivateKey.random()
         pi = PeerInfo.new(key)
       pi.addEntries(MaxIdentifyAddrs + extra, MaxIdentifyProtos + extra)
       let record =
@@ -94,7 +94,7 @@ suite "Identify":
 
     asyncSetup:
       maddr = @[TcpWildcardAddress, TcpWildcardAddressIP6]
-      remoteSecKey = PrivateKey.random(ECDSA, rng()).get()
+      remoteSecKey = PrivateKey.random()
       remotePeerInfo =
         PeerInfo.new(remoteSecKey, maddr, ["/test/proto1/1.0.0", "/test/proto2/1.0.0"])
 
@@ -251,7 +251,7 @@ suite "Identify":
       conn = await transport2.dial(transport1.addrs[0])
 
       expect IdentityNoMatchError:
-        let pi2 = PeerInfo.new(PrivateKey.random(ECDSA, rng()).get())
+        let pi2 = PeerInfo.new(PrivateKey.random())
         discard await msDial.select(conn, IdentifyCodec)
         discard await identifyProto2.identify(conn, pi2.peerId)
 
@@ -407,7 +407,7 @@ suite "Identify":
           switch2.peerInfo.protocols
 
       let oldPeerId = switch2.peerInfo.peerId
-      let wrongPeerInfo = PeerInfo.new(PrivateKey.random(rng()).get())
+      let wrongPeerInfo = PeerInfo.new(PrivateKey.random())
       discard wrongPeerInfo.publishAddresses(AddressResolution(revision: 1)).get()
 
       await identifyPush2.push(wrongPeerInfo, stream)
@@ -483,7 +483,7 @@ suite "Identify":
       await noCancel stream.close()
 
     let
-      remoteInfo = PeerInfo.new(PrivateKey.random(PKScheme.Ed25519, rng()).get())
+      remoteInfo = PeerInfo.new(PrivateKey.random())
       peerStore = PeerStore.new(Identify.new(remoteInfo))
     let identifyFut = peerStore.identify(muxDialer, Direction.Out)
 
@@ -527,7 +527,7 @@ suite "Identify":
       await noCancel stream.close()
 
     let
-      localInfo = PeerInfo.new(PrivateKey.random(PKScheme.Ed25519, rng()).get())
+      localInfo = PeerInfo.new(PrivateKey.random())
       peerStore = PeerStore.new(Identify.new(localInfo))
       ms = MultistreamSelect.new()
 

@@ -169,9 +169,9 @@ suite "Circuit Relay V2":
   suite "Voucher":
     test "Reject signed vouchers with missing required fields":
       let
-        relayKey = PrivateKey.random(rng()).tryGet()
+        relayKey = PrivateKey.random()
         relayPeerId = PeerId.init(relayKey).tryGet()
-        reservingPeerId = PeerId.init(PrivateKey.random(rng()).tryGet()).tryGet()
+        reservingPeerId = PeerId.init(PrivateKey.random()).tryGet()
         expiration = 123'u64
 
       let valid = SignedVoucher

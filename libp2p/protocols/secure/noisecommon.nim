@@ -64,6 +64,10 @@ type
     remoteP2psecret: seq[byte]
     rs: Curve25519Key
 
+  RemoteIdentity* = object
+    peerId: PeerId
+    extensions: Opt[NoiseExtensionsMsg]
+
   NoiseExtensionsMsg* {.proto2.} = object
     streamMuxers* {.fieldNumber: 2.}: seq[string]
 
@@ -239,7 +243,9 @@ proc decryptAndHash*(
 ): seq[byte] {.raises: [NoiseDecryptTagError, NoiseNonceMaxError].} =
   # according to spec if key is empty leave plaintext
   let decrypted =
-    if ss.cs.hasKey and data.len > ChaChaPolyTag.len:
+    if ss.cs.hasKey:
+      if data.len < ChaChaPolyTag.len:
+        raise (ref NoiseDecryptTagError)(msg: "Noise ciphertext shorter than tag")
       ss.cs.decryptWithAd(ss.h.data, data)
     else:
       @data
@@ -406,70 +412,71 @@ proc encodeHandshakePayload*(
   )
   msg.encode()
 
+proc authenticateRemote*(
+    remotePayload: seq[byte],
+    remoteStatic: Curve25519Key,
+    expectedPeerId: Opt[PeerId],
+    initiator: bool,
+): RemoteIdentity {.raises: [NoiseHandshakeError].} =
+  var
+    remotePubKey: PublicKey
+    remoteSig: Signature
+
+  let remoteMsg =
+    NoiseHandshakePayloadMsg.decode(remotePayload).valueOrRaise(NoiseHandshakeError)
+
+  if remoteMsg.identityKey.isNone or remoteMsg.identitySig.isNone:
+    raise (ref NoiseHandshakeError)(msg: "NoiseHandshakePayloadMsg fields must be set")
+
+  if not remotePubKey.init(remoteMsg.identityKey.get()):
+    raise (ref NoiseHandshakeError)(
+      msg: "Failed to decode remote public key. (initiator: " & $initiator & ")"
+    )
+  if not remoteSig.init(remoteMsg.identitySig.get()):
+    raise (ref NoiseHandshakeError)(
+      msg: "Failed to decode remote signature. (initiator: " & $initiator & ")"
+    )
+
+  if not remoteSig.verify(PayloadString & remoteStatic.getBytes, remotePubKey):
+    raise (ref NoiseHandshakeError)(msg: "Noise handshake signature verify failed.")
+
+  let peerId = PeerId.init(remotePubKey).valueOr:
+    raise error.toException(NoiseHandshakeError, "Invalid remote peer id")
+
+  expectedPeerId.ifValue(targetPeerId):
+    if not targetPeerId.validate():
+      raise (ref NoiseHandshakeError)(msg: "Failed to validate expected peerId.")
+
+    if peerId != targetPeerId:
+      raise (ref NoiseHandshakeError)(
+        msg: "Noise handshake, peer id don't match! " & $peerId & " != " & $targetPeerId
+      )
+
+  RemoteIdentity(peerId: peerId, extensions: remoteMsg.extensions)
+
 proc newNoiseConnection*(
     conn: RawConn,
     handshakeRes: var HandshakeResult,
     initiator: bool,
     peerId: Opt[PeerId],
     muxers: seq[string],
+    authenticatedRemote: Opt[RemoteIdentity] = Opt.none(RemoteIdentity),
 ): NoiseConnection {.raises: [NoiseHandshakeError].} =
-  ## Authenticates the peer from its handshake payload and wraps `conn` in a
-  ## `NoiseConnection` keyed with the transport cipher states. `handshakeRes`
-  ## is wiped before returning, on every path.
+  ## Authenticates the payload unless an earlier handshake step already did so,
+  ## then builds the keyed connection. Cipher keys are wiped on every path.
   try:
-    var
-      remoteMsg: NoiseHandshakePayloadMsg
-      remotePubKey: PublicKey
-      remoteSig: Signature
-
-    remoteMsg = NoiseHandshakePayloadMsg
-      .decode(handshakeRes.remoteP2psecret)
-      .valueOrRaise(NoiseHandshakeError)
-
-    if remoteMsg.identityKey.isNone or remoteMsg.identitySig.isNone:
-      raise
-        newException(NoiseHandshakeError, "NoiseHandshakePayloadMsg fields must be set")
-
-    if not remotePubKey.init(remoteMsg.identityKey.get()):
-      raise (ref NoiseHandshakeError)(
-        msg: "Failed to decode remote public key. (initiator: " & $initiator & ")"
-      )
-    if not remoteSig.init(remoteMsg.identitySig.get()):
-      raise (ref NoiseHandshakeError)(
-        msg: "Failed to decode remote signature. (initiator: " & $initiator & ")"
-      )
-
-    let verifyPayload = PayloadString & handshakeRes.rs.getBytes
-    if not remoteSig.verify(verifyPayload, remotePubKey):
-      raise (ref NoiseHandshakeError)(msg: "Noise handshake signature verify failed.")
-    else:
-      trace "Remote Noise signature verified", conn
-
-    let pid = PeerId.init(remotePubKey).valueOr:
-      raise error.toException(NoiseHandshakeError, "Invalid remote peer id")
-
-    trace "Remote Noise peer identified", peerId = pid
-
-    peerId.ifValue(targetPid):
-      if not targetPid.validate():
-        raise (ref NoiseHandshakeError)(msg: "Failed to validate expected peerId.")
-
-      if pid != targetPid:
-        var failedKey: PublicKey
-        discard extractPublicKey(targetPid, failedKey)
-        trace "Noise handshake peer identity rejected",
-          initiator,
-          dealt_peer = conn,
-          dealt_key = $failedKey,
-          received_peer = $pid,
-          received_key = $remotePubKey
-        raise (ref NoiseHandshakeError)(
-          msg: "Noise handshake, peer id don't match! " & $pid & " != " & $targetPid
+    let remoteIdentity =
+      if authenticatedRemote.isSome:
+        authenticatedRemote.get()
+      else:
+        authenticateRemote(
+          handshakeRes.remoteP2psecret, handshakeRes.rs, peerId, initiator
         )
-    conn.peerId = pid
+
+    conn.peerId = remoteIdentity.peerId
 
     var tmp = NoiseConnection.new(conn, conn.peerId, conn.observedAddr, conn.localAddr)
-    remoteMsg.extensions.ifValue(extensions):
+    remoteIdentity.extensions.ifValue(extensions):
       if extensions.streamMuxers.len <= MaxEarlyMuxerProtocols:
         tmp.earlyMuxer = matchMuxers(muxers, extensions.streamMuxers, initiator)
     if initiator:
@@ -480,4 +487,5 @@ proc newNoiseConnection*(
       tmp.writeCs = handshakeRes.cs2
     tmp
   finally:
-    burnMem(handshakeRes)
+    burnMem(handshakeRes.cs1)
+    burnMem(handshakeRes.cs2)
