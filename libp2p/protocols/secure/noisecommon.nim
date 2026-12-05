@@ -171,23 +171,30 @@ proc encryptWithAd(
   trace "Noise frame encrypted", messageSize = buf.len, nonce = state.n - 1
   buf
 
-proc decryptWithAd(
-    state: var CipherState, ad, data: openArray[byte]
-): seq[byte] {.raises: [NoiseDecryptTagError, NoiseNonceMaxError].} =
-  var
-    tagIn = data.toOpenArray(data.len - ChaChaPolyTag.len, data.high).intoChaChaPolyTag
-    tagOut: ChaChaPolyTag
-    nonce: ChaChaPolyNonce
-    buf = data[0 .. (data.high - ChaChaPolyTag.len)]
+proc decryptInPlaceWithAd(
+    state: var CipherState, ad: openArray[byte], data: var seq[byte]
+) {.raises: [NoiseDecryptTagError, NoiseNonceMaxError].} =
+  ## Replaces the ciphertext frame in `data` with its plaintext.
+  let tag =
+    data.toOpenArray(len(data) - len(ChaChaPolyTag), data.high).intoChaChaPolyTag
+  var nonce: ChaChaPolyNonce
   nonce[4 ..< 12] = toBytesLE(state.n)
-  ChaChaPoly.decrypt(state.k, nonce, tagOut, buf, ad)
-  if tagIn != tagOut:
+
+  data.setLen(len(data) - len(ChaChaPolyTag))
+  if not ChaChaPoly.decrypt(state.k, nonce, tag, data, ad):
     debug "Noise frame authentication failed", messageSize = data.len
     raise (ref NoiseDecryptTagError)(msg: "decryptWithAd failed tag authentication.")
+
   inc state.n
   if state.n > NonceMax:
     raise (ref NoiseNonceMaxError)(msg: "Noise max nonce value reached")
   trace "Noise frame decrypted", messageSize = data.len
+
+proc decryptWithAd(
+    state: var CipherState, ad, data: openArray[byte]
+): seq[byte] {.raises: [NoiseDecryptTagError, NoiseNonceMaxError].} =
+  var buf = @data
+  state.decryptInPlaceWithAd(ad, buf)
   buf
 
 # Symmetricstate
@@ -300,14 +307,14 @@ method readMessage*(
     sconn: NoiseConnection
 ): Future[seq[byte]] {.async: (raises: [CancelledError, LPStreamError]).} =
   while true: # Discard 0-length payloads
-    let frame = await sconn.stream.readFrame()
+    var frame = await sconn.stream.readFrame()
     sconn.activity = true
     if frame.len > ChaChaPolyTag.len:
-      let res = sconn.readCs.decryptWithAd([], frame)
-      if res.len > 0:
+      sconn.readCs.decryptInPlaceWithAd([], frame)
+      if len(frame) > 0:
         when defined(libp2p_dump):
-          dumpMessage(sconn, FlowDirection.Incoming, res)
-        return res
+          dumpMessage(sconn, FlowDirection.Incoming, frame)
+        return frame
 
     when defined(libp2p_dump):
       dumpMessage(sconn, FlowDirection.Incoming, [])
