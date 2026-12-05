@@ -462,7 +462,9 @@ proc newNoiseConnection*(
       if authenticatedRemote.isSome:
         authenticatedRemote.get()
       else:
-        authenticateRemote(handshakeRes.remoteP2psecret, handshakeRes.rs, peerId, initiator)
+        authenticateRemote(
+          handshakeRes.remoteP2psecret, handshakeRes.rs, peerId, initiator
+        )
 
     conn.peerId = remoteIdentity.peerId
 

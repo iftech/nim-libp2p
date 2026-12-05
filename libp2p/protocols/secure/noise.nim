@@ -235,8 +235,9 @@ method handshake*(
   else:
     handshakeRes = await handshakeXXInbound(p, conn, payload)
 
-  let secure =
-    newNoiseConnection(conn, handshakeRes, initiator, peerId, p.muxers, authenticatedRemote)
+  let secure = newNoiseConnection(
+    conn, handshakeRes, initiator, peerId, p.muxers, authenticatedRemote
+  )
 
   trace "Noise handshake completed", initiator, peerId = secure.peerId
 

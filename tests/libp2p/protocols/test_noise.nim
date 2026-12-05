@@ -19,7 +19,8 @@ import
     protocols/secure/plaintext,
     protocols/secure/secure,
   ]
-import ../../tools/[bufferstream, unittest, crypto, futures, multiaddress, switch_builder]
+import
+  ../../tools/[bufferstream, unittest, crypto, futures, multiaddress, switch_builder]
 
 const TestCodec = "/test/proto/1.0.0"
 
