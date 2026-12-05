@@ -82,6 +82,16 @@ runLint:
     semCheck peerIdRandom:
       severity = error
 
+  step "Forbidden patterns accross project":
+    check patterns:
+      severity = error
+      settings:
+        forbidden = [r"\bsleepAsync\s+\S+\b", r"\bsleepAsync\(\S+\)"]
+    check patterns:
+      severity = error
+      settings:
+        forbidden = [r"\becho\s+\S+\b", r"\becho\(\S+\)"]
+
   step "Forbidden patterns in tests":
     ignoredPatterns = ["./libp2p/**/*", "./examples/**/*", "./linter.nim"]
     check patterns:
@@ -89,3 +99,11 @@ runLint:
       settings:
         forbidden = [r"\bcheck\s+false\b", r"\bcheck\(false\)"]
         findingMsg = "Use `raiseAssert \"msg\"` instead of $forbiddenMatch"
+    check patterns:
+      severity = error
+      settings:
+        forbidden = [r"\bwait\s+\S+\b", r"\bwait\(\S+\)"]
+    check patterns:
+      severity = error
+      settings:
+        forbidden = [r"\bwithTimeout\s+\S+\b", r"\bwithTimeout\(\S+\)"]
