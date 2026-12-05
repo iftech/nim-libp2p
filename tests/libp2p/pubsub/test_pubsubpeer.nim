@@ -316,11 +316,9 @@ suite "PubSubPeer send stream":
     checkUntilTimeout:
       dialer.attempts >= 1
     let before = dialer.attempts
-    let stopped = await peer.stopTasks().withTimeout(1.seconds)
+    await peer.stopTasks()
 
-    check:
-      stopped
-      dialer.attempts == before
+    check dialer.attempts == before
 
   asyncTest "a failed send stream open emits no StreamClosed":
     var closed = 0
@@ -472,7 +470,7 @@ suite "PubSubPeer send stream":
     await stableOpened
     await sleepAsync(peer.sendStreamRetryMaxDelay + 50.milliseconds)
     await stable.close()
-    await recoveredOpened.wait(200.milliseconds)
+    await recoveredOpened
     check attempts == 6
     check peer.connected
 

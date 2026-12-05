@@ -110,9 +110,9 @@ suite "Service Discovery Component - Error Handling":
     # msgType = 99 is outside the MessageType enum, so decodeEnum will reject it.
     let invalidMsg = @[8'u8, 99]
 
+    let reply = clientSwitch.sendRawMessage(registrarNode, invalidMsg)
     expect AsyncTimeoutError:
-      discard
-        await clientSwitch.sendRawMessage(registrarNode, invalidMsg).wait(2.seconds)
+      discard await reply.wait(2.seconds) #nolint
 
   asyncTest "REGISTER without register body returns Rejected":
     let registrarNode = setupServiceDiscoveryNode()

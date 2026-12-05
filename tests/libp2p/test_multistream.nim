@@ -384,7 +384,7 @@ suite "Multistream select":
     await connector(accepted = false)
     # check that the dialers aren't finished
     check:
-      (await dialers[0].withTimeout(10.milliseconds)) == false
+      (await dialers[0].withTimeout(10.milliseconds)) == false #nolint
 
     # unblock the dialers
     blocker.done()
@@ -927,7 +927,7 @@ suite "Multistream :: optimistic selection":
     let reading = selected.readLp(1024)
 
     # the responder never acknowledges
-    check await selected.close().withTimeout(5.seconds)
+    await selected.close()
     check:
       selected.wasResetLocally
       client.wasResetLocally

@@ -77,15 +77,17 @@ proc bench(stalled: bool) {.async.} =
   GC_fullCollect()
   let retained = getOccupiedMem() - before
   let drops = int(peer.slowPeerPenalty)
-  echo &"stalled={stalled} budget={queueBenchBytes} messages={queueBenchMessages} " &
+  let summary =
+    &"stalled={stalled} budget={queueBenchBytes} messages={queueBenchMessages} " &
     &"ns/send={elapsed * 1e9 / float(queueBenchMessages):.1f} " &
     &"heap_delta={retained} drops={drops}"
+  echo summary #nolint
   when declared(queuedBytes):
-    echo &"accounted_medium_bytes={peer.queuedBytes(Medium)}"
+    echo &"accounted_medium_bytes={peer.queuedBytes(Medium)}" #nolint
   await peer.stopTasks()
   await stream.close()
   GC_fullCollect()
-  echo &"heap_delta_after_cleanup={getOccupiedMem() - before}"
+  echo &"heap_delta_after_cleanup={getOccupiedMem() - before}" #nolint
 
 waitFor bench(false)
 waitFor bench(true)

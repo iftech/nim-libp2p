@@ -490,7 +490,6 @@ suite "Identify":
       peerStore = PeerStore.new(Identify.new(remoteInfo))
     let identifyFut = peerStore.identify(muxDialer, Direction.Out)
 
-    check await identifyFut.withTimeout(1.seconds)
     await identifyFut
 
     # Let the listener handler finish so the test cleans up deterministically.
@@ -552,14 +551,12 @@ suite "Identify":
       stream = await muxDialer.newStream()
       negotiateFut = dialer.negotiateStream(stream, @[IdentifyCodec])
 
-    check await negotiateFut.withTimeout(1.seconds)
     expect DialFailedError:
       discard await negotiateFut
 
     let
       budgetStream = await muxDialer.newStream()
       budgetFut = dialer.negotiateStream(budgetStream, @[PingCodec])
-    check await budgetFut.withTimeout(1.seconds)
     expect DialFailedError:
       discard await budgetFut
 

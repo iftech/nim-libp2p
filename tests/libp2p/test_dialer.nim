@@ -678,7 +678,7 @@ suite "Dialer":
       before = rankedDialMetrics()
 
     expect AsyncTimeoutError:
-      await dialer.connect(dst.peerInfo.peerId, @[quic]).wait(100.milliseconds)
+      await dialer.connect(dst.peerInfo.peerId, @[quic]).wait(100.milliseconds) #nolint
 
     check stalling.cancelledAddrs == @[quic]
     check rankedDialMetrics().cancelled == before.cancelled

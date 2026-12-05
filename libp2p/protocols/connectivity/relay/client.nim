@@ -58,7 +58,7 @@ proc handleRelayedConnect(
     cl: RelayClient, stream: Stream, msg: StopMessage
 ): Future[LPResult[void]] {.async: (raises: [CancelledError]).} =
   let
-    # TODO: check the go version to see in which way this could fail
+    # TODO iftech/nim-libp2p#3615 check the go version to see in which way this could fail
     # it's unclear in the spec
     srcPeer = msg.peer.valueOr:
       await sendStopError(stream, MalformedMessage)

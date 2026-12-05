@@ -83,7 +83,7 @@ suite "Service Discovery Component - Find Random":
     let discos = setupServiceDiscoveryNodes(1)
     startAndDeferStop(discos)
 
-    check await discos[0].lookupRandom().withTimeout(5.seconds)
+    discard await discos[0].lookupRandom()
 
   asyncTest "lookupRandom can be cancelled while the lookup is in flight":
     # Hold the peer's FIND_NODE request open. This is a synchronization point,

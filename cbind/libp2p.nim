@@ -879,7 +879,7 @@ proc libp2pMountProtocol*(
         proto: $selectedProto, streamId: streamId, peerId: $stream.peerId
       )
     )
-    if not await releaseWaiter.withTimeout(StreamReleaseTimeoutMs.milliseconds):
+    if not await releaseWaiter.withTimeout(StreamReleaseTimeoutMs.milliseconds): #nolint
       debug "stream not released in time, resetting",
         streamId, peerId = shortLog(stream.peerId)
       await stream.reset()
@@ -980,7 +980,7 @@ proc libp2pKadWaitBootstrap*(
     return err("kad-dht not initialized")
   if not lib.running:
     return err("switch not started")
-  if not await kad.waitBootstrap().withTimeout(callTimeout(timeoutMs)):
+  if not await kad.waitBootstrap().withTimeout(callTimeout(timeoutMs)): #nolint
     return err("bootstrap wait timeout")
   if not kad.started:
     return err("switch stopped")
