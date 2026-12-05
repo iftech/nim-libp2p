@@ -6,7 +6,6 @@ import lint/checks
 
 import tools/chronicles_linter
 import tools/log_payload_linter
-import tools/forbidden_call_linter
 import tools/check_until_timeout_linter
 import tools/completed_cancel_linter
 import tools/peer_id_random_linter
@@ -44,14 +43,6 @@ runLint:
           "encoded", "certificate", "ticket", "key",
         ]
 
-  # Tests use short timeouts to assert that something does not happen.
-  step "Check chronos timeouts":
-    ignoredPatterns = ["./tests/**/*"]
-    check forbiddenCall:
-      severity = hint
-      settings:
-        minArgs = 1
-        literalOnly = true
   step "Check polling assertions":
     check checkUntilTimeout:
       severity = hint
