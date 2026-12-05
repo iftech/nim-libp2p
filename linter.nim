@@ -82,7 +82,7 @@ runLint:
     semCheck peerIdRandom:
       severity = error
 
-  step "Forbidden patterns accross project":
+  step "Forbidden patterns across project":
     check patterns:
       severity = error
       settings:
