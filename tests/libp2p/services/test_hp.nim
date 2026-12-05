@@ -186,9 +186,11 @@ suite "Hole Punching":
       await hpservice.stop(privatePeerSwitch)
       await hpservice.start(privatePeerSwitch)
 
-    publicPeerSwitch.peerInfo.addrs.add(
-      [ma("/dns4/localhost/") & publicPeerSwitch.peerInfo.addrs[0][1].tryGet()]
+    publicPeerSwitch.addressManager.setAnnouncedAddrs(
+      publicPeerSwitch.peerInfo.addrs &
+        @[ma("/dns4/localhost/") & publicPeerSwitch.peerInfo.addrs[0][1].tryGet()]
     )
+    await publicPeerSwitch.refreshAddresses()
 
     await privatePeerSwitch.connect(switchRelay)
     await privatePeerSwitch.connect(peerSwitch) # for autonat
@@ -245,9 +247,11 @@ suite "Hole Punching":
       publicPeerSwitch.start(),
       peerSwitch.start(),
     )
-    publicPeerSwitch.peerInfo.addrs.add(
-      [ma("/dns4/localhost/") & publicPeerSwitch.peerInfo.addrs[0][1].tryGet()]
+    publicPeerSwitch.addressManager.setAnnouncedAddrs(
+      publicPeerSwitch.peerInfo.addrs &
+        @[ma("/dns4/localhost/") & publicPeerSwitch.peerInfo.addrs[0][1].tryGet()]
     )
+    await publicPeerSwitch.refreshAddresses()
 
     await privatePeerSwitch.connect(switchRelay)
     await privatePeerSwitch.connect(peerSwitch) # for autonat

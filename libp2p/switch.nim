@@ -57,6 +57,7 @@ type
     transports*: seq[Transport]
     muxedUpgrade*: MuxedUpgrade
     ms*: MultistreamSelect
+    startFuts: seq[Future[void]]
     acceptFuts: seq[Future[void]]
     upgradeFuts: seq[Future[void]]
     pendingUpgrades: int
@@ -67,6 +68,8 @@ type
     nameResolver*: NameResolver
     addressManager*: AddressManager
     forgetObservationHandler: PeerEventHandler
+    addressRefreshFut: Future[void]
+    startingAddresses: bool
     started: bool
     stopping: bool
     services*: seq[Service]
@@ -429,6 +432,36 @@ proc isStopping*(s: Switch): bool =
   ## True from the beginning of shutdown until the next start.
   s.stopping
 
+proc requestAddressRefresh(s: Switch) =
+  if not s.addressRefreshFut.isNil and not s.addressRefreshFut.finished:
+    return
+
+  proc refresh() {.async: (raises: [CancelledError]).} =
+    # Do not run mappers inside a synchronous manager setter.
+    await sleepAsync(0.milliseconds)
+    while not s.stopping and s.addressManager.isRunning and
+        s.peerInfo.addressRevision < s.addressManager.revision:
+      let resolution = await s.addressManager.resolve()
+      if s.stopping or not s.addressManager.isRunning:
+        return
+      if resolution.stale:
+        continue
+      discard s.peerInfo.publishAddresses(resolution).valueOr:
+        error "Publishing addresses failed", error = error
+        return
+
+  s.addressRefreshFut = refresh()
+
+proc refreshAddresses*(s: Switch) {.async: (raises: [CancelledError]).} =
+  ## Refresh even when mapper inputs changed without a manager setter.
+  if s.stopping or s.startingAddresses or not s.addressManager.isRunning:
+    return
+  s.addressManager.invalidate()
+  s.requestAddressRefresh()
+  # `one(s.addressRefreshFut)` gives each caller its own future to wait on, so cancelling refreshAddresses
+  # does not cancel the shared worker or interrupt other callers.
+  discard await one(s.addressRefreshFut)
+
 proc stop*(s: Switch) {.async: (raises: [CancelledError]).} =
   ## Stop listening on every transport, and
   ## close every active connections
@@ -437,6 +470,11 @@ proc stop*(s: Switch) {.async: (raises: [CancelledError]).} =
 
   s.started = false
   s.stopping = true
+  s.addressManager.beginShutdown()
+  await s.startFuts.cancelAndWait()
+  if not s.addressRefreshFut.isNil():
+    await s.addressRefreshFut.cancelAndWait()
+    s.addressRefreshFut = nil
 
   try:
     # Stop accepting incoming connections
@@ -505,50 +543,84 @@ proc start*(s: Switch) {.async: (raises: [CancelledError, LPError]).} =
 
   # started first, so that it owns the mapper chain before any service adds one
   doAssert not s.addressManager.isNil(), MissingAddressManager
-  s.addressManager.setPeerInfo(s.peerInfo)
-  s.addressManager.start()
+  s.startingAddresses = true
+  s.addressManager.start(deferReachability = true)
 
   # start services and transports without await to prevent any
   # issues when one needs another to start first.
-  var startFuts: seq[Future[void]]
+  try:
+    # Partition configured addresses locally; retries retain the original configuration.
+    var remainingAddrs = s.addressManager.listenAddrs
+    for service in s.services:
+      s.startFuts.add(service.start(s))
 
-  # the transport loop drains listenAddrs, so a retry after a failed start needs them back
-  let listenAddrs = s.peerInfo.listenAddrs
-  defer:
-    if not s.started:
-      s.peerInfo.listenAddrs = listenAddrs
+    for t in s.transports:
+      let addrs = remainingAddrs.filterIt(t.handles(it))
+      remainingAddrs.keepItIf(it notin addrs)
+      s.startFuts.add(t.start(addrs))
 
-  for service in s.services:
-    startFuts.add(service.start(s))
+    await allFutures(s.startFuts)
 
-  for t in s.transports:
-    let addrs = s.peerInfo.listenAddrs.filterIt(t.handles(it))
-    s.peerInfo.listenAddrs.keepItIf(it notin addrs)
-    startFuts.add(t.start(addrs))
+    if s.stopping:
+      raise newException(LPError, "switch stopped during startup")
+    for fut in s.startFuts:
+      if fut.failed:
+        raise newException(
+          LPError,
+          "starting services and transports failed: " & $fut.error.msg,
+          fut.error,
+        )
 
-  await allFutures(startFuts)
+    if s.stopping:
+      raise newException(LPError, "switch stopped during startup")
+    var boundAddrs: seq[MultiAddress]
+    for t in s.transports:
+      s.acceptFuts.add(s.accept(t))
+      boundAddrs &= t.addrs
 
-  for fut in startFuts:
-    if fut.failed:
-      await s.stop()
-      raise newException(
-        LPError, "starting services and transports failed: " & $fut.error.msg, fut.error
-      )
-
-  for t in s.transports:
-    s.acceptFuts.add(s.accept(t))
-    s.peerInfo.listenAddrs &= t.addrs
-
-  await s.peerInfo.update()
-  await s.ms.start()
-
-  s.started = true
+    if s.stopping or s.addressManager.shuttingDown:
+      raise newException(LPError, "switch stopped during startup")
+    s.addressManager.setBoundAddrs(boundAddrs)
+    var initial = await s.addressManager.resolve()
+    while initial.stale:
+      if s.stopping or s.addressManager.shuttingDown:
+        raise newException(LPError, "switch stopped during startup")
+      initial = await s.addressManager.resolve()
+    discard s.peerInfo.publishAddresses(initial).valueOr:
+      raise newException(LPError, "initial address publication failed: " & $error)
+    s.addressManager.onAddressChange = proc() =
+      s.requestAddressRefresh()
+    s.startingAddresses = false
+    s.addressManager.enableReachabilityNotifications()
+    if s.peerInfo.addressRevision < s.addressManager.revision:
+      s.requestAddressRefresh()
+    # Protocol startup may immediately publish records using PeerInfo.
+    await s.ms.start()
+    if s.stopping or s.addressManager.shuttingDown:
+      raise newException(LPError, "switch stopped during startup")
+    s.started = true
+    # Services registered verifiers before the initial candidates existed.
+    s.addressManager.triggerVerification()
+  except CancelledError as e:
+    s.addressManager.beginShutdown()
+    await noCancel s.startFuts.cancelAndWait()
+    if not s.stopping:
+      await noCancel s.stop()
+    raise e
+  except LPError as e:
+    if not s.stopping:
+      s.addressManager.beginShutdown()
+      await noCancel s.stop()
+    raise e
+  finally:
+    s.startingAddresses = false
+    s.startFuts = @[]
 
   s.peerStore.startAddressPruning()
 
   info "Libp2p node started",
     peerId = s.peerInfo.peerId,
-    listenAddresses = s.peerInfo.listenAddrs,
+    listenAddresses = s.addressManager.boundAddrs,
     announcedAddresses = s.peerInfo.addrs,
     protocols = s.peerInfo.protocols, #nolint
     transports = s.transports.len,

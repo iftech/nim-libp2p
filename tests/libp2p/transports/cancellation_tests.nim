@@ -90,7 +90,7 @@ proc newNoiseMplexUpgrade(): MuxedUpgrade =
   proc newMuxer(conn: RawConn): Muxer =
     Mplex.new(conn)
 
-  let key = PrivateKey.random(ECDSA, rng()).get()
+  let key = PrivateKey.random()
   MuxedUpgrade.new(
     @[MuxerProvider.new(newMuxer, MplexCodec)],
     [Secure(Noise.new(rng(), key))],

@@ -22,10 +22,7 @@ import ./stream_tests
 import ./utils
 
 proc quicTransProvider(): Transport {.gcsafe, raises: [].} =
-  try:
-    return QuicTransport.new(Upgrade(), PrivateKey.random(ECDSA, rng()).tryGet(), rng())
-  except ResultError[crypto.CryptoError]:
-    raiseAssert "should not happen"
+  QuicTransport.new(Upgrade(), PrivateKey.random(), rng())
 
 proc streamProvider(conn: RawConn, handle: bool = true): Muxer {.raises: [].} =
   QuicMuxer.tryNew(conn).expect("valid QUIC connection")
@@ -56,9 +53,8 @@ suite "Quic transport":
     ): CertificateX509 {.gcsafe, raises: [TLSCertificateError].} =
       raise newException(TLSCertificateError, "simulated certificate failure")
 
-    let transport = QuicTransport.new(
-      Upgrade(), PrivateKey.random(ECDSA, rng()).tryGet(), rng(), failingCertGenerator
-    )
+    let transport =
+      QuicTransport.new(Upgrade(), PrivateKey.random(), rng(), failingCertGenerator)
     defer:
       await transport.stop()
 
@@ -69,7 +65,7 @@ suite "Quic transport":
   asyncTest "engine config is applied to listener and dial endpoints":
     let validListener = QuicTransport.new(
       Upgrade(),
-      PrivateKey.random(ECDSA, rng()).tryGet(),
+      PrivateKey.random(),
       rng(),
       engineConfig = QuicEngineConfig(idleTimeout: Opt.some(0.seconds)),
     )
@@ -81,10 +77,7 @@ suite "Quic transport":
 
     let engineConfig = QuicEngineConfig(idleTimeout: Opt.some(601.seconds))
     let listener = QuicTransport.new(
-      Upgrade(),
-      PrivateKey.random(ECDSA, rng()).tryGet(),
-      rng(),
-      engineConfig = engineConfig,
+      Upgrade(), PrivateKey.random(), rng(), engineConfig = engineConfig
     )
     defer:
       await listener.stop()
@@ -93,10 +86,7 @@ suite "Quic transport":
       await listener.start(@[QuicAutoAddress])
 
     let dialer = QuicTransport.new(
-      Upgrade(),
-      PrivateKey.random(ECDSA, rng()).tryGet(),
-      rng(),
-      engineConfig = engineConfig,
+      Upgrade(), PrivateKey.random(), rng(), engineConfig = engineConfig
     )
     defer:
       await dialer.stop()
@@ -131,9 +121,8 @@ suite "Quic transport":
           raise newException(TLSCertificateError, "simulated endpoint creation failure")
         generateX509(kp, encodingFormat = EncodingFormat.PEM)
 
-      let client = QuicTransport.new(
-        Upgrade(), PrivateKey.random(ECDSA, rng()).tryGet(), rng(), flakyCertGenerator
-      )
+      let client =
+        QuicTransport.new(Upgrade(), PrivateKey.random(), rng(), flakyCertGenerator)
       defer:
         await client.stop()
 
@@ -206,14 +195,7 @@ suite "Quic transport":
     proc runClient() {.async.} =
       let client = await createQuicTransport(withInvalidCert = true)
       let conn = await client.dial("", server.addrs[0])
-      # TODO: expose CRYPTO_ERROR somehow in lsquic. 
-      # This is a temporary measure just to get the test to work
-      # lsquic will create a connection, and once the server
-      # validates the certificate, it will close the connection
-      # hence why a sleep is necessary. 
-      # use expect to assert dial error after fix:
-      # expect QuicTransportDialError:
-      #   discard await client.dial("", server.addrs[0])
+      # TODO:3606 expose CRYPTO_ERROR somehow in lsquic
       checkUntilTimeout:
         (cast[QuicSession](conn)).closed() == true
       await client.stop()
@@ -221,7 +203,7 @@ suite "Quic transport":
     await runClient()
 
   asyncTest "dial rejects mismatched peer ID":
-    let serverPrivateKey = PrivateKey.random(ECDSA, rng()).tryGet()
+    let serverPrivateKey = PrivateKey.random()
     let wrongPeerId = PeerId.random()
     let server = await createQuicTransport(
       isServer = true, privateKey = Opt.some(serverPrivateKey)
@@ -405,7 +387,7 @@ suite "Quic transport":
 
   asyncTest "peer ID extraction from certificate":
     # Create server with known private key
-    let serverPrivateKey = PrivateKey.random(ECDSA, rng()).tryGet()
+    let serverPrivateKey = PrivateKey.random()
     let expectedPeerId = PeerId.init(serverPrivateKey).tryGet()
 
     let server = await createQuicTransport(

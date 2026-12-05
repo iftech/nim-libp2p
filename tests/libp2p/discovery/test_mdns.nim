@@ -77,6 +77,16 @@ template requireStarted(service, node: untyped) =
       checkpoint "mDNS startup failed: " & $started.error
     require started.isOk
 
+proc makeMdnsSwitch(addrs: seq[MultiAddress] = @[]): Switch =
+  let manager = AddressManager.new()
+  manager.setBoundAddrs(addrs)
+  Switch(
+    peerInfo: PeerInfo(peerId: PeerId.random(), addrs: addrs),
+    addressManager: manager,
+    peerStore: PeerStore.new(nil),
+    rng: rng(),
+  )
+
 suite "mDNS discovery":
   teardown:
     checkTrackers()
@@ -175,7 +185,7 @@ suite "mDNS discovery":
       id = PeerId.random()
       local = PeerId.random()
       addresses = @[ma(FixtureAddress), ma(PrivateQuic6Address)]
-      peer = PeerInfo(peerId: id, listenAddrs: addresses)
+      peer = PeerInfo(peerId: id, addrs: addresses)
       message = parseMessage(encodeMessage(service.announcement(peer, FixtureInstance)))
       found = service.peers(message, local)
     check:
@@ -198,9 +208,8 @@ suite "mDNS discovery":
 
   test "announcement matches fixed DNS-SD wire bytes":
     let
-      peer = PeerInfo(
-        peerId: PeerId.init(FixturePeerId).get(), listenAddrs: @[ma(FixtureAddress)]
-      )
+      peer =
+        PeerInfo(peerId: PeerId.init(FixturePeerId).get(), addrs: @[ma(FixtureAddress)])
       announcement = MdnsService.new().announcement(peer, FixtureInstance)
     check encodeMessage(announcement) == packet(AnnouncementHex)
 
@@ -302,7 +311,7 @@ suite "mDNS discovery":
 
     # Wildcard binds expand to host interfaces before filtering.
     let concrete = rejected.filterIt(it != WildcardAddress) & accepted
-    let peer = PeerInfo(peerId: id, listenAddrs: concrete.mapIt(ma(it)))
+    let peer = PeerInfo(peerId: id, addrs: concrete.mapIt(ma(it)))
     let announcement = service.announcement(peer, PeerInstance)
     let txt = announcement.additionals.filterIt(it.kind == TXT)
     check:
@@ -313,7 +322,7 @@ suite "mDNS discovery":
       announcement.additionals.filterIt(it.kind == A or it.kind == AAAA).len ==
         accepted.len
 
-    peer.listenAddrs = @[ma(WildcardAddress), ma(Wildcard6Address)]
+    peer.addrs = @[ma(WildcardAddress), ma(Wildcard6Address)]
     let wildcard = service.announcement(peer, PeerInstance)
     for record in wildcard.additionals:
       check record.address notin [LoopbackIp4, LoopbackIp6]
@@ -331,7 +340,7 @@ suite "mDNS discovery":
 
     let
       service = MdnsService.new(networkInterfaceProvider = interfaces)
-      peer = PeerInfo(peerId: PeerId.random(), listenAddrs: @[ma(WildcardAddress)])
+      peer = PeerInfo(peerId: PeerId.random(), addrs: @[ma(WildcardAddress)])
       message = service.announcement(peer, PeerInstance)
     check service.peers(message, PeerId.random()) ==
       @[MdnsPeer(peerId: peer.peerId, addrs: @[ma(AnnouncementAddress)])]
@@ -339,18 +348,18 @@ suite "mDNS discovery":
   test "custom service names and case insensitive DNS names":
     let
       service = MdnsService.new(serviceName = "_example._udp")
-      peer = PeerInfo(peerId: PeerId.random(), listenAddrs: @[ma(PrivateAddress)])
+      peer = PeerInfo(peerId: PeerId.random(), addrs: @[ma(PrivateAddress)])
     var message = service.announcement(peer, PeerInstance)
     message.additionals[^1].name = @[PeerInstance, "_EXAMPLE", "_UDP", "LOCAL"]
     check service.peers(message, PeerId.random()) ==
-      @[MdnsPeer(peerId: peer.peerId, addrs: peer.listenAddrs)]
+      @[MdnsPeer(peerId: peer.peerId, addrs: peer.addrs)]
     check MdnsService.new().peers(message, PeerId.random()).len == 0
 
   test "filter browser transports and relay addresses":
     let
       service = MdnsService.new()
       peer = PeerInfo(
-        peerId: PeerId.random(), listenAddrs: @[ma(WebSocketAddress), ma(RelayAddress)]
+        peerId: PeerId.random(), addrs: @[ma(WebSocketAddress), ma(RelayAddress)]
       )
     check service.announcement(peer, PeerInstance).answers.len == 0
 
@@ -361,14 +370,14 @@ suite "mDNS discovery":
       bound = ma(FixtureTcpPrefix & $BoundPort)
       peer = PeerInfo(
         peerId: PeerId.random(),
-        listenAddrs: @[
+        addrs: @[
           ma(EphemeralWildcardAddress),
           ma(UnboundPrivate4Address),
           ma(UnboundQuic6Address),
         ],
       )
     check service.announcement(peer, PeerInstance).answers.len == 0
-    peer.listenAddrs.add(bound)
+    peer.addrs.add(bound)
     let message = service.announcement(peer, PeerInstance)
     let found = service.peers(message, PeerId.random())
     check:
@@ -391,7 +400,7 @@ suite "mDNS discovery":
       discard MdnsService.new(queryInterval = MdnsMaxQueryInterval + 1.milliseconds)
 
   test "record TTL covers two query intervals":
-    let peer = PeerInfo(peerId: PeerId.random(), listenAddrs: @[ma(PrivateAddress)])
+    let peer = PeerInfo(peerId: PeerId.random(), addrs: @[ma(PrivateAddress)])
     for (interval, ttl) in [
       (10.seconds, 120'u32),
       (MdnsDefaultQueryInterval, 120'u32),
@@ -410,11 +419,7 @@ suite "mDNS discovery":
   asyncTest "legacy query responses are cached and not rate limited":
     let
       address = ma(PrivateAddress)
-      local = Switch(
-        peerInfo: PeerInfo(peerId: PeerId.random(), listenAddrs: @[address]),
-        peerStore: PeerStore.new(nil),
-        rng: rng(),
-      )
+      local = makeMdnsSwitch(@[address])
       service = MdnsService.new()
       query =
         DnsMessage(id: 42, questions: @[DnsQuestion(name: @ServiceLabels, kind: PTR)])
@@ -434,7 +439,7 @@ suite "mDNS discovery":
       await sender.closeWait()
 
     requireStarted(service, local)
-    local.peerInfo.listenAddrs = @[ma(AlternatePrivateAddress)]
+    local.addressManager.setBoundAddrs(@[ma(AlternatePrivateAddress)])
     const sendCount = 5
     for i in 0 ..< sendCount:
       await sender.sendMulticast(query)
@@ -450,11 +455,7 @@ suite "mDNS discovery":
 
   asyncTest "multicast query responses are rate limited independently per interface":
     let
-      local = Switch(
-        peerInfo: PeerInfo(peerId: PeerId.random(), listenAddrs: @[ma(PrivateAddress)]),
-        peerStore: PeerStore.new(nil),
-        rng: rng(),
-      )
+      local = makeMdnsSwitch(@[ma(PrivateAddress)])
       service = MdnsService.new()
       listener = MdnsNetwork.new()
       query = DnsMessage(questions: @[DnsQuestion(name: @ServiceLabels, kind: PTR)])
@@ -564,11 +565,7 @@ suite "mDNS discovery":
 
   asyncTest "start, receive a DNS-SD TXT response, stop and restart":
     let
-      local = Switch(
-        peerInfo: PeerInfo(peerId: PeerId.random()),
-        peerStore: PeerStore.new(nil),
-        rng: rng(),
-      )
+      local = makeMdnsSwitch()
       remoteId = PeerId.init(FixturePeerId).get()
       found = newFuture[MdnsPeer]()
       service = MdnsService.new(
@@ -603,11 +600,7 @@ suite "mDNS discovery":
 
   asyncTest "store discoveries without a callback":
     let
-      local = Switch(
-        peerInfo: PeerInfo(peerId: PeerId.random()),
-        peerStore: PeerStore.new(nil),
-        rng: rng(),
-      )
+      local = makeMdnsSwitch()
       remoteId = PeerId.init(FixturePeerId).get()
       service = MdnsService.new()
       sender = newMulticastSender()
@@ -621,11 +614,7 @@ suite "mDNS discovery":
 
   asyncTest "apply address policy and merge repeated discoveries":
     let
-      local = Switch(
-        peerInfo: PeerInfo(peerId: PeerId.random()),
-        peerStore: PeerStore.new(nil),
-        rng: rng(),
-      )
+      local = makeMdnsSwitch()
       remoteId = PeerId.init(FixturePeerId).get()
       sender = newMulticastSender()
       found = newAsyncEvent()
@@ -664,7 +653,7 @@ suite "mDNS discovery":
       known.add(ma(FixtureTcpPrefix & $port))
     book.extend(remoteId, known, AddressConfidence.High)
     expectedAddress = ma(FixtureTcpPrefix & $discoveryCount)
-    let mixed = PeerInfo(peerId: remoteId, listenAddrs: @[known[0], expectedAddress])
+    let mixed = PeerInfo(peerId: remoteId, addrs: @[known[0], expectedAddress])
     await sender.sendMulticast(service.announcement(mixed, FixtureInstance))
     await processed
     check book.entries(remoteId).len == discoveryCount
@@ -676,7 +665,7 @@ suite "mDNS discovery":
     for port in 1 .. discoveryCount + 2:
       expectedAddress = ma(FixtureTcpPrefix & $port)
       processed = Future[void].Raising([CancelledError]).init("test_mdns.processed")
-      let peer = PeerInfo(peerId: remoteId, listenAddrs: @[expectedAddress])
+      let peer = PeerInfo(peerId: remoteId, addrs: @[expectedAddress])
       await sender.sendMulticast(service.announcement(peer, FixtureInstance))
       await processed
     check local.peerStore[AddressBook].entries(remoteId).len == discoveryCount + 2
@@ -711,7 +700,7 @@ suite "mDNS discovery":
       checkUntilTimeout:
         started == i
 
-    let overflowPeer = PeerInfo(peerId: overflowId, listenAddrs: @[overflowAddress])
+    let overflowPeer = PeerInfo(peerId: overflowId, addrs: @[overflowAddress])
     let overflowPacket =
       encodeMessage(service.announcement(overflowPeer, FixtureInstance))
     await sender.sendMulticast(overflowPacket)
@@ -775,12 +764,8 @@ suite "mDNS discovery":
 
     var foundCount = 0
     let
-      local = Switch(
-        peerInfo: PeerInfo(peerId: PeerId.random()),
-        peerStore: PeerStore.new(nil),
-        rng: rng(),
-      )
-      remote = PeerInfo(peerId: PeerId.random(), listenAddrs: @[ma(PrivateIpv6Address)])
+      local = makeMdnsSwitch()
+      remote = PeerInfo(peerId: PeerId.random(), addrs: @[ma(PrivateIpv6Address)])
       found = newFuture[MdnsPeer]()
       service = MdnsService.new(
         proc(switch: Switch, peer: MdnsPeer) {.async: (raises: [CancelledError]).} =
@@ -806,7 +791,7 @@ suite "mDNS discovery":
           skip()
           return
       raise e
-    check (await found) == MdnsPeer(peerId: remote.peerId, addrs: remote.listenAddrs)
+    check (await found) == MdnsPeer(peerId: remote.peerId, addrs: remote.addrs)
     # Observe a full response interval for a duplicate peer notification;
     # an event-loop step alone cannot rule out later network delivery.
     await sleepAsync(MdnsResponseInterval)
@@ -816,16 +801,8 @@ suite "mDNS discovery":
     requireMdnsMulticastRoute()
     let
       address = ma(PrivateAddress)
-      first = Switch(
-        peerInfo: PeerInfo(peerId: PeerId.random(), listenAddrs: @[address]),
-        peerStore: PeerStore.new(nil),
-        rng: rng(),
-      )
-      second = Switch(
-        peerInfo: PeerInfo(peerId: PeerId.random(), listenAddrs: @[address]),
-        peerStore: PeerStore.new(nil),
-        rng: rng(),
-      )
+      first = makeMdnsSwitch(@[address])
+      second = makeMdnsSwitch(@[address])
       firstFound = newFuture[void]()
       secondFound = newFuture[void]()
       firstService = MdnsService.new(
