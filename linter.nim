@@ -87,5 +87,5 @@ runLint:
     check patterns:
       severity = error
       settings:
-        forbidden =
-          [r"\bcheck\s+false\b", r"\bcheck\(false\)"]
+        forbidden = [r"\bcheck\s+false\b", r"\bcheck\(false\)"]
+        findingMsg = "Use `raiseAssert \"msg\"` instead"
