@@ -87,6 +87,7 @@ runLint:
       severity = hint
       settings:
         forbidden = [r"\bsleepAsync\s+\S+\b", r"\bsleepAsync\(\S+\)"]
+        findingMsg = "Avoid using `sleepAsync`, especially as a way to solve races"
 
   step "Forbidden patterns across project":
     ignoredPatterns = ["./examples/**/*", "./tools/**/*"]
