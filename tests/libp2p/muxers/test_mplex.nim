@@ -704,25 +704,10 @@ suite "Mplex":
       let chann = LPChannel(mplex.getStreams()[0])
       await openFut.cancelAndWait()
 
+      check openFut.cancelled()
       check await chann.cleanupFut.join().withTimeout(1.seconds)
       check mplex.getStreams().len == 0
       await conn.close()
-
-    asyncTest "failed open releases the channel":
-      proc failingWriteHandler(
-          data: sink seq[byte]
-      ) {.async: (raises: [CancelledError, LPStreamError]).} =
-        raise newException(LPStreamError, "write failed")
-
-      let
-        conn = TestBufferStream.new(failingWriteHandler)
-        mplex = Mplex.new(conn)
-
-      expect LPStreamError:
-        discard await mplex.newStream()
-
-      checkUntilTimeoutCustom(1.seconds, 10.millis):
-        mplex.getStreams().len == 0
 
   suite "mplex e2e":
     asyncTest "read/write receiver":

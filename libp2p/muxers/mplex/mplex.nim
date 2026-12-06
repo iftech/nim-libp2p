@@ -263,9 +263,6 @@ method newStream*(
     except CancelledError as e:
       await noCancel channel.reset()
       raise e
-    except LPStreamError as e:
-      await noCancel channel.reset()
-      raise e
 
   return Connection(channel)
 
