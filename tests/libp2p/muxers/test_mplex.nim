@@ -686,6 +686,44 @@ suite "Mplex":
       await mplex.close()
       await handleFut
 
+  suite "outbound open":
+    asyncTest "cancelled open releases the channel":
+      let writeStarted = newFuture[void]("test_mplex.writeStarted")
+      proc stalledWriteHandler(
+          data: sink seq[byte]
+      ) {.async: (raises: [CancelledError, LPStreamError]).} =
+        writeStarted.complete()
+        await waitForCancellation()
+
+      let
+        conn = TestBufferStream.new(stalledWriteHandler)
+        mplex = Mplex.new(conn)
+        openFut = mplex.newStream()
+
+      await writeStarted
+      let chann = LPChannel(mplex.getStreams()[0])
+      await openFut.cancelAndWait()
+
+      check await chann.cleanupFut.join().withTimeout(1.seconds)
+      check mplex.getStreams().len == 0
+      await conn.close()
+
+    asyncTest "failed open releases the channel":
+      proc failingWriteHandler(
+          data: sink seq[byte]
+      ) {.async: (raises: [CancelledError, LPStreamError]).} =
+        raise newException(LPStreamError, "write failed")
+
+      let
+        conn = TestBufferStream.new(failingWriteHandler)
+        mplex = Mplex.new(conn)
+
+      expect LPStreamError:
+        discard await mplex.newStream()
+
+      checkUntilTimeoutCustom(1.seconds, 10.millis):
+        mplex.getStreams().len == 0
+
   suite "mplex e2e":
     asyncTest "read/write receiver":
       let transport1: TcpTransport = TcpTransport.new(upgrade = Upgrade())
