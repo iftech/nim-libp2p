@@ -412,6 +412,7 @@ suite "GossipSub Scoring":
     peers[3].address = Opt.some(ma("/ip6/2001:db8::1/tcp/4001"))
     peers[4].address = Opt.some(ma("/ip4/192.168.1.2/tcp/4001"))
 
+    # The first pass populates IP membership; the second scores the full groups.
     gossipSub.updateScores()
     gossipSub.updateScores()
 
