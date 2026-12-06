@@ -190,6 +190,7 @@ type
     sendStream*: Stream # cached send stream
     connectedFut: Future[void]
     address*: Opt[MultiAddress]
+    colocationAddress*: Opt[MultiAddress] # key under which peersInIP counts this peer
     peerId*: PeerId
     handler*: RPCHandler
     observers*: ref seq[PubSubObserver] # ref as in smart_ptr

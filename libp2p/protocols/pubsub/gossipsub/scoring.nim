@@ -122,9 +122,27 @@ func `/`(a, b: Duration): float64 =
 func byScore*(x, y: PubSubPeer): int =
   system.cmp(x.score, y.score)
 
+proc releasePeerIP*(g: GossipSub, peerId: PeerId, address: MultiAddress) =
+  g.peersInIP.withValue(address, peers):
+    peers[].excl(peerId)
+    if peers[].len == 0:
+      g.peersInIP.del(address)
+
 proc colocationFactor(g: GossipSub, peer: PubSubPeer): float64 =
   let address = peer.address.valueOr:
+    peer.colocationAddress.ifValue(countedAddress):
+      g.releasePeerIP(peer.peerId, countedAddress)
+      peer.colocationAddress = Opt.none(MultiAddress)
     return 0.0
+
+  var addressChanged = true
+  peer.colocationAddress.ifValue(countedAddress):
+    addressChanged = countedAddress != address
+    if addressChanged:
+      g.releasePeerIP(peer.peerId, countedAddress)
+
+  if addressChanged:
+    peer.colocationAddress = Opt.some(address)
 
   g.peersInIP.mgetOrPut(address, initHashSet[PeerId]()).incl(peer.peerId)
   let ipPeers = g.peersInIP.getOrDefault(address).len().float64
