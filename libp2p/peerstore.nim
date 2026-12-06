@@ -628,8 +628,7 @@ proc updatePeerInfo*(
     if sprBook.shouldStoreSignedPeerRecord(info.peerId, signedPeerRecord):
       sprBook[info.peerId] = signedPeerRecord
 
-  # Cleanup queue membership is owned by the connection lifecycle because
-  # identify may complete after the peer disconnects.
+  # Identify may complete after disconnect, so only connection lifecycle updates toClean.
 
 proc cleanup*(peerStore: PeerStore, peerId: PeerId) =
   if peerStore.capacity == 0:
