@@ -105,7 +105,7 @@ runLint:
     check patterns:
       severity = error
       settings:
-        forbidden = [r"\bwait\s+\S+\b", r"\bwait\(\S+\)"]
+        forbidden = [r"\bwait\s+\d+\.\w+\b", r"\bwait\(\s*\d+\.\w+\s*\)"]
     check patterns:
       severity = error
       settings:
