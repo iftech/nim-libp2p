@@ -129,20 +129,13 @@ proc releasePeerIP*(g: GossipSub, peerId: PeerId, address: MultiAddress) =
       g.peersInIP.del(address)
 
 proc colocationFactor(g: GossipSub, peer: PubSubPeer): float64 =
-  let address = peer.address.valueOr:
+  if peer.colocationAddress != peer.address:
     peer.colocationAddress.ifValue(countedAddress):
       g.releasePeerIP(peer.peerId, countedAddress)
-      peer.colocationAddress = Opt.none(MultiAddress)
+    peer.colocationAddress = peer.address
+
+  let address = peer.address.valueOr:
     return 0.0
-
-  var addressChanged = true
-  peer.colocationAddress.ifValue(countedAddress):
-    addressChanged = countedAddress != address
-    if addressChanged:
-      g.releasePeerIP(peer.peerId, countedAddress)
-
-  if addressChanged:
-    peer.colocationAddress = Opt.some(address)
 
   g.peersInIP.mgetOrPut(address, initHashSet[PeerId]()).incl(peer.peerId)
   let ipPeers = g.peersInIP.getOrDefault(address).len().float64

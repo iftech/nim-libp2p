@@ -406,10 +406,6 @@ method unsubscribePeer*(g: GossipSub, peer: PeerId) =
     g.releasePeerIP(pubSubPeer.peerId, address)
     pubSubPeer.colocationAddress = Opt.none(MultiAddress)
 
-  # Keep compatibility with entries populated outside score updates.
-  pubSubPeer.address.ifValue(address):
-    g.releasePeerIP(pubSubPeer.peerId, address)
-
   for t in toSeq(g.mesh.keys):
     trace "pruning unsubscribing peer", pubSubPeer, score = pubSubPeer.score
     g.pruned(pubSubPeer, t)

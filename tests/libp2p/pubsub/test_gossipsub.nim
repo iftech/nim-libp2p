@@ -309,8 +309,7 @@ suite "GossipSub":
     # And peer has an address and is in peersInIP
     let testAddress = TcpAutoAddress
     peer.address = Opt.some(testAddress)
-    gossipSub.peersInIP[testAddress] = initHashSet[PeerId]()
-    gossipSub.peersInIP[testAddress].incl(peerId)
+    gossipSub.updateScores()
 
     # And verify peer is initially in peersInIP
     check:
