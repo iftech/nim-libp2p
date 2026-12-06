@@ -115,4 +115,3 @@ runLint:
       severity = error
       settings:
         forbidden = [r"\bwithTimeout\s+\S+\b", r"\bwithTimeout\(\S+\)"]
-
