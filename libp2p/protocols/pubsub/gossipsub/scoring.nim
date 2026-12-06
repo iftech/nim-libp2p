@@ -122,11 +122,20 @@ func `/`(a, b: Duration): float64 =
 func byScore*(x, y: PubSubPeer): int =
   system.cmp(x.score, y.score)
 
+func colocationKey*(address: MultiAddress): Opt[MultiAddress] =
+  for partResult in address:
+    let part = partResult.valueOr:
+      return Opt.none(MultiAddress)
+    if IP4.match(part) or IP6.match(part):
+      return Opt.some(part)
+  Opt.none(MultiAddress)
+
 proc releasePeerIP*(g: GossipSub, peerId: PeerId, address: MultiAddress) =
-  g.peersInIP.withValue(address, peers):
-    peers[].excl(peerId)
-    if peers[].len == 0:
-      g.peersInIP.del(address)
+  address.colocationKey().ifValue(key):
+    g.peersInIP.withValue(key, peers):
+      peers[].excl(peerId)
+      if peers[].len == 0:
+        g.peersInIP.del(key)
 
 proc colocationFactor(g: GossipSub, peer: PubSubPeer): float64 =
   if peer.colocationAddress != peer.address:
@@ -136,11 +145,13 @@ proc colocationFactor(g: GossipSub, peer: PubSubPeer): float64 =
 
   let address = peer.address.valueOr:
     return 0.0
+  let key = address.colocationKey().valueOr:
+    return 0.0
 
-  g.peersInIP.mgetOrPut(address, initHashSet[PeerId]()).incl(peer.peerId)
-  let ipPeers = g.peersInIP.getOrDefault(address).len().float64
+  g.peersInIP.mgetOrPut(key, initHashSet[PeerId]()).incl(peer.peerId)
+  let ipPeers = g.peersInIP.getOrDefault(key).len().float64
   if ipPeers > g.parameters.ipColocationFactorThreshold:
-    trace "colocationFactor over threshold", peer, address, ipPeers
+    trace "colocationFactor over threshold", peer, address = key, ipPeers
     let over = ipPeers - g.parameters.ipColocationFactorThreshold
     over * over
   else:
