@@ -45,6 +45,11 @@ proc random*(T: typedesc[PrivateKey]): PrivateKey =
   ## Generate a fresh key using a selected supported scheme.
   PrivateKey.random(randomKeyScheme())
 
+proc random*(T: typedesc[KeyPair]): KeyPair =
+  ## Generate a key pair using the same scheme selection as private keys.
+  let seckey = PrivateKey.random()
+  KeyPair(seckey: seckey, pubkey: seckey.getPublicKey().expect("valid public key"))
+
 proc random*(T: typedesc[PeerId]): PeerId =
   ## A random peer id drawn from the shared test rng.
   PeerId.random(rng()).expect("the rng produces a valid peer id") #nolint

@@ -74,9 +74,10 @@ suite "Message":
     check not verify(msg)
 
   test "signature without inlined pubkey in peerId":
+    const nonInlineKeyScheme = PKScheme.ECDSA # Its public key is too large to inline.
     let
       seqno = 11'u64
-      peer = PeerInfo.new(PrivateKey.random(RSA))
+      peer = PeerInfo.new(PrivateKey.random(nonInlineKeyScheme))
     var msg = Message.init(Opt.some(peer), @[], topic, Opt.some(seqno), sign = true)
     msg.key = @[]
     # shouldn't work since there's no key field

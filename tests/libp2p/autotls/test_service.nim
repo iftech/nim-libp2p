@@ -415,9 +415,7 @@ suite "AutoTLS certificate issuance and renewal":
     )
     var saved = (await config.storage.load(storageKey)).get().get()
     check saved.certificatePem == certPem
-    let pair = generateX509(
-      KeyPair.random(PKScheme.RSA, rng()).get(), encodingFormat = EncodingFormat.PEM
-    )
+    let pair = generateX509(KeyPair.random(), encodingFormat = EncodingFormat.PEM)
     saved.certificatePem = string.fromBytes(pair.certificate)
     saved.certificateKeyPem = string.fromBytes(pair.privateKey)
     check (await config.storage.save(storageKey, saved)).isOk()
