@@ -3,7 +3,7 @@
 
 {.used.}
 
-import chronos, math, std/[tables, sets], utils
+import chronos, math, std/tables, utils
 import ../../../libp2p/protocols/pubsub/[gossipsub, mcache, peertable, pubsubpeer]
 import ../../../libp2p/protocols/pubsub/gossipsub/[types, scoring]
 import ../../../libp2p/muxers/muxer
@@ -406,24 +406,17 @@ suite "GossipSub Scoring":
     gossipSub.parameters.ipColocationFactorWeight = -1.0
     gossipSub.parameters.ipColocationFactorThreshold = 2.0
 
-    # Simulate peers from same IP
-    let sharedAddress = ma("/ip4/192.168.1.1/tcp/4001")
-    let sharedIP = ma("/ip4/192.168.1.1")
-    peers[0].address = Opt.some(sharedAddress)
-    peers[1].address = Opt.some(sharedAddress)
-    peers[2].address = Opt.some(sharedAddress)
+    peers[0].address = Opt.some(ma("/ip4/192.168.1.1/tcp/4001"))
+    peers[1].address = Opt.some(ma("/ip4/192.168.1.1/tcp/4002"))
+    peers[2].address = Opt.some(ma("/ip4/192.168.1.1/udp/4003/quic-v1"))
+    peers[3].address = Opt.some(ma("/ip6/2001:db8::1/tcp/4001"))
+    peers[4].address = Opt.some(ma("/ip4/192.168.1.2/tcp/4001"))
 
-    # Add to peersInIP to simulate colocation detection
-    gossipSub.peersInIP[sharedIP] =
-      toHashSet([peers[0].peerId, peers[1].peerId, peers[2].peerId])
-
-    # Different IP for other peers
-    peers[3].address = Opt.some(ma("/ip4/192.168.1.2/tcp/4001"))
-    peers[4].address = Opt.some(ma("/ip4/192.168.1.3/tcp/4001"))
-
+    gossipSub.updateScores()
     gossipSub.updateScores()
 
     check:
+      gossipSub.peersInIP.len == 3
       # First 3 peers should have colocation penalty
       # over = 3 - 2 = 1, penalty = 1^2 * -1.0 = -1.0
       round(peers[0].score, 1) == -1.0
@@ -432,29 +425,6 @@ suite "GossipSub Scoring":
       # Other peers should have no penalty
       round(peers[3].score, 1) == 0.0
       round(peers[4].score, 1) == 0.0
-
-  asyncTest "Colocation factor counts peers per IP, not per ip:port":
-    let (gossipSub, conns, peers) = setupGossipSubWithPeers(4, topic)
-    defer:
-      await teardownGossipSub(gossipSub, conns)
-
-    gossipSub.parameters.ipColocationFactorWeight = -1.0
-    gossipSub.parameters.ipColocationFactorThreshold = 2.0
-
-    peers[0].address = Opt.some(ma("/ip4/192.168.1.1/tcp/4001"))
-    peers[1].address = Opt.some(ma("/ip4/192.168.1.1/tcp/4002"))
-    peers[2].address = Opt.some(ma("/ip4/192.168.1.1/udp/4003/quic-v1"))
-    peers[3].address = Opt.some(ma("/ip6/2001:db8::1/tcp/4001"))
-
-    gossipSub.updateScores()
-    gossipSub.updateScores()
-
-    check:
-      gossipSub.peersInIP.len == 2
-      round(peers[0].score, 1) == -1.0
-      round(peers[1].score, 1) == -1.0
-      round(peers[2].score, 1) == -1.0
-      round(peers[3].score, 1) == 0.0
 
   asyncTest "Score decay to zero":
     let (gossipSub, conns, peers) = setupGossipSubWithPeers(1, topic)
