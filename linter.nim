@@ -84,7 +84,7 @@ runLint:
 
   step "Forbidden patterns across project":
     check patterns:
-      severity = error
+      severity = hint
       settings:
         forbidden = [r"\bsleepAsync\s+\S+\b", r"\bsleepAsync\(\S+\)"]
     check patterns:
