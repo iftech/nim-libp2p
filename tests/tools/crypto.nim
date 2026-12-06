@@ -50,6 +50,11 @@ proc random*(T: typedesc[KeyPair]): KeyPair =
   let seckey = PrivateKey.random()
   KeyPair(seckey: seckey, pubkey: seckey.getPublicKey().expect("valid public key"))
 
+proc random*(T: typedesc[KeyPair], scheme: PKScheme): KeyPair =
+  ## Generate a key pair using the requested scheme.
+  let seckey = PrivateKey.random(scheme)
+  KeyPair(seckey: seckey, pubkey: seckey.getPublicKey().expect("valid public key"))
+
 proc random*(T: typedesc[PeerId]): PeerId =
   ## A random peer id drawn from the shared test rng.
   PeerId.random(rng()).expect("the rng produces a valid peer id") #nolint
@@ -63,7 +68,7 @@ proc tlsCertGenerator*(
 ): (TLSPrivateKey, TLSCertificate) {.gcsafe, raises: [].} =
   try:
     let keyPair = kp.valueOr:
-      KeyPair.random(PKScheme.RSA, rng()).get()
+      KeyPair.random()
     let certX509 = generateX509(keyPair, encodingFormat = EncodingFormat.PEM)
 
     let secureKey = TLSPrivateKey.init(string.fromBytes(certX509.privateKey))
@@ -78,7 +83,7 @@ proc tlsCertPemGenerator*(
 ): string {.gcsafe, raises: [].} =
   ## The certificate as a server hands it over, before `TLSCertificate.init`.
   try:
-    let keyPair = KeyPair.random(PKScheme.RSA, rng()).get()
+    let keyPair = KeyPair.random()
     let certX509 = generateX509(
       keyPair, validTo = validTo, encodingFormat = EncodingFormat.PEM
     ).certificate
