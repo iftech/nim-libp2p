@@ -97,7 +97,8 @@ runLint:
         forbidden = [r"\becho\s+\S+\b", r"\becho\(\S+\)"]
 
   step "Forbidden patterns in tests":
-    ignoredPatterns = ["./libp2p/**/*", "./examples/**/*", "./linter.nim"]
+    ignoredPatterns =
+      ["./libp2p/**/*", "./examples/**/*", "./tools/**/*", "./linter.nim"]
     check patterns:
       severity = error
       settings:
@@ -114,3 +115,4 @@ runLint:
       severity = error
       settings:
         forbidden = [r"\bwithTimeout\s+\S+\b", r"\bwithTimeout\(\S+\)"]
+
