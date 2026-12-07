@@ -24,7 +24,6 @@ type
     key: PrivateKey
     addressRevision: uint64
     hasAddressSnapshot: bool
-    lastSeqNo: uint64
     observers: seq[PeerInfoObserver]
 
 proc new*(
@@ -37,7 +36,6 @@ proc new*(
     LocalPeerInfo(
       key: ?key.copy(),
       snapshot: ?snapshot.copy(),
-      lastSeqNo: snapshot.signedPeerRecord.data.seqNo,
     )
   )
 
@@ -106,11 +104,12 @@ proc publishAddresses*(
     return ok(false)
 
   let addresses = resolution.addrs
-  let signed = ?signPeerRecord(p.key, p.snapshot.peerId, addresses, p.lastSeqNo)
+  let signed = ?signPeerRecord(
+    p.key, p.snapshot.peerId, addresses, p.snapshot.signedPeerRecord.data.seqNo
+  )
 
   p.snapshot.addrs = addresses
   p.snapshot.signedPeerRecord = signed
-  p.lastSeqNo = signed.data.seqNo
   p.addressRevision = resolution.revision
   p.hasAddressSnapshot = true
   if changed:
