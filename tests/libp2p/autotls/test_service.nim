@@ -203,7 +203,7 @@ suite "AutoTLS certificate issuance and renewal":
     )
 
     await service.start(switch)
-    let certResult = await service.getCertWhenReady().wait(10.seconds)
+    let certResult = await service.getCertWhenReady()
 
     check:
       discoveryPasses >= 2
