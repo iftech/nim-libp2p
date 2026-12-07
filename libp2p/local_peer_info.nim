@@ -4,10 +4,11 @@
 {.push raises: [].}
 
 import std/sequtils
-import ./[peer_info_2, peerid, results]
+import ./[peerinfo, peerid, results]
 import ./crypto/crypto
+import ./routing_record
 
-export peer_info_2
+export peerinfo
 
 type
   PeerInfoChangeKind* {.pure.} = enum
@@ -63,19 +64,19 @@ proc addObserver*(p: LocalPeerInfo, observer: PeerInfoObserver) =
 proc removeObserver*(p: LocalPeerInfo, observer: PeerInfoObserver) =
   p.observers.keepItIf(it != observer)
 
-proc setProtocols*(p: LocalPeerInfo, protocols: openArray[string]) =
+proc setProtocols*(p: LocalPeerInfo, protocols: openArray[ProtoCodec]) =
   let unique = uniqueProtocols(protocols)
   if p.snapshot.protocols != unique:
     p.snapshot.protocols = unique
     p.emit(PeerInfoChangeKind.ProtocolsChanged)
 
-proc addProtocol*(p: LocalPeerInfo, codec: string) =
+proc addProtocol*(p: LocalPeerInfo, codec: ProtoCodec) =
   var protocols = p.snapshot.protocols
   if codec notin protocols:
     protocols.add(codec)
     p.setProtocols(protocols)
 
-proc removeProtocol*(p: LocalPeerInfo, codec: string) =
+proc removeProtocol*(p: LocalPeerInfo, codec: ProtoCodec) =
   var protocols = p.snapshot.protocols
   protocols.keepItIf(it != codec)
   p.setProtocols(protocols)
@@ -112,3 +113,6 @@ proc publishAddresses*(
 when defined(libp2p_testing):
   proc setTestKey*(p: LocalPeerInfo, key: PrivateKey) =
     p.key = key
+
+  proc setTestSignedPeerRecord*(p: LocalPeerInfo, record: SignedPeerRecord) =
+    p.snapshot.signedPeerRecord = record

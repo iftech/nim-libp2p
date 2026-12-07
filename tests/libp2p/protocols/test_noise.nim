@@ -54,7 +54,7 @@ proc makeSwitch(ma: MultiAddress, outgoing: bool, plaintext: bool = false): Swit
     if plaintext:
       @[Secure(PlainText.new())]
     else:
-      @[Secure(Noise.new(rng(), switch.peerInfo.privateKey, outgoing = outgoing))]
+      @[Secure(Noise.new(rng(), switch.localPeerInfo.privateKey, outgoing = outgoing))]
   switch
 
 proc sentOneCompleteHandshakeFrame(data: openArray[byte]): bool =

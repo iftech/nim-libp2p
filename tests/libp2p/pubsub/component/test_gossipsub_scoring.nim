@@ -39,7 +39,7 @@ suite "GossipSub Component - Scoring":
 
     # Given node 2's score is below the threshold
     for peer in nodes[0].gossipsub.getOrDefault(topic):
-      if peer.peerId == nodes[2].peerInfo.peerId:
+      if peer.peerId == nodes[2].switch.peerInfo.peerId:
         peer.score = (nodes[0].parameters.publishThreshold - 1)
 
     # When node 0 publishes a message to topic "foo"
@@ -270,7 +270,7 @@ suite "GossipSub Component - Scoring":
     nodes[1].subscribe(topic, handler)
     waitSubscribeStar(nodes, topic)
 
-    let node0Id = nodes[0].peerInfo.peerId
+    let node0Id = nodes[0].switch.peerInfo.peerId
     checkUntilTimeout:
       nodes[1].mesh.hasPeerId(topic, node0Id)
 
@@ -279,7 +279,7 @@ suite "GossipSub Component - Scoring":
     check nodes[1].getPeerScore(node0Id) < nodes[1].parameters.graylistThreshold
 
     var ignored = currentGraylistedRpcs()
-    let peer = nodes[0].getPeerByPeerId(topic, nodes[1].peerInfo.peerId)
+    let peer = nodes[0].getPeerByPeerId(topic, nodes[1].switch.peerInfo.peerId)
     peer.send(
       RPCMsg(control: Opt.some(ControlMessage(prune: @[ControlPrune(topicID: topic)]))),
       false,
@@ -309,7 +309,7 @@ suite "GossipSub Component - Scoring":
     waitSubscribe(nodes[0], nodes[1], topic)
 
     nodes[1].parameters.graylistThreshold = 100000.0
-    check nodes[1].getPeerScore(nodes[0].peerInfo.peerId) <
+    check nodes[1].getPeerScore(nodes[0].switch.peerInfo.peerId) <
       nodes[1].parameters.graylistThreshold
 
     tryPublish await nodes[0].publish(topic, toBytes("hellow")), 1
@@ -338,7 +338,7 @@ suite "GossipSub Component - Scoring":
     nodes[0].parameters.slowPeerPenaltyThreshold = 0.0
     nodes[0].parameters.slowPeerPenaltyDecay = 0.9
 
-    let peer = nodes[0].getPeerByPeerId(topic, nodes[1].peerInfo.peerId)
+    let peer = nodes[0].getPeerByPeerId(topic, nodes[1].switch.peerInfo.peerId)
     peer.slowPeerPenalty = 2.0
 
     checkUntilTimeout:
@@ -359,7 +359,7 @@ suite "GossipSub Component - Scoring":
       let dialer = nodes[i]
       var handler: TopicHandler
       closureScope:
-        var peerName = $dialer.peerInfo.peerId
+        var peerName = $dialer.switch.peerInfo.peerId
         handler = proc(topicName: string, data: seq[byte]) {.async.} =
           seen.mgetOrPut(peerName, 0).inc()
           check topicName == topic
@@ -434,7 +434,7 @@ suite "GossipSub Component - Scoring":
     checkUntilTimeout:
       handlerFut.finished() == true
 
-    nodes[0].peerStats[nodes[1].peerInfo.peerId].topicInfos[topic].meshMessageDeliveries =
+    nodes[0].peerStats[nodes[1].switch.peerInfo.peerId].topicInfos[topic].meshMessageDeliveries =
       100
     nodes[0].topicParams[topic].meshMessageDeliveriesDecay = 0.9
 
@@ -442,7 +442,7 @@ suite "GossipSub Component - Scoring":
     await nodes[0].waitForScoringHeartbeatByEvent(5)
     # After exactly 5 decays: 100 * 0.9^5 = 59.049
     check:
-      nodes[0].peerStats[nodes[1].peerInfo.peerId].topicInfos[topic].meshMessageDeliveries in
+      nodes[0].peerStats[nodes[1].switch.peerInfo.peerId].topicInfos[topic].meshMessageDeliveries in
         57.0 .. 62.0
 
   asyncTest "Nodes publishing invalid messages are penalised and disconnected":
@@ -464,8 +464,8 @@ suite "GossipSub Component - Scoring":
         )
         .toGossipSub()
       centerNode = nodes[0]
-      node1peerId = nodes[1].peerInfo.peerId
-      node2peerId = nodes[2].peerInfo.peerId
+      node1peerId = nodes[1].switch.peerInfo.peerId
+      node2peerId = nodes[2].switch.peerInfo.peerId
 
     nodes.setDefaultTopicParams(topic)
     # no decay: a scoring heartbeat can run between checkUntilTimeout and the score check
@@ -561,7 +561,7 @@ suite "GossipSub Component - Scoring":
           disconnectBadPeers = false,
         )
         .toGossipSub()
-      node1PeerId = nodes[1].peerInfo.peerId
+      node1PeerId = nodes[1].switch.peerInfo.peerId
 
     nodes.setDefaultTopicParams(topic)
     for node in nodes:

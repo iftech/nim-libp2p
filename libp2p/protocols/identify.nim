@@ -11,7 +11,7 @@ import std/strutils
 import results, chronos, chronicles
 import protobuf_serialization, protobuf_serialization/pkg/results
 import
-  ../peerinfo,
+  ../local_peer_info,
   ../stream/connection,
   ../peerid,
   ../crypto/crypto,
@@ -67,7 +67,7 @@ type
     signedPeerRecord*: Opt[Envelope]
 
   Identify* = ref object of LPProtocol
-    peerInfo*: PeerInfo
+    localPeerInfo*: LocalPeerInfo
     sendSignedPeerRecord*: bool
     addressManager*: AddressManager
     observerConnected*: proc(peerId: PeerId): bool {.gcsafe, raises: [].}
@@ -137,22 +137,24 @@ proc makeIdentifyInfo(peer: PeerId, msg: IdentifyMsg): IdentifyInfo =
 
 proc new*(
     T: typedesc[Identify],
-    peerInfo: PeerInfo,
+    localPeerInfo: LocalPeerInfo,
     sendSignedPeerRecord = false,
     addressManager = AddressManager.new(),
 ): T =
   let p = T(
-    peerInfo: peerInfo,
+    localPeerInfo: localPeerInfo,
     sendSignedPeerRecord: sendSignedPeerRecord,
     addressManager: addressManager,
   )
   proc handle(stream: Stream, proto: ProtoCodec) {.async: (raises: [CancelledError]).} =
     trace "handling identify request", stream
 
-    let msg = makeIdentifyMsg(p.peerInfo, stream.observedAddr, p.sendSignedPeerRecord)
+    let currentPeerInfo = p.localPeerInfo.current()
+    let msg =
+      makeIdentifyMsg(currentPeerInfo, stream.observedAddr, p.sendSignedPeerRecord)
     try:
       await stream.writeLp(msg.encode())
-      trace "identify: info sent", stream, info = p.peerInfo
+      trace "identify: info sent", stream, info = currentPeerInfo
     except LPError as e:
       trace "identify handler failed to write message", err = e.msg, stream
     finally:

@@ -9,6 +9,7 @@ import
     protocols/rendezvous,
     protocols/rendezvous/protobuf,
     peerinfo,
+    local_peer_info,
     switch,
     routing_record,
     crypto/crypto,
@@ -105,7 +106,7 @@ proc advertise*(
     rdv: CustomRendezVous, namespace: string, customPeerRecord: CustomPeerRecord
 ) {.async: (raises: [CancelledError, AdvertiseError]).} =
   let se = SignedPayload[CustomPeerRecord].init(
-    rdv.switch.peerInfo.privateKey, customPeerRecord
+    rdv.switch.localPeerInfo.privateKey, customPeerRecord
   ).valueOr:
     raise newException(AdvertiseError, "Failed to sign Custom Peer Record")
   let sprBuff = se.encode()
@@ -179,8 +180,9 @@ suite "RendezVous":
 
     await connect(peerNodes[0], rendezvousNode)
 
-    peerNodes[0].switch.peerInfo.signedPeerRecord =
+    peerNodes[0].switch.localPeerInfo.setTestSignedPeerRecord(
       createCorruptedSignedPeerRecord(peerNodes[0].switch.peerInfo.peerId)
+    )
 
     const namespace = "foo"
     await peerNodes[0].advertise(namespace)

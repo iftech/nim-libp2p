@@ -44,7 +44,7 @@ suite "Service Discovery Component - Lookup Get Ads":
     let serviceName = "cached-service"
     let serviceId = serviceName.hashServiceId()
     let adBytes = makeAdvertisement(
-        serviceName, advertiserNode.switch.peerInfo.privateKey
+        serviceName, advertiserNode.switch.localPeerInfo.privateKey
       )
       .encode()
       .get()
@@ -74,7 +74,7 @@ suite "Service Discovery Component - Lookup Get Ads":
 
     let serviceId = serviceName.hashServiceId()
     let adBytes = makeAdvertisement(
-        serviceName, advertiserNode.switch.peerInfo.privateKey
+        serviceName, advertiserNode.switch.localPeerInfo.privateKey
       )
       .encode()
       .get()
@@ -298,7 +298,7 @@ suite "Service Discovery Component - Lookup Get Ads":
     let discovererNode = setupServiceDiscoveryNode()
     let serviceName = "junk-service"
     let adBytes = makeAdvertisement(
-        serviceName, discovererNode.switch.peerInfo.privateKey
+        serviceName, discovererNode.switch.localPeerInfo.privateKey
       )
       .encode()
       .get()

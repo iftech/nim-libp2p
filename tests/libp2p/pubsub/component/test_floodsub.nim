@@ -327,7 +327,7 @@ suite "FloodSub Component", timeout = 120.seconds:
     waitSubscribeStar(nodes, topic)
 
     # Fires when bigNode re-opens its send stream to smallNode.
-    let smallPeer = bigNode.peers[smallNode.peerInfo.peerId]
+    let smallPeer = bigNode.peers[smallNode.switch.peerInfo.peerId]
     let reopened = newAsyncEvent()
     let onEvent = smallPeer.onEvent
     smallPeer.onEvent = proc(

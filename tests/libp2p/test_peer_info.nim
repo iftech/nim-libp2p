@@ -3,242 +3,169 @@
 
 {.used.}
 
-import
-  ../../libp2p/crypto/crypto,
-  ../../libp2p/address_types,
-  ../../libp2p/multicodec,
-  ../../libp2p/peerinfo,
-  ../../libp2p/peerid,
-  ../../libp2p/protocodec,
-  ../../libp2p/routing_record
+import ../../libp2p/[peerinfo, multicodec]
 import ../tools/[unittest, crypto, multiaddress]
 
-suite "PeerInfo":
-  test "Should init with private key":
-    let seckey = PrivateKey.random()
-    var peerInfo = PeerInfo.new(seckey)
-    var peerId = PeerId.init(seckey).get()
-
-    check peerId == peerInfo.peerId
-    check seckey.getPublicKey().get() == peerInfo.publicKey
-
-  test "tryNew returns the peer info without raising":
-    let seckey = PrivateKey.random()
-    let peerInfo =
-      PeerInfo.tryNew(seckey, protocols = [ProtoCodec("/test/1.0.0")]).get()
-
-    check:
-      peerInfo.peerId == PeerId.init(seckey).get()
-      peerInfo.publicKey == seckey.getPublicKey().get()
-      peerInfo.protocols == @[ProtoCodec("/test/1.0.0")]
-
-  test "Signed peer record":
-    const
-      ExpectedDomain = $multiCodec("libp2p-peer-record")
-      ExpectedPayloadType = @[(byte) 0x03, (byte) 0x01]
-
-    let
-      seckey = PrivateKey.random()
-      peerId = PeerId.init(seckey).get()
-      multiAddresses = @[ma("/ip4/0.0.0.0/tcp/24"), ma("/ip4/0.0.0.0/tcp/25")]
-      peerInfo = PeerInfo.new(seckey, multiAddresses)
-
-    discard peerInfo
-      .publishAddresses(AddressResolution(revision: 1, addrs: multiAddresses))
+suite "PeerInfo snapshot":
+  test "copy preserves values and isolates mutable fields":
+    let key = PrivateKey.random(Ed25519, rng()).get()
+    let original = PeerInfo
+      .newSignedPeerInfo(
+        key, [ma("/ip4/127.0.0.1/tcp/1234")], [ProtoCodec("/first")], "v1", "agent"
+      )
       .get()
-
-    let
-      env = peerInfo.signedPeerRecord.envelope
-      rec = PeerRecord.decode(env.payload()).tryGet()
-
-    # Check envelope fields
+    var copied = original.copy().get()
     check:
-      env.publicKey == peerInfo.publicKey
-      env.payloadType == ExpectedPayloadType
-      env.verify(ExpectedDomain)
-
-    # Check payload (routing record)
+      copied != original
+      copied.peerId == original.peerId
+      copied.addrs == original.addrs
+      copied.protocols == original.protocols
+      copied.protoVersion == original.protoVersion
+      copied.agentVersion == original.agentVersion
+      copied.signedPeerRecord.data == original.signedPeerRecord.data
+      copied.signedPeerRecord.envelope.payloadType ==
+        original.signedPeerRecord.envelope.payloadType
+      copied.signedPeerRecord.envelope.signature ==
+        original.signedPeerRecord.envelope.signature
+    copied.peerId.data[0] = copied.peerId.data[0] xor 1
+    copied.addrs[0] = ma("/ip4/127.0.0.1/tcp/5678")
+    copied.protocols[0] = ProtoCodec("/changed")
+    copied.protoVersion = "v2"
+    copied.agentVersion = "other"
+    copied.signedPeerRecord.data.peerId.data[0] =
+      copied.signedPeerRecord.data.peerId.data[0] xor 1
+    copied.signedPeerRecord.data.addresses[0].address = copied.addrs[0]
+    copied.signedPeerRecord.envelope.payloadType[0] = 0
+    copied.signedPeerRecord.envelope.signature.data[0] =
+      copied.signedPeerRecord.envelope.signature.data[0] xor 1
     check:
-      rec.peerId == peerId
-      rec.seqNo > 0
-      rec.addresses.len == 2
-      rec.addresses[0].address == multiAddresses[0]
-      rec.addresses[1].address == multiAddresses[1]
+      original.peerId != copied.peerId
+      original.addrs == @[ma("/ip4/127.0.0.1/tcp/1234")]
+      original.protocols == @[ProtoCodec("/first")]
+      original.protoVersion == "v1"
+      original.agentVersion == "agent"
+      original.signedPeerRecord.data.peerId == original.peerId
+      original.signedPeerRecord.data.addresses[0].address == original.addrs[0]
+      original.signedPeerRecord.envelope.payloadType == PeerRecord.payloadType()
+      original.signedPeerRecord.envelope.verify($multiCodec("libp2p-peer-record"))
 
-  test "Publication rejects stale and older address revisions":
-    let peerInfo = PeerInfo.new(PrivateKey.random())
-    let first = @[ma("/ip4/1.2.3.4/tcp/1")]
-    let second = @[ma("/ip4/5.6.7.8/tcp/2")]
-    check peerInfo.publishAddresses(AddressResolution(revision: 2, addrs: first)).get()
-    let record = peerInfo.signedPeerRecord
-    check not peerInfo
-      .publishAddresses(AddressResolution(revision: 1, addrs: second))
+  test "copy of nil remains nil":
+    let original: PeerInfo = nil
+    check original.copy().get().isNil
+
+  test "constructs identity, metadata and unique protocols":
+    let key = PrivateKey.random(Ed25519, rng()).get()
+    var addresses = @[ma("/ip4/127.0.0.1/tcp/1234")]
+    var protocols = @[ProtoCodec("/first"), ProtoCodec("/second"), ProtoCodec("/first")]
+    let info = PeerInfo
+      .newSignedPeerInfo(
+        key, addresses, protocols, protoVersion = "v1", agentVersion = "agent"
+      )
       .get()
-    check not peerInfo
-      .publishAddresses(AddressResolution(revision: 3, addrs: second, stale: true))
-      .get()
+    addresses[0] = ma("/ip4/127.0.0.1/tcp/5678")
+    protocols[0] = ProtoCodec("/changed")
+    check info[] ==
+      PeerInfo(
+        peerId: PeerId.init(key).get(),
+        publicKey: key.getPublicKey().get(),
+        addrs: @[ma("/ip4/127.0.0.1/tcp/1234")],
+        protocols: @[ProtoCodec("/first"), ProtoCodec("/second")],
+        protoVersion: "v1",
+        agentVersion: "agent",
+        signedPeerRecord: info.signedPeerRecord,
+      )[]
+
+  test "signing utility signs the initial addresses":
+    let key = PrivateKey.random(ECDSA, rng()).get()
+    let addresses = @[ma("/ip4/1.2.3.4/tcp/24"), ma("/ip4/5.6.7.8/tcp/25")]
+    let peerId = PeerId.init(key).get()
+    let signed = signPeerRecord(key, peerId, addresses).get()
+    let envelope = signed.envelope
+    let record = PeerRecord.decode(envelope.payload()).get()
     check:
-      peerInfo.addrs == first
-      peerInfo.addressRevision == 2
-      peerInfo.signedPeerRecord == record
-    check not peerInfo
-      .publishAddresses(AddressResolution(revision: 4, addrs: first))
-      .get()
+      envelope.publicKey == key.getPublicKey().get()
+      envelope.payloadType == @[byte 0x03, byte 0x01]
+      envelope.verify($multiCodec("libp2p-peer-record"))
+      record.seqNo > 0
+      record ==
+        PeerRecord(
+          peerId: peerId,
+          seqNo: record.seqNo,
+          addresses:
+            @[AddressInfo(address: addresses[0]), AddressInfo(address: addresses[1])],
+        )
+
+  test "signing advances the previous sequence number and detects exhaustion":
+    let key = PrivateKey.random(Ed25519, rng()).get()
+    let peerId = PeerId.init(key).get()
+    let signed = signPeerRecord(key, peerId, [], high(uint64) - 1).get()
     check:
-      peerInfo.addressRevision == 4
-      peerInfo.signedPeerRecord == record
+      signed.data.seqNo == high(uint64)
+      signed.envelope.verify($multiCodec("libp2p-peer-record"))
+      signPeerRecord(key, peerId, [], high(uint64)).isOfError(
+        ErrSignedPeerRecordSeqNoExhausted
+      )
 
-  test "Signing failure preserves the published address snapshot":
-    let peerInfo = PeerInfo.new(PrivateKey.random())
-    let first = @[ma("/ip4/1.2.3.4/tcp/1")]
-    let second = @[ma("/ip4/5.6.7.8/tcp/2")]
-    check peerInfo.publishAddresses(AddressResolution(revision: 1, addrs: first)).get()
-    let record = peerInfo.signedPeerRecord
-    let revision = peerInfo.addressRevision
-    var calls = 0
-    proc observer(p: PeerInfo) {.gcsafe, raises: [].} =
-      inc calls
+  test "signing handles empty addresses and invalid keys":
+    let key = PrivateKey.random(Ed25519, rng()).get()
+    let peerId = PeerId.init(key).get()
+    let signed = signPeerRecord(key, peerId, []).get()
+    let record = PeerRecord.decode(signed.envelope.payload()).get()
+    check:
+      record == PeerRecord(peerId: peerId, seqNo: record.seqNo, addresses: @[])
+      signed.envelope.verify($multiCodec("libp2p-peer-record"))
+      signPeerRecord(PrivateKey(scheme: ECDSA), peerId, []).isOfError(
+        ErrSigningPeerRecordFailed
+      )
 
-    peerInfo.addObserver(observer)
+  test "signing rejects malformed peer records":
+    let key = PrivateKey.random(Ed25519, rng()).get()
+    let peerId = PeerId.init(key).get()
+    let addresses = [ma("/ip4/127.0.0.1/tcp/1234"), MultiAddress()]
+    check:
+      signPeerRecord(key, PeerId(), []).isOfError(ErrPeerInfoInvalidPeerId)
+      signPeerRecord(key, peerId, addresses).isOfError("invalid address")
+      PeerInfo.newSignedPeerInfo(key, addresses).isOfError(
+        ErrPeerInfoSignedRecordInitFailed
+      )
 
-    peerInfo.privateKey = PrivateKey(scheme: ECDSA)
-    check peerInfo
-      .publishAddresses(AddressResolution(revision: 2, addrs: second))
-      .isOfError(ErrSigningPeerRecordFailed)
+  test "signing rejects a peer ID belonging to another key":
+    let key = PrivateKey.random(Ed25519, rng()).get()
+    let otherKey = PrivateKey.random(Ed25519, rng()).get()
+    check signPeerRecord(key, PeerId.init(otherKey).get(), []).isOfError(
+      ErrSigningPeerRecordFailed
+    )
+
+  test "empty addresses still produce a signed record":
+    let key = PrivateKey.random(Ed25519, rng()).get()
+    let info = PeerInfo.newSignedPeerInfo(key).get()
+    let record = PeerRecord.decode(info.signedPeerRecord.envelope.payload()).get()
+    check:
+      info.addrs.len == 0
+      info.protocols.len == 0
+      info.fullAddrs().get().len == 0
+      record == PeerRecord(peerId: info.peerId, seqNo: record.seqNo, addresses: @[])
+      info.signedPeerRecord.envelope.verify($multiCodec("libp2p-peer-record"))
+
+  test "invalid private key returns an error":
+    let key = PrivateKey(scheme: ECDSA)
+    check PeerInfo.newSignedPeerInfo(key).isOfError(ErrPeerInfoInvalidPrivateKey)
+
+  test "full addresses round trip and preserve relay routes":
+    let key = PrivateKey.random(Ed25519, rng()).get()
+    var info = PeerInfo.newSignedPeerInfo(key).get()
+    let relay = PeerId.init(PrivateKey.random(Ed25519, rng()).get()).get()
+    let direct = ma("/ip4/127.0.0.1/tcp/1234")
+    let route = ma("/ip4/127.0.0.1/tcp/4321/p2p/" & $relay & "/p2p-circuit")
+    info.addrs = @[direct, route]
+    let full = info.fullAddrs().get()
+    check full.len == 2
+    for i, address in info.addrs:
+      check:
+        full[i] == toFullAddress(info.peerId, address).get()
+        parseFullAddress(full[i]).get() == (info.peerId, address)
+        parseFullAddress($full[i]).get() == (info.peerId, address)
 
     check:
-      peerInfo.addrs == first
-      peerInfo.signedPeerRecord == record
-      peerInfo.addressRevision == revision
-      calls == 0
-
-  test "Empty initial publication creates a signed record":
-    let peerInfo = PeerInfo.new(PrivateKey.random())
-    check not peerInfo.publishAddresses(AddressResolution(revision: 1)).get()
-    let rec = PeerRecord.decode(peerInfo.signedPeerRecord.envelope.payload()).get()
-    check:
-      rec.peerId == peerInfo.peerId
-      rec.addresses.len == 0
-
-  test "Reordered addresses are published and signed in the new order":
-    let peerInfo = PeerInfo.new(PrivateKey.random())
-    let first = ma("/ip4/1.2.3.4/tcp/1")
-    let second = ma("/ip4/5.6.7.8/tcp/2")
-    check peerInfo
-      .publishAddresses(AddressResolution(revision: 1, addrs: @[first, second]))
-      .get()
-    let previousSeqNo = peerInfo.signedPeerRecord.data.seqNo
-    var calls = 0
-    proc observer(p: PeerInfo) {.gcsafe, raises: [].} =
-      inc calls
-
-    peerInfo.addObserver(observer)
-    check peerInfo
-      .publishAddresses(AddressResolution(revision: 2, addrs: @[second, first]))
-      .get()
-    let record = PeerRecord.decode(peerInfo.signedPeerRecord.envelope.payload()).get()
-    check:
-      peerInfo.addrs == @[second, first]
-      peerInfo.addressRevision == 2
-      record.seqNo > previousSeqNo
-      record.addresses[0].address == second
-      record.addresses[1].address == first
-      calls == 1
-      not peerInfo
-        .publishAddresses(AddressResolution(revision: 3, addrs: @[second, first]))
-        .get()
-      calls == 1
-
-  test "Changed publications advance the signed record sequence number":
-    let key = PrivateKey.random()
-    let peerInfo = PeerInfo.new(key)
-    let first = @[ma("/ip4/1.2.3.4/tcp/1")]
-    let second = @[ma("/ip4/5.6.7.8/tcp/2")]
-    # Establish a timestamp-based sequence number before choosing a future one.
-    discard peerInfo.publishAddresses(AddressResolution(revision: 0)).get()
-    let futureSeqNo = peerInfo.signedPeerRecord.data.seqNo + 1000
-    peerInfo.signedPeerRecord = SignedPeerRecord
-      .init(key, PeerRecord.init(peerInfo.peerId, @[], futureSeqNo))
-      .get()
-    check peerInfo.publishAddresses(AddressResolution(revision: 1, addrs: first)).get()
-    let firstRecord = peerInfo.signedPeerRecord
-    check firstRecord.data.seqNo == futureSeqNo + 1
-    check peerInfo.publishAddresses(AddressResolution(revision: 2, addrs: second)).get()
-    let secondRecord = peerInfo.signedPeerRecord
-    check:
-      secondRecord.data.seqNo == firstRecord.data.seqNo + 1
-      PeerRecord.decode(secondRecord.envelope.payload()).get().addresses[0].address ==
-        second[0]
-      not peerInfo.publishAddresses(AddressResolution(revision: 3, addrs: second)).get()
-      peerInfo.signedPeerRecord == secondRecord
-
-  test "Observers fire on notifyObservers":
-    let
-      seckey = PrivateKey.random()
-      multiAddresses = @[ma("/ip4/0.0.0.0/tcp/24")]
-      peerInfo = PeerInfo.new(seckey, multiAddresses)
-
-    var
-      callsA = 0
-      callsB = 0
-
-    proc obsA(p: PeerInfo) {.gcsafe, raises: [].} =
-      inc callsA
-
-    proc obsB(p: PeerInfo) {.gcsafe, raises: [].} =
-      inc callsB
-
-    peerInfo.addObserver(obsA)
-    peerInfo.addObserver(obsB)
-    peerInfo.addObserver(nil) # nil guard: must be no-op
-
-    peerInfo.notifyObservers()
-    check:
-      callsA == 1
-      callsB == 1
-
-    peerInfo.notifyObservers()
-    check:
-      callsA == 2
-      callsB == 2
-
-    # removed observer is not triggered
-    peerInfo.removeObserver(obsA)
-    peerInfo.notifyObservers()
-    check:
-      callsA == 2
-      callsB == 3
-
-  test "Observers fire only when published addresses change":
-    let
-      seckey = PrivateKey.random()
-      multiAddresses = @[ma("/ip4/0.0.0.0/tcp/24")]
-      peerInfo = PeerInfo.new(seckey)
-
-    var
-      calls: int
-      seenAddrs: seq[MultiAddress]
-
-    proc obs(p: PeerInfo) {.gcsafe, raises: [].} =
-      inc calls
-      seenAddrs = p.addrs
-
-    peerInfo.addObserver(obs)
-
-    # A changed snapshot notifies after signing.
-    discard peerInfo
-      .publishAddresses(AddressResolution(revision: 1, addrs: multiAddresses))
-      .get()
-    check:
-      calls == 1
-      seenAddrs == peerInfo.addrs
-
-    # An unchanged snapshot preserves the record and does not notify.
-    let recordBefore = peerInfo.signedPeerRecord
-    check not peerInfo
-      .publishAddresses(AddressResolution(revision: 2, addrs: multiAddresses))
-      .get()
-    check:
-      calls == 1
-      peerInfo.addressRevision == 2
-      peerInfo.signedPeerRecord == recordBefore
+      parseFullAddress(direct).isOfError(ErrPeerInfoMissingPeerId)
+      parseFullAddress("not a multiaddress").isErr

@@ -478,7 +478,7 @@ proc advertise*[E](
     peers: seq[PeerId],
 ) {.async: (raises: [CancelledError, AdvertiseError]).} =
   let signedPeerRecord = SignedPayload[E].init(
-    rdv.switch.peerInfo.privateKey, customPeerRecord
+    rdv.switch.localPeerInfo.privateKey, customPeerRecord
   ).valueOr:
     info "Can't create the signed peer record", err = error
     return

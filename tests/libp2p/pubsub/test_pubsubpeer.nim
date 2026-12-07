@@ -117,7 +117,8 @@ suite "PubSubPeer send stream":
       check peerId notin gossip.peers
 
     sw.addPeerEventHandler(onJoined, PeerEventKind.Joined)
-    remote.peerInfo.protocols = @[]
+    for codec in remote.peerInfo.protocols:
+      remote.setAdvertised(codec, false)
     await sw.connect(remoteId, remote.peerInfo.addrs)
     check:
       remoteId in sw.peerStore[ProtoBook]

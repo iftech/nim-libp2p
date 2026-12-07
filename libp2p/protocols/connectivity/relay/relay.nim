@@ -23,7 +23,7 @@ import
   ../../../utils/future,
   ../../../signed_envelope
 
-# TODO iftech/nim-libp2p#3616
+# TODO:3628
 # * Eventually replace std/times by chronos/timer. Currently chronos/timer
 #   doesn't offer the possibility to get a datetime in UNIX UTC
 # * Eventually add an access control list in the handleReserve, handleConnect
@@ -79,7 +79,7 @@ proc createReserveResponse(
   let
     expireUnix = expire.toTime.toUnix.uint64
     v = Voucher.init(r.switch.peerInfo.peerId, pid, expireUnix)
-    sv = ?SignedVoucher.init(r.switch.peerInfo.privateKey, v)
+    sv = ?SignedVoucher.init(r.switch.localPeerInfo.privateKey, v)
     ma = ?MultiAddress.init("/p2p/" & $r.switch.peerInfo.peerId).orErr(
       CryptoError.KeyError
     )

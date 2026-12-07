@@ -326,7 +326,7 @@ proc record*(disco: ServiceDiscovery): LPResult[SignedExtendedPeerRecord] =
     services = disco.services.toSeq(),
   )
 
-  SignedExtendedPeerRecord.build(peerInfo.privateKey, peerRecord)
+  SignedExtendedPeerRecord.build(disco.switch.localPeerInfo.privateKey, peerRecord)
 
 proc toPeerInfos*(peers: seq[Peer]): seq[PeerInfo] =
   var peerInfos: seq[PeerInfo]
