@@ -31,12 +31,7 @@ proc new*(
   if snapshot.isNil:
     return err("missing peer info snapshot")
 
-  ok(
-    LocalPeerInfo(
-      key: ?key.copy(),
-      snapshot: ?snapshot.copy(),
-    )
-  )
+  ok(LocalPeerInfo(key: ?key.copy(), snapshot: ?snapshot.copy()))
 
 proc addressRevision*(p: LocalPeerInfo): uint64 =
   p.addressRevision
