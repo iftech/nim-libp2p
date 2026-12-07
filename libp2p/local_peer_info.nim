@@ -23,7 +23,6 @@ type
     snapshot: PeerInfo
     key: PrivateKey
     addressRevision: uint64
-    hasAddressSnapshot: bool
     observers: seq[PeerInfoObserver]
 
 proc new*(
@@ -99,7 +98,7 @@ proc publishAddresses*(
     return ok(false)
 
   let changed = p.snapshot.addrs != resolution.addrs
-  if not changed and p.hasAddressSnapshot:
+  if not changed:
     p.addressRevision = resolution.revision
     return ok(false)
 
@@ -111,7 +110,6 @@ proc publishAddresses*(
   p.snapshot.addrs = addresses
   p.snapshot.signedPeerRecord = signed
   p.addressRevision = resolution.revision
-  p.hasAddressSnapshot = true
   if changed:
     p.emit(PeerInfoChangeKind.AddressesChanged)
   ok(changed)

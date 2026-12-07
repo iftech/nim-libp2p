@@ -224,16 +224,15 @@ suite "LocalPeerInfo":
       updated.data.seqNo == initial.data.seqNo + 1
       SignedPeerRecord.decode(updated.envelope.encode()).get().data == updated.data
 
-  test "empty initial address publication signs without notifying":
+  test "unchanged initial address publication reuses the signed record":
     let key = PrivateKey.random(Ed25519, rng()).get()
     let local = LocalPeerInfo.new(key, PeerInfo.newSignedPeerInfo(key).get()).get()
     let recorder = newEventRecorder(local)
-    var signed: SignedPeerRecord
+    let signed = local.current().signedPeerRecord
 
     check not local.publishAddresses(AddressResolution(revision: 1)).get()
-    signed = local.current().signedPeerRecord
-
     check:
+      local.current().signedPeerRecord == signed
       signed.data ==
         PeerRecord(peerId: local.peerId, seqNo: signed.data.seqNo, addresses: @[])
       local.addressRevision == 1
