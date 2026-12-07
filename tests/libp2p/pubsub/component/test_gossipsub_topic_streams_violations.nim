@@ -31,10 +31,10 @@ suite "GossipSub Component - Topic streams violations and penalties":
     await connect(nodes[0], nodes[1])
     waitSubscribeStar(nodes, topic)
 
-    let peer = nodes[0].peers.getOrDefault(nodes[1].peerInfo.peerId)
+    let peer = nodes[0].peers.getOrDefault(nodes[1].switch.peerInfo.peerId)
     check peer.extensionsState.peerHasTopicStreams(peer.peerId)
 
-    let msg = Message.init(nodes[0].peerInfo, "invalid stream", topic, 20'u64)
+    let msg = Message.init(nodes[0].switch.peerInfo, "invalid stream", topic, 20'u64)
     peer.trackSend(
       peer.sendEncoded(RPCMsg.withMessages(msg).encode(false), MessagePriority.High)
     )
@@ -101,9 +101,9 @@ suite "GossipSub Component - Topic streams violations and penalties":
     defer:
       await topicStream.close()
     await topicStream.writeLp(TopicRPCHeader(topic: topic).encode())
-    await topicStream.writeLp(
-      Message.init(peer.peerInfo, msg, topic, 1'u64).topicRPC().encode()
-    )
+    var message = Message.init(peer.peerInfo, msg, topic, 1'u64)
+    check message.signMessage(peer.localPeerInfo.privateKey).isOk
+    await topicStream.writeLp(message.topicRPC().encode())
     check (await handled.popFirst()) == msg
 
     let controlStream = await peer.dial(nodes[0].switch, GossipSubCodec_13)
@@ -158,9 +158,9 @@ suite "GossipSub Component - Topic streams violations and penalties":
     defer:
       await stream.close()
     await stream.writeLp(TopicRPCHeader(topic: topic).encode())
-    await stream.writeLp(
-      Message.init(peer.peerInfo, msg, topic, 1'u64).topicRPC().encode()
-    )
+    var message = Message.init(peer.peerInfo, msg, topic, 1'u64)
+    check message.signMessage(peer.localPeerInfo.privateKey).isOk
+    await stream.writeLp(message.topicRPC().encode())
     check (await handled.popFirst()) == msg
 
     let control = await peer.dial(nodes[0].switch, GossipSubCodec_12)
@@ -190,7 +190,7 @@ suite "GossipSub Component - Topic streams violations and penalties":
     discard await nodes[0].publish(topic, "data")
     await received
     # nodes[1]'s end of the topic stream that nodes[0] opened to deliver the message
-    let stream = nodes[1].inboundTopicStreams(nodes[0].peerInfo.peerId)[0]
+    let stream = nodes[1].inboundTopicStreams(nodes[0].switch.peerInfo.peerId)[0]
     await stream.write(@[1.byte])
     checkUntilTimeout:
       not nodes[0].switch.isConnected(nodes[1].switch)
@@ -232,8 +232,8 @@ suite "GossipSub Component - Topic streams violations and penalties":
     waitSubscribeStar(nodes, topic)
 
     check:
-      nodes[0].extensionsState.peerHasTopicStreams(nodes[1].peerInfo.peerId)
-      nodes[1].extensionsState.peerHasTopicStreams(nodes[0].peerInfo.peerId)
+      nodes[0].extensionsState.peerHasTopicStreams(nodes[1].switch.peerInfo.peerId)
+      nodes[1].extensionsState.peerHasTopicStreams(nodes[0].switch.peerInfo.peerId)
 
     discard await nodes[1].publish(topic, "data")
 
@@ -259,7 +259,7 @@ suite "GossipSub Component - Topic streams violations and penalties":
       .toGossipSub()
     startAndDeferStop(nodes)
 
-    let remotePeerId = nodes[0].peerInfo.peerId
+    let remotePeerId = nodes[0].switch.peerInfo.peerId
     nodes[1].addObserver(
       PubSubObserver(
         onRecv: proc(peer: PubSubPeer, msg: var RPCMsg) {.gcsafe, raises: [].} =
@@ -292,8 +292,8 @@ suite "GossipSub Component - Topic streams violations and penalties":
     check nodes[1].gossipsub.getOrDefault(topic).len == 1
 
     check:
-      nodes[0].extensionsState.peerHasTopicStreams(nodes[1].peerInfo.peerId)
-      nodes[1].extensionsState.peerHasTopicStreams(nodes[0].peerInfo.peerId)
+      nodes[0].extensionsState.peerHasTopicStreams(nodes[1].switch.peerInfo.peerId)
+      nodes[1].extensionsState.peerHasTopicStreams(nodes[0].switch.peerInfo.peerId)
 
     discard await nodes[1].publish(topic, "data")
 
@@ -340,7 +340,7 @@ suite "GossipSub Component - Topic streams violations and penalties":
       await graylistedStream.close()
     await graylistedStream.writeLp(TopicRPCHeader(topic: topic).encode())
     await graylistedStream.writeLp(
-      Message.init(nodes[1].peerInfo, firstMsg, topic, 1'u64).topicRPC().encode()
+      Message.init(nodes[1].switch.peerInfo, firstMsg, topic, 1'u64).topicRPC().encode()
     )
     # nodes[0] drops the frame before it reads the end of the stream and ends its side
     await graylistedStream.closeWrite()
@@ -355,9 +355,9 @@ suite "GossipSub Component - Topic streams violations and penalties":
     defer:
       await stream.close()
     await stream.writeLp(TopicRPCHeader(topic: topic).encode())
-    await stream.writeLp(
-      Message.init(nodes[1].peerInfo, secondMsg, topic, 2'u64).topicRPC().encode()
-    )
+    var message = Message.init(nodes[1].switch.peerInfo, secondMsg, topic, 2'u64)
+    check message.signMessage(nodes[1].localPeerInfo.privateKey).isOk
+    await stream.writeLp(message.topicRPC().encode())
     check (await handled.popFirst()) == secondMsg
 
   asyncTest "peer whose topic stream header or frame exceeds maximum message size gets 0.1 behaviour penalty":
@@ -375,7 +375,7 @@ suite "GossipSub Component - Topic streams violations and penalties":
       startAndDeferStop(nodes)
 
       await connect(nodes[0], nodes[1])
-      let peer = nodes[0].peers.getOrDefault(nodes[1].peerInfo.peerId)
+      let peer = nodes[0].peers.getOrDefault(nodes[1].switch.peerInfo.peerId)
       check peer.behaviourPenalty == 0.0
 
       let stream = await nodes[1].switch.dial(nodes[0].switch, TopicStreamsCodec)
@@ -425,7 +425,7 @@ suite "GossipSub Component - Topic streams violations and penalties":
       nodes[0].parameters.graylistThreshold = graylistThreshold
       # never refills, so the spent budget is exactly the charge
       let bucket = TokenBucket.new(budget, ZeroDuration)
-      nodes[0].peers.getOrDefault(nodes[1].peerInfo.peerId).overheadRateLimitOpt =
+      nodes[0].peers.getOrDefault(nodes[1].switch.peerInfo.peerId).overheadRateLimitOpt =
         Opt.some(bucket)
 
       let stream = await nodes[1].switch.dial(nodes[0].switch, TopicStreamsCodec)

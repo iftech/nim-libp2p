@@ -20,7 +20,7 @@ import
   ./rpc/[messages, message, protobuf],
   ../protocol,
   ../../stream/connection,
-  ../../peerinfo,
+  ../../local_peer_info,
   ../../peerid,
   ../../utils/[opt, shortlog, collections],
   ../../switch
@@ -1078,10 +1078,16 @@ method publish*(
 
   let msg =
     if g.anonymize:
-      Message.init(Opt.none(PeerInfo), data, topic, Opt.none(uint64), false)
+      Message.init(Opt.none(PeerInfo), data, topic, Opt.none(uint64))
     else:
       inc g.msgSeqno
-      Message.init(Opt.some(g.peerInfo), data, topic, Opt.some(g.msgSeqno), g.sign)
+      var message =
+        Message.init(g.localPeerInfo.peerId, data, topic, Opt.some(g.msgSeqno))
+      if g.sign:
+        message.signMessage(g.localPeerInfo.privateKey).isOkOr:
+          error "Failed to sign pubsub message", error = error
+          return 0
+      message
 
   # Application-published messages are never split - reject oversized messages
   # up front so the caller can handle the error before any dedup/cache side

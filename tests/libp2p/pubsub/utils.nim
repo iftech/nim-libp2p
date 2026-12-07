@@ -298,7 +298,7 @@ proc setDefaultTopicParams*(nodes: seq[GossipSub], topic: string): void =
     node.topicParams.mgetOrPut(topic, TopicParams.init()).topicWeight = 1.0
 
 proc getNodeByPeerId*[T: PubSub](nodes: seq[T], peerId: PeerId): GossipSub =
-  let filteredNodes = nodes.filterIt(it.peerInfo.peerId == peerId)
+  let filteredNodes = nodes.filterIt(it.switch.peerInfo.peerId == peerId)
   check:
     filteredNodes.len == 1
   return filteredNodes[0]
@@ -372,7 +372,7 @@ template waitSubscribeStar*[T: PubSub](
 template waitSubscribe*[T: PubSub](dialer, receiver: T, topic: string): untyped =
   if dialer.switch.peerInfo.peerId == receiver.switch.peerInfo.peerId:
     return
-  let peerId = receiver.peerInfo.peerId
+  let peerId = receiver.switch.peerInfo.peerId
 
   when T is GossipSub:
     checkUntilTimeout:
@@ -391,7 +391,7 @@ proc waitSubGraph*[T: PubSub](nodes: seq[T], key: string) {.async.} =
       nodesMesh: Table[PeerId, seq[PeerId]]
       seen: HashSet[PeerId]
     for n in nodes:
-      nodesMesh[n.peerInfo.peerId] =
+      nodesMesh[n.switch.peerInfo.peerId] =
         toSeq(n.mesh.getOrDefault(key).items()).mapIt(it.peerId)
     var ok = 0
     for n in nodes:
@@ -403,7 +403,7 @@ proc waitSubGraph*[T: PubSub](nodes: seq[T], key: string) {.async.} =
         for peer in nodesMesh.getOrDefault(p):
           explore(peer)
 
-      explore(n.peerInfo.peerId)
+      explore(n.switch.peerInfo.peerId)
       if seen.len == nodes.len:
         ok.inc()
 
@@ -551,7 +551,7 @@ proc findAndUnsubscribePeers*[T: PubSub](
 ) =
   for i in 0 ..< nodes.len:
     let node = nodes[i]
-    if peers.anyIt(it == node.peerInfo.peerId):
+    if peers.anyIt(it == node.switch.peerInfo.peerId):
       node.unsubscribe(topic, voidTopicHandler)
 
 proc `$`*(peer: PubSubPeer): string =
@@ -586,4 +586,4 @@ proc addDirectPeerStar*[T: PubSub](nodes: seq[T]) {.async.} =
   await allFuturesRaising(futs)
 
 proc pluckPeerId*[T: PubSub](nodes: seq[T]): seq[PeerId] =
-  nodes.mapIt(it.peerInfo.peerId)
+  nodes.mapIt(it.switch.peerInfo.peerId)

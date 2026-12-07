@@ -225,14 +225,14 @@ suite "Switch":
     resolver.txtResponses["_dnsaddr.test.io"] =
       @["dnsaddr=" & $switch1.peerInfo.addrs[0] & "/p2p/" & $switch1.peerInfo.peerId]
 
-    check:
-      (await switch2.connect(ma("/dnsaddr/test.io/"), true)) == switch1.peerInfo.peerId
+    let dnsPeerId = await switch2.connect(ma("/dnsaddr/test.io/"), true)
+    check dnsPeerId == switch1.peerInfo.peerId
     await switch2.disconnect(switch1)
 
     # via direct ip
     check not switch2.isConnected(switch1)
-    check:
-      (await switch2.connect(switch1.peerInfo.addrs[0], true)) == switch1.peerInfo.peerId
+    let directPeerId = await switch2.connect(switch1.peerInfo.addrs[0], true)
+    check directPeerId == switch1.peerInfo.peerId
 
     await switch2.disconnect(switch1)
 

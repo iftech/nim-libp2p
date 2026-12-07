@@ -7,9 +7,9 @@ import ../../libp2p/[local_peer_info, multicodec]
 import ../tools/[unittest, crypto, multiaddress]
 
 const
-  p1 = "/one"
-  p2 = "/two"
-  p3 = "/three"
+  p1 = ProtoCodec("/one")
+  p2 = ProtoCodec("/two")
+  p3 = ProtoCodec("/three")
 
 let
   FirstAddress = ma("/ip4/1.2.3.4/tcp/1")
@@ -17,7 +17,7 @@ let
 
 type EventRecorder = ref object
   events: seq[PeerInfoChangeKind]
-  observedProtocols: seq[seq[string]]
+  observedProtocols: seq[seq[ProtoCodec]]
   observer: PeerInfoObserver
 
 proc newEventRecorder(local: LocalPeerInfo): EventRecorder =
@@ -79,7 +79,7 @@ suite "LocalPeerInfo":
     local.setProtocols(protocols)
     local.setMetadata("v1", "nim-test-agent")
     addresses[0] = SecondAddress
-    protocols[0] = "/changed"
+    protocols[0] = ProtoCodec("/changed")
     snapshot = local.current()
 
     check:
@@ -99,7 +99,7 @@ suite "LocalPeerInfo":
       local.addressRevision == 0
 
     snapshot.addrs[0] = addresses[0]
-    snapshot.protocols[0] = "/mutated"
+    snapshot.protocols[0] = ProtoCodec("/mutated")
     snapshot.signedPeerRecord.envelope.signature.data[0] = 0
     snapshot.peerId.data[0] = 0
     snapshot.signedPeerRecord.data.peerId.data[0] = 0
@@ -121,7 +121,7 @@ suite "LocalPeerInfo":
     let key = PrivateKey.random(Ed25519, rng()).get()
     let local = LocalPeerInfo.new(key, PeerInfo.newSignedPeerInfo(key).get()).get()
     let mutating: PeerInfoObserver = proc(p: PeerInfo, kind: PeerInfoChangeKind) =
-      p.protocols.add("/corruption")
+      p.protocols.add(ProtoCodec("/corruption"))
     var recorder: EventRecorder
 
     local.addObserver(nil)
@@ -131,7 +131,7 @@ suite "LocalPeerInfo":
     local.addProtocol(p2)
     local.addProtocol(p2)
     local.removeProtocol(p1)
-    local.removeProtocol("/missing")
+    local.removeProtocol(ProtoCodec("/missing"))
     local.setMetadata("v1", "agent")
     local.setMetadata("v1", "agent")
     local.removeObserver(recorder.observer)

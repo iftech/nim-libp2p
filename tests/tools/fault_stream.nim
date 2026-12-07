@@ -96,7 +96,7 @@ method readOnce*(
 
 proc new*(T: typedesc[FaultSwitch], base: Switch, stream: Stream): T =
   T(
-    peerInfo: base.peerInfo,
+    localPeerInfo: base.localPeerInfo,
     peerStore: base.peerStore,
     connManager: base.connManager,
     transports: base.transports,

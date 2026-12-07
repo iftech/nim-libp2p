@@ -168,7 +168,7 @@ type
     stopping: bool
     peerStopFuts: seq[Future[void].Raising([])] # cleanup outlives removal from peers
     switch*: Switch # the switch used to dial/connect to peers
-    peerInfo*: PeerInfo # this peer's info
+    localPeerInfo*: LocalPeerInfo # this peer's info
     topics*: Table[string, TopicData] # the topics that _we_ are interested in
     peers*: Table[PeerId, PubSubPeer]
       #\
@@ -835,7 +835,7 @@ proc init*[PubParams: object | bool](
     when PubParams is bool:
       P(
         switch: switch,
-        peerInfo: switch.peerInfo,
+        localPeerInfo: switch.localPeerInfo,
         triggerSelf: triggerSelf,
         anonymize: anonymize,
         verifySignature: verifySignature,
@@ -850,7 +850,7 @@ proc init*[PubParams: object | bool](
     else:
       P(
         switch: switch,
-        peerInfo: switch.peerInfo,
+        localPeerInfo: switch.localPeerInfo,
         triggerSelf: triggerSelf,
         anonymize: anonymize,
         verifySignature: verifySignature,

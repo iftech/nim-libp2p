@@ -46,7 +46,7 @@ proc new*(
 ): T =
   return SwitchStub(
     switch: switch,
-    peerInfo: switch.peerInfo,
+    localPeerInfo: switch.localPeerInfo,
     ms: switch.ms,
     transports: switch.transports,
     connManager: switch.connManager,

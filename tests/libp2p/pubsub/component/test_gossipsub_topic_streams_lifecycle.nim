@@ -49,9 +49,9 @@ suite "GossipSub Component - Topic streams lifecycle":
     defer:
       await stream.close()
     await stream.writeLp(TopicRPCHeader(topic: topic).encode())
-    await stream.writeLp(
-      Message.init(nodes[1].peerInfo, firstMessage, topic, 1'u64).topicRPC().encode()
-    )
+    var firstMsg = Message.init(nodes[1].switch.peerInfo, firstMessage, topic, 1'u64)
+    check firstMsg.signMessage(nodes[1].localPeerInfo.privateKey).isOk
+    await stream.writeLp(firstMsg.topicRPC().encode())
     check (await handled.popFirst()) == firstMessage
 
     await nodes[0].stop() # the switch keeps running
@@ -59,9 +59,9 @@ suite "GossipSub Component - Topic streams lifecycle":
     # nodes[0] never writes on this stream, so reading 0 bytes means it closed its side
     check (await stream.readOnce(addr data, 1)) == 0
 
-    await stream.writeLp(
-      Message.init(nodes[1].peerInfo, secondMessage, topic, 2'u64).topicRPC().encode()
-    )
+    var secondMsg = Message.init(nodes[1].switch.peerInfo, secondMessage, topic, 2'u64)
+    check secondMsg.signMessage(nodes[1].localPeerInfo.privateKey).isOk
+    await stream.writeLp(secondMsg.topicRPC().encode())
     await readerDone.wait()
     await allFutures(nodes[0].pendingTasks)
     check handled.len == 0
@@ -114,7 +114,7 @@ suite "GossipSub Component - Topic streams lifecycle":
     discard await nodes[0].publish(topic, firstMsg)
     check (await handled.popFirst()) == firstMsg
     # nodes[1]'s end of the topic stream that nodes[0] opened to deliver the message
-    let stream = nodes[1].inboundTopicStreams(nodes[0].peerInfo.peerId)[0]
+    let stream = nodes[1].inboundTopicStreams(nodes[0].switch.peerInfo.peerId)[0]
     await stream.close() # as nodes[1]'s GossipSub does when it unsubscribes
     # nodes[1]'s reader ends once nodes[0] closes its side, so the next message needs a new stream
     await readerDone.wait()
@@ -142,11 +142,11 @@ suite "GossipSub Component - Topic streams lifecycle":
     discard await nodes[0].publish(topic, "data")
     await received
     # nodes[1]'s end of the topic stream that nodes[0] opened to deliver the message
-    let stream = nodes[1].inboundTopicStreams(nodes[0].peerInfo.peerId)[0]
+    let stream = nodes[1].inboundTopicStreams(nodes[0].switch.peerInfo.peerId)[0]
     nodes[0].unsubscribeAll(topic)
     # nodes[1] stays subscribed, so only nodes[0] can end the stream
     await stream.join()
-    check nodes[1].inboundTopicStreams(nodes[0].peerInfo.peerId).len == 0
+    check nodes[1].inboundTopicStreams(nodes[0].switch.peerInfo.peerId).len == 0
 
   asyncTest "topic stream for another topic stays open when the node unsubscribes":
     let nodes = generateNodes(
@@ -168,14 +168,14 @@ suite "GossipSub Component - Topic streams lifecycle":
     const firstMsg = "first"
     discard await nodes[1].publish(otherTopic, firstMsg)
     check (await handled.popFirst()) == firstMsg
-    let streams = nodes[0].inboundTopicStreams(nodes[1].peerInfo.peerId)
+    let streams = nodes[0].inboundTopicStreams(nodes[1].switch.peerInfo.peerId)
     nodes[0].unsubscribeAll(topic)
 
     const secondMsg = "second"
     discard await nodes[1].publish(otherTopic, secondMsg)
     check:
       (await handled.popFirst()) == secondMsg
-      nodes[0].inboundTopicStreams(nodes[1].peerInfo.peerId) == streams
+      nodes[0].inboundTopicStreams(nodes[1].switch.peerInfo.peerId) == streams
 
   asyncTest "topic stream the node opened ends when the peer unsubscribes without closing it":
     let nodes = generateNodes(
@@ -195,13 +195,15 @@ suite "GossipSub Component - Topic streams lifecycle":
     discard await nodes[0].publish(topic, "data")
     await received
     # nodes[1]'s end of the topic stream that nodes[0] opened to deliver the message
-    let stream = nodes[1].inboundTopicStreams(nodes[0].peerInfo.peerId)[0]
+    let stream = nodes[1].inboundTopicStreams(nodes[0].switch.peerInfo.peerId)[0]
     # nodes[1] announces an unsubscribe but stays subscribed, so only nodes[0] can end the stream
     nodes[1].sendSubs(
-      nodes[1].peers.getOrDefault(nodes[0].peerInfo.peerId), [topic], subscribe = false
+      nodes[1].peers.getOrDefault(nodes[0].switch.peerInfo.peerId),
+      [topic],
+      subscribe = false,
     )
     await stream.join()
-    check nodes[1].inboundTopicStreams(nodes[0].peerInfo.peerId).len == 0
+    check nodes[1].inboundTopicStreams(nodes[0].switch.peerInfo.peerId).len == 0
 
   asyncTest "topic stream the node opened ends when its fanout expires":
     let nodes = generateNodes(
@@ -222,10 +224,10 @@ suite "GossipSub Component - Topic streams lifecycle":
     discard await nodes[0].publish(topic, "data")
     await received
     # nodes[1]'s end of the topic stream that nodes[0] opened to deliver the message
-    let stream = nodes[1].inboundTopicStreams(nodes[0].peerInfo.peerId)[0]
+    let stream = nodes[1].inboundTopicStreams(nodes[0].switch.peerInfo.peerId)[0]
     nodes[0].lastFanoutPubSub[topic] = Moment.now() # expires at the next heartbeat
     await stream.join()
-    check nodes[1].inboundTopicStreams(nodes[0].peerInfo.peerId).len == 0
+    check nodes[1].inboundTopicStreams(nodes[0].switch.peerInfo.peerId).len == 0
 
   asyncTest "topic stream stays open when fanout expires for a topic the node subscribed to since":
     let nodes = generateNodes(
@@ -245,7 +247,7 @@ suite "GossipSub Component - Topic streams lifecycle":
     const firstMsg = "first"
     discard await nodes[0].publish(topic, firstMsg)
     check (await handled.popFirst()) == firstMsg
-    let streams = nodes[1].inboundTopicStreams(nodes[0].peerInfo.peerId)
+    let streams = nodes[1].inboundTopicStreams(nodes[0].switch.peerInfo.peerId)
     nodes[0].subscribe(topic, voidTopicHandler)
     nodes[0].lastFanoutPubSub[topic] = Moment.now() # expires at the next heartbeat
     checkUntilTimeout:
@@ -255,4 +257,4 @@ suite "GossipSub Component - Topic streams lifecycle":
     discard await nodes[0].publish(topic, secondMsg)
     check:
       (await handled.popFirst()) == secondMsg
-      nodes[1].inboundTopicStreams(nodes[0].peerInfo.peerId) == streams
+      nodes[1].inboundTopicStreams(nodes[0].switch.peerInfo.peerId) == streams

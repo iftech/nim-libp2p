@@ -5,6 +5,7 @@
 
 import std/sequtils
 import chronos
+import ../../../../libp2p/switch
 import ./[utils, waggle_node]
 import ../../../tools/[unittest, lifecycle, topology]
 

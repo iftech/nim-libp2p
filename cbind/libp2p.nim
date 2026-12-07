@@ -1202,7 +1202,9 @@ proc libp2pCreateXpr*(
 
   let peerRecord = ExtendedPeerRecord.init(peerInfo.peerId, addresses, seqNo, services)
 
-  let xpr = SignedExtendedPeerRecord.build(peerInfo.privateKey, peerRecord).valueOr:
+  let xpr = SignedExtendedPeerRecord.build(
+    lib.switch.localPeerInfo.privateKey, peerRecord
+  ).valueOr:
     return err(error)
 
   ok(xpr.encode())

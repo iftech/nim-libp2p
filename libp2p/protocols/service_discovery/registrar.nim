@@ -204,8 +204,7 @@ proc isValidTicket(
   if ticket.advertisement.get(@[]) != regMsg.advertisement.get(@[]):
     return err("message & ticket advertisement mismatch")
 
-  let registrarPubKey = disco.switch.peerInfo.privateKey.getPublicKey().valueOr:
-    return err(error, "failed to get registrar public key")
+  let registrarPubKey = disco.switch.localPeerInfo.publicKey
 
   if not ticket.verify(registrarPubKey):
     return err("ticket fails verification")
@@ -392,7 +391,7 @@ proc registration*(
   ticketOpt.ifValue(t):
     ticket.tInit = t.tInit
 
-  if ticket.sign(disco.switch.peerInfo.privateKey).isErr:
+  if ticket.sign(disco.switch.localPeerInfo.privateKey).isErr:
     error "Failed to sign ticket"
 
     cd_register_requests.inc(
