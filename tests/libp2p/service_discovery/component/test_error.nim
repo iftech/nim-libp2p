@@ -75,7 +75,7 @@ suite "Service Discovery Component - Error Handling":
     let received =
       Future[void].Raising([CancelledError]).init("service discovery request received")
     registrarNode.handler = proc(
-        stream: Stream, proto: string
+        stream: Stream, proto: ProtoCodec
     ) {.async: (raises: [CancelledError]).} =
       try:
         discard await stream.readLp(ServiceDiscoveryMaxMsgSize)
@@ -110,9 +110,9 @@ suite "Service Discovery Component - Error Handling":
     # msgType = 99 is outside the MessageType enum, so decodeEnum will reject it.
     let invalidMsg = @[8'u8, 99]
 
+    let reply = clientSwitch.sendRawMessage(registrarNode, invalidMsg)
     expect AsyncTimeoutError:
-      discard
-        await clientSwitch.sendRawMessage(registrarNode, invalidMsg).wait(2.seconds)
+      discard await reply.wait(2.seconds) #nolint
 
   asyncTest "REGISTER without register body returns Rejected":
     let registrarNode = setupServiceDiscoveryNode()
@@ -221,7 +221,9 @@ suite "Service Discovery Component - Error Handling":
     let registrar = createSwitch()
     let oversizedReply = newSeq[byte](ServiceDiscoveryMaxMsgSize + 1)
 
-    proc handle(stream: Stream, proto: string) {.async: (raises: [CancelledError]).} =
+    proc handle(
+        stream: Stream, proto: ProtoCodec
+    ) {.async: (raises: [CancelledError]).} =
       defer:
         await stream.close()
       try:
@@ -260,7 +262,9 @@ suite "Service Discovery Component - Error Handling":
     let registrar = createSwitch()
     let reply = kad_protobuf.Message(msgType: kad_protobuf.MessageType.getAds)
 
-    proc handle(stream: Stream, proto: string) {.async: (raises: [CancelledError]).} =
+    proc handle(
+        stream: Stream, proto: ProtoCodec
+    ) {.async: (raises: [CancelledError]).} =
       defer:
         await stream.closeWithEOF()
       try:
@@ -296,7 +300,9 @@ suite "Service Discovery Component - Error Handling":
     let registrar = createSwitch()
     let reply = kad_protobuf.Message(msgType: kad_protobuf.MessageType.getAds)
 
-    proc handle(stream: Stream, proto: string) {.async: (raises: [CancelledError]).} =
+    proc handle(
+        stream: Stream, proto: ProtoCodec
+    ) {.async: (raises: [CancelledError]).} =
       defer:
         await stream.reset()
       try:

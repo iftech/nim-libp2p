@@ -6,6 +6,7 @@
 import std/sequtils
 import pkg/[chronicles]
 import ./results
+import ./protocodec
 import
   address_types,
   peerid,
@@ -19,7 +20,7 @@ import
 
 export
   address_types, peerid, multiaddress, crypto, routing_record, peeraddrpolicy, errors,
-  results
+  results, protocodec
 
 logScope:
   topics = "libp2p peer-info"
@@ -49,7 +50,7 @@ type
       ## calculation belongs to AddressManager.
     addressRevision*: uint64
     hasAddressSnapshot: bool
-    protocols*: seq[string]
+    protocols*: seq[ProtoCodec]
     protoVersion*: string
     agentVersion*: string
     privateKey*: PrivateKey
@@ -140,7 +141,7 @@ proc tryNew*(
     p: typedesc[PeerInfo],
     key: PrivateKey,
     addrs: openArray[MultiAddress] = [],
-    protocols: openArray[string] = [],
+    protocols: openArray[ProtoCodec] = [],
     protoVersion: string = "",
     agentVersion: string = "",
 ): LPResult[PeerInfo] =
@@ -166,7 +167,7 @@ proc new*(
     p: typedesc[PeerInfo],
     key: PrivateKey,
     addrs: openArray[MultiAddress] = [],
-    protocols: openArray[string] = [],
+    protocols: openArray[ProtoCodec] = [],
     protoVersion: string = "",
     agentVersion: string = "",
 ): PeerInfo {.raises: [LPError].} =

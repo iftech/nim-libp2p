@@ -159,7 +159,7 @@ type
   ## payloads and the GossipSub codec for control RPCs. Custom topic writers
   ## reuse the stream until it closes or the topic is unsubscribed.
   CustomStreamCreationProc* = proc(
-    destAddr: Opt[MultiAddress], destPeerId: PeerId, codec: string
+    destAddr: Opt[MultiAddress], destPeerId: PeerId, codec: ProtoCodec
   ): Stream {.gcsafe, raises: [].}
 
   CustomPeerSelectionProc* = proc(
@@ -185,7 +185,7 @@ type
     extensionsState*: ExtensionsState
     getStream*: GetStream # callback to establish a new send stream
     onEvent*: OnEvent # Connectivity updates for peer
-    codec*: string # the protocol that this peer joined from
+    codec*: ProtoCodec # the protocol that this peer joined from
     recvStreams: seq[RecvStream]
     sendStream*: Stream # cached send stream
     connectedFut: Future[void]
@@ -238,8 +238,7 @@ when defined(libp2p_agents_metrics):
     if p.sendStream.isNil or p.sendStream.getWrapped().isNil:
       "unknown"
     else:
-      #TODO the sendStream is setup before identify,
-      #so we have to read the parents short agent..
+      # sendStream is set up before identify, so read the agent of the parent
       p.sendStream.getWrapped().shortAgent
 
 func len(q: RelayQueue): int =
@@ -463,7 +462,7 @@ proc recvObservers*(p: PubSubPeer, msg: var RPCMsg) =
   # trigger hooks
   if not (isNil(p.observers)) and p.observers[].len > 0:
     for obs in p.observers[]:
-      if not (isNil(obs)): # TODO: should never be nil, but...
+      if not (isNil(obs)):
         if not (isNil(obs.onRecv)):
           obs.onRecv(p, msg)
 
@@ -478,7 +477,7 @@ proc sendObservers(p: PubSubPeer, msg: var RPCMsg) =
   # trigger hooks
   if not (isNil(p.observers)) and p.observers[].len > 0:
     for obs in p.observers[]:
-      if not (isNil(obs)): # TODO: should never be nil, but...
+      if not (isNil(obs)):
         if not (isNil(obs.onSend)):
           obs.onSend(p, msg)
 
@@ -598,7 +597,7 @@ proc connectOnce(
       else:
         Opt.none(MultiAddress)
 
-    if p.codec == "":
+    if not p.codec.isSet:
       # if codec was not know, it can be retrieved from newly established stream
       p.codec = newStream.protocol
 
@@ -1354,7 +1353,7 @@ proc new*(
     peerId: PeerId,
     getStream: GetStream,
     onEvent: OnEvent,
-    codec: string,
+    codec: ProtoCodec,
     maxMessageSize: int,
     handler: RPCHandler,
     maxHighPriorityQueueLen: int = DefaultMaxHighPriorityQueueLen,
@@ -1378,7 +1377,7 @@ proc new*(
     getStream: getStream,
     onEvent: onEvent,
     codec: codec,
-    protocolSupported: codec != "",
+    protocolSupported: codec.isSet,
     peerId: peerId,
     connectedFut: newFuture[void](),
     maxMessageSize: maxMessageSize,
