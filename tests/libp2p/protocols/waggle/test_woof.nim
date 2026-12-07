@@ -397,6 +397,25 @@ suite "WOOF dissemination":
           inc requestsToSilent
     check requestsToSilent >= 1
 
+  asyncTest "a request timer set before completion does not outlive it":
+    # REQUEST_DELAY outlasts the pushes that complete the aggregate
+    let nodes = setupWoofNodes(2, WoofConfig(requestDelay: 200.milliseconds))
+    let (a, b) = (nodes[0], nodes[1])
+    await startAll(nodes)
+    defer:
+      await stopAll(nodes)
+    for node in nodes:
+      check node.woof.subscribe(topic).get().added
+    await connect(a, b)
+    await a.waitForSubscribers()
+    await b.waitForSubscribers()
+    let f = fixture()
+    discard a.woof.publish(topic, f.id, f.header, f.proof).get()
+    discard await b.waitForEvent(WoofEventKind.Completed)
+    # a timer loop spinning on the stale deadline never yields, so this hangs
+    await sleepAsync(300.milliseconds)
+    check b.events.len == 0
+
 suite "WOOF validation":
   var
     n: WoofNode

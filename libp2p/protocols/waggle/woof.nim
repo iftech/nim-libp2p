@@ -403,6 +403,8 @@ proc scheduleRequests(w: Woof, topic: Topic, agg: Aggregate, now: Moment) =
   ## Request missing chunks, rarest first, from peers that announced them, with at
   ## most `maxRequestsPerPeer` outstanding per peer.
   if agg.invalid or agg.complete or agg.own:
+    # A request timer set before the aggregate completed would never expire.
+    agg.requestAt = Opt.none(Moment)
     return
   let earliest = agg.tracked + w.config.requestDelay
   if now < earliest:
