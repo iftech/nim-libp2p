@@ -6,75 +6,9 @@
 import std/sequtils
 import chronos
 import ./woof_node
-import ../../../tools/[unittest, crypto]
+import ../../../tools/unittest
 
-const
-  topic = @[byte 0, 255, 1]
-  slot = 7'u64
-  aggregator = 3'u64
-
-proc randomProof(length: int): seq[byte] =
-  rng().generateBytes(length)
-
-proc randomRoot(): Root =
-  rng().generate(Root)
-
-type Fixture = object ## An aggregate as its aggregator holds it.
-  id: AggregateId
-  proof: seq[byte]
-  chunks: ProofChunks
-  tree: ChunkTree
-  header: seq[byte]
-
-proc fixture(length = 5000, slot = slot, aggregator = aggregator): Fixture =
-  let proof = randomProof(length)
-  let chunks = proofChunks(proof).get()
-  let tree = chunkTree(chunks)
-  Fixture(
-    id: AggregateId(slot: slot, aggregatorIndex: aggregator, headerRoot: randomRoot()),
-    proof: proof,
-    chunks: chunks,
-    tree: tree,
-    header: testHeader(tree.root()),
-  )
-
-proc piece(f: Fixture, index: int, withHeader: bool): AggregatePiece =
-  AggregatePiece(
-    signedHeader:
-      if withHeader:
-        Opt.some(f.header)
-      else:
-        Opt.none(seq[byte]),
-    chunk: ProofChunk(
-      index: uint8(index), chunk: f.chunks[index], inclusionProof: f.tree.branch(index)
-    ),
-  )
-
-proc message(
-    id: AggregateId,
-    piece = Opt.none(AggregatePiece),
-    metadata = Opt.none(ProofChunkMetadata),
-): ObjectPieces =
-  ## A raw WOOF message as a plain Waggle node sends it.
-  var msg = ObjectPieces(objectId: id.encode())
-  if piece.isSome:
-    msg.pieces = Opt.some(piece.get().encode())
-  if metadata.isSome:
-    msg.piecesMetadata = Opt.some(metadata.get().encode())
-  msg
-
-proc metadata(have, request: ChunkSet): Opt[ProofChunkMetadata] =
-  Opt.some(ProofChunkMetadata(have: have, request: request))
-
-proc decodePiece(msg: ObjectPieces): Opt[AggregatePiece] =
-  if msg.pieces.isNone:
-    return Opt.none(AggregatePiece)
-  Opt.some(AggregatePiece.decode(msg.pieces.get()).get())
-
-proc headersReceived(node: WoofNode): int =
-  node.received.countIt(
-    it.message.pieces.isSome and decodePiece(it.message).get().signedHeader.isSome
-  )
+const topic = @[byte 0, 255, 1]
 
 suite "WOOF chunking and commitment":
   test "chunks are contiguous slices without padding":
