@@ -12,6 +12,7 @@ import
     transports/transport,
     transports/tcptransport,
     multiaddress,
+    muxers/mplex/mplex,
     peerinfo,
     crypto/crypto,
     crypto/curve25519,
@@ -27,7 +28,7 @@ import
 import ../../tools/[unittest, crypto, futures, multiaddress, switch_builder]
 
 const
-  TestCodec = "/test/proto/1.0.0"
+  TestCodec = ProtoCodec("/test/proto/1.0.0")
   jsonMarker = Json.encode(Redacted)
 
   # Field offsets inside the XXhfs handshake messages.
@@ -59,7 +60,7 @@ type
 
 proc new(T: typedesc[TestProto]): T =
   let p = T()
-  proc handle(stream: Stream, proto: string) {.async: (raises: [CancelledError]).} =
+  proc handle(stream: Stream, proto: ProtoCodec) {.async: (raises: [CancelledError]).} =
     try:
       let msg = string.fromBytes(await stream.readLp(1024))
       check "Hello!" == msg
@@ -84,7 +85,7 @@ proc hybridSwitch(hfsFirst = true): Switch =
       b.withNoise().withNoiseHFS()
   b.withAddress(TcpWildcardAddress).withTcpTransport().withMplex().build()
 
-proc securedWith(dialer, listener: Switch): Future[string] {.async.} =
+proc securedWith(dialer, listener: Switch): Future[ProtoCodec] {.async.} =
   ## Dials `listener` from `dialer`, exchanges one message, and returns the
   ## secure channel codec multistream-select settled on for the connection.
   let conn =
@@ -328,7 +329,7 @@ suite "NoiseHFS":
   let ma = TcpWildcardAddress
 
   test "protocol id matches the published XXhfs profile identifier":
-    check NoiseHFSCodec == "/noise-mlkem768-hfs/0.2.0"
+    check $NoiseHFSCodec == "/noise-mlkem768-hfs/0.2.0"
     check ProtocolXXHFSName == "Noise_XXhfs_25519+MLKEM768_ChaChaPoly_SHA256"
 
   test "NoiseHFS is redacted via `$`, Chronicles and Json.encode":
@@ -620,7 +621,7 @@ suite "NoiseHFS":
     let
       initiatorMuxer = dialer.connManager.getConnections()[listener.peerInfo.peerId][0]
       responderMuxer = listener.connManager.getConnections()[dialer.peerInfo.peerId][0]
-    check SecureConn(initiatorMuxer.connection).earlyMuxer == "/mplex/6.7.0"
-    check SecureConn(responderMuxer.connection).earlyMuxer == "/mplex/6.7.0"
+    check SecureConn(initiatorMuxer.connection).earlyMuxer == MplexCodec
+    check SecureConn(responderMuxer.connection).earlyMuxer == MplexCodec
 
     await allFuturesRaising(listener.stop(), dialer.stop())

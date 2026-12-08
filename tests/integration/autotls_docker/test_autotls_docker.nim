@@ -92,7 +92,7 @@ suite "AutoTLS against a local ACME server and broker", timeout = 3 * IssueTimeo
     let cert = (await issuerService.getCertWhenReady().wait(IssueTimeout)).get()
 
     let server = makeStandardSwitchBuilder(@[TcpAutoAddress, WssAutoAddress])
-      .withPrivateKey(issuer.peerInfo.privateKey)
+      .withPrivateKey(issuer.localPeerInfo.privateKey)
       .withAutotls(newAutotlsConfig())
       .withYamux()
       .build()

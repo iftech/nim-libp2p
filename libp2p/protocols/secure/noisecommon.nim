@@ -15,6 +15,7 @@
 
 import std/strformat
 import chronos, results, chronicles
+import ../../protocodec
 import protobuf_serialization, protobuf_serialization/pkg/results
 import stew/[endians2, byteutils]
 import nimcrypto/[utils, sha2, hmac]
@@ -69,7 +70,7 @@ type
     extensions: Opt[NoiseExtensionsMsg]
 
   NoiseExtensionsMsg* {.proto2.} = object
-    streamMuxers* {.fieldNumber: 2.}: seq[string]
+    streamMuxers* {.fieldNumber: 2, ext.}: seq[ProtoCodec]
 
   NoiseConnection* = ref object of SecureConn
     readCs: CipherState
@@ -97,7 +98,7 @@ Protobuf.serializerFor(
   [NoiseExtensionsMsg, NoiseHandshakePayloadMsg], withMetrics = true, domain = "noise"
 )
 
-func matchMuxers(local, remote: seq[string], initiator: bool): string =
+func matchMuxers(local, remote: seq[ProtoCodec], initiator: bool): ProtoCodec =
   let
     preferred = if initiator: local else: remote
     supported = if initiator: remote else: local
@@ -383,7 +384,7 @@ proc encodeHandshakePayload*(
     localPrivateKey: PrivateKey,
     localPublicKey: seq[byte],
     staticKey: Curve25519Key,
-    muxers: seq[string],
+    muxers: seq[ProtoCodec],
 ): seq[byte] {.raises: [NoiseHandshakeError].} =
   ## Builds the libp2p handshake payload: the identity key, its signature
   ## over the Noise static key, and the early muxer list.
@@ -452,7 +453,7 @@ proc newNoiseConnection*(
     handshakeRes: var HandshakeResult,
     initiator: bool,
     peerId: Opt[PeerId],
-    muxers: seq[string],
+    muxers: seq[ProtoCodec],
     authenticatedRemote: Opt[RemoteIdentity] = Opt.none(RemoteIdentity),
 ): NoiseConnection {.raises: [NoiseHandshakeError].} =
   ## Authenticates the payload unless an earlier handshake step already did so,

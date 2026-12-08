@@ -819,7 +819,7 @@ suite "Key protobuf decoding":
     rsaKeys = vectorKeys(Rsa2048Vector)
     ecdsaKeys = vectorKeys(EcdsaVector)
     ed25519Keys = vectorKeys(Ed25519Vector)
-    secp256k1Keys = KeyPair.random(Secp256k1, rng()).expect("secp256k1 key")
+    secp256k1Keys = KeyPair.random(Secp256k1)
     keyError = CryptoResult[PublicKey].err(CryptoError.KeyError)
     privKeyError = CryptoResult[PrivateKey].err(CryptoError.KeyError)
 

@@ -160,7 +160,7 @@ suite "WebSocket transport":
 
   asyncTest "Hostname verification":
     # Generate cert with known keypair so we can derive the PeerId (used as CN in cert)
-    let testKeyPair = KeyPair.random(PKScheme.RSA, rng()).get()
+    let testKeyPair = KeyPair.random()
     let expectedPeerId = PeerId.init(testKeyPair.pubkey).tryGet()
     let (secureKey, secureCert) = tlsCertGenerator(Opt.some(testKeyPair))
 
@@ -212,7 +212,7 @@ suite "WebSocket transport":
     await transport1.stop()
 
   asyncTest "explicit SNI is preserved and controls hostname verification":
-    let testKeyPair = KeyPair.random(PKScheme.RSA, rng()).get()
+    let testKeyPair = KeyPair.random()
     let expectedPeerId = PeerId.init(testKeyPair.pubkey).tryGet()
     let (secureKey, secureCert) = tlsCertGenerator(Opt.some(testKeyPair))
 
@@ -285,7 +285,7 @@ suite "WebSocket transport with autotls":
     checkTrackers()
 
   asyncTest "autotls certificate is used when manual tlscertificate is not specified":
-    let key = KeyPair.random(PKScheme.RSA, rng()).get()
+    let key = KeyPair.random()
     let (privkey, cert) = tlsCertGenerator(Opt.some(key))
     let autotls = MockAutotlsService.new(rng())
     autotls.mockedKey = privkey
@@ -312,7 +312,7 @@ suite "WebSocket transport with autotls":
     check wstransport.tlsPrivateKey == autotlsCert.privkey
 
   asyncTest "manually set tlscertificate is preferred over autotls when both are specified":
-    let key = KeyPair.random(PKScheme.RSA, rng()).get()
+    let key = KeyPair.random()
     let (privkey, cert) = tlsCertGenerator(Opt.some(key))
     let autotls = MockAutotlsService.new(rng())
     autotls.mockedKey = privkey
@@ -452,7 +452,7 @@ suite "WebSocket transport with autotls":
     check wstransport.tlsCertificate == secureCert
 
     # what issueCertificate does once a renewal completes
-    let renewedKeyPair = KeyPair.random(PKScheme.RSA, rng()).get()
+    let renewedKeyPair = KeyPair.random()
     let (renewedKey, renewedCert) = tlsCertGenerator(Opt.some(renewedKeyPair))
     autotls.installCertificate(AutotlsCert.new(renewedCert, renewedKey, now()))
 

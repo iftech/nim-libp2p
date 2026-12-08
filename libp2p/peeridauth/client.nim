@@ -5,7 +5,7 @@
 
 import base64, json, strutils, uri, times, stew/byteutils
 import chronos, chronos/apps/http/httpclient, results, chronicles
-import ../peerinfo, ../crypto/crypto, ../varint.nim
+import ../local_peer_info, ../crypto/crypto, ../varint.nim
 import ../utils/rfc3339
 
 logScope:
@@ -261,7 +261,7 @@ proc parseBearerExpiry(value: string): Opt[DateTime] =
 
 proc tryRequestAuthorization*(
     self: PeerIDAuthClient,
-    peerInfo: PeerInfo,
+    localPeerInfo: LocalPeerInfo,
     uri: Uri,
     challengeClient: PeerIDAuthChallenge,
     challengeServer: PeerIDAuthChallenge,
@@ -271,9 +271,9 @@ proc tryRequestAuthorization*(
 ): Future[LPResult[PeerIDAuthAuthorizationResponse]] {.
     async: (raises: [CancelledError])
 .} =
-  let clientPubkey = peerInfo.publicKey.getBytes().valueOr:
+  let clientPubkey = localPeerInfo.publicKey.getBytes().valueOr:
     return err(error, "Failed to get bytes from PeerInfo's publicKey")
-  let sig = ?peerInfo.privateKey.sign(challengeClient, serverPubkey, uri.hostname)
+  let sig = ?localPeerInfo.privateKey.sign(challengeClient, serverPubkey, uri.hostname)
   let authHeader =
     PeerIDAuthPrefix & " public-key=\"" & clientPubkey.encode(safe = true) & "\"" &
     ", opaque=\"" & opaque & "\"" & ", challenge-server=\"" & challengeServer & "\"" &
@@ -296,7 +296,7 @@ proc tryRequestAuthorization*(
 
 proc requestAuthorization*(
     self: PeerIDAuthClient,
-    peerInfo: PeerInfo,
+    localPeerInfo: LocalPeerInfo,
     uri: Uri,
     challengeClient: PeerIDAuthChallenge,
     challengeServer: PeerIDAuthChallenge,
@@ -307,12 +307,12 @@ proc requestAuthorization*(
     async: (raises: [PeerIDAuthError, CancelledError])
 .} =
   let authorization = await self.tryRequestAuthorization(
-    peerInfo, uri, challengeClient, challengeServer, serverPubkey, opaque, payload
+    localPeerInfo, uri, challengeClient, challengeServer, serverPubkey, opaque, payload
   )
   authorization.valueOrRaise(PeerIDAuthError)
 
 proc sendWithoutBearer(
-    self: PeerIDAuthClient, uri: Uri, peerInfo: PeerInfo, payload: auto
+    self: PeerIDAuthClient, uri: Uri, localPeerInfo: LocalPeerInfo, payload: auto
 ): Future[LPResult[(BearerToken, PeerIDAuthResponse)]] {.
     async: (raises: [CancelledError])
 .} =
@@ -324,14 +324,14 @@ proc sendWithoutBearer(
   let challengeServer = self.rng.randomChallenge()
   let authorization = ?(
     await self.tryRequestAuthorization(
-      peerInfo, uri, authentication.challengeClient, challengeServer,
+      localPeerInfo, uri, authentication.challengeClient, challengeServer,
       authentication.serverPubkey, authentication.opaque, payload,
     )
   )
 
   let validSig = ?tryCheckSignature(
-    authorization.sig, authentication.serverPubkey, challengeServer, peerInfo.publicKey,
-    uri.hostname,
+    authorization.sig, authentication.serverPubkey, challengeServer,
+    localPeerInfo.publicKey, uri.hostname,
   )
   if not validSig:
     return err("Failed to validate server's signature")
@@ -358,7 +358,7 @@ proc sendWithBearer(
 proc trySend*(
     self: PeerIDAuthClient,
     uri: Uri,
-    peerInfo: PeerInfo,
+    localPeerInfo: LocalPeerInfo,
     payload: auto,
     bearer: Opt[BearerToken] = Opt.none(BearerToken),
 ): Future[LPResult[(BearerToken, PeerIDAuthResponse)]] {.
@@ -367,18 +367,18 @@ proc trySend*(
   if bearer.isSome():
     await self.sendWithBearer(uri, payload, bearer.get())
   else:
-    await self.sendWithoutBearer(uri, peerInfo, payload)
+    await self.sendWithoutBearer(uri, localPeerInfo, payload)
 
 proc send*(
     self: PeerIDAuthClient,
     uri: Uri,
-    peerInfo: PeerInfo,
+    localPeerInfo: LocalPeerInfo,
     payload: auto,
     bearer: Opt[BearerToken] = Opt.none(BearerToken),
 ): Future[(BearerToken, PeerIDAuthResponse)] {.
     async: (raises: [PeerIDAuthError, CancelledError])
 .} =
-  let sent = await self.trySend(uri, peerInfo, payload, bearer)
+  let sent = await self.trySend(uri, localPeerInfo, payload, bearer)
   sent.valueOrRaise(PeerIDAuthError)
 
 proc close*(

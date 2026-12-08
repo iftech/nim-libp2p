@@ -7,6 +7,7 @@ import chronos, metrics, std/[deques, importutils, sequtils]
 import
   ../../../libp2p/[
     builders,
+    local_peer_info,
     switch,
     protocols/connectivity/autonat/client,
     protocols/connectivity/autonat/service,
@@ -572,9 +573,14 @@ suite "Autonat Service":
     check autonatService.reachabilityObservers.add(reachabilityHandler)
 
     await startAutonatSwitch(switch1, autonatService)
-    switch1.peerInfo.addrs.add(
-      [ma("/dns4/localhost/") & switch1.peerInfo.addrs[0][1].tryGet()]
-    )
+    let local = switch1.localPeerInfo
+    var addrs = local.current().addrs
+    addrs.add(ma("/dns4/localhost/") & addrs[0][1].tryGet())
+    check local
+      .publishAddresses(
+        AddressResolution(revision: local.addressRevision, addrs: addrs)
+      )
+      .get()
 
     await switch2.start()
 

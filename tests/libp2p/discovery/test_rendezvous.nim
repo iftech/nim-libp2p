@@ -9,6 +9,7 @@ import
     protocols/rendezvous,
     protocols/rendezvous/protobuf,
     peerinfo,
+    local_peer_info,
     switch,
     routing_record,
     crypto/crypto,
@@ -72,7 +73,7 @@ proc new*(
   let pr = CustomPeerRecord.init(PeerId.init(PrivateKey.random()).tryGet(), 0)
 
   proc handleStream(
-      stream: Stream, proto: string
+      stream: Stream, proto: ProtoCodec
   ) {.async: (raises: [CancelledError]).} =
     try:
       let
@@ -97,7 +98,7 @@ proc new*(
       await stream.close()
 
   rdv.handler = handleStream
-  rdv.codec = "/cust-rendezvous/1.0.0"
+  rdv.codec = ProtoCodec("/cust-rendezvous/1.0.0")
 
   return rdv
 
@@ -105,7 +106,7 @@ proc advertise*(
     rdv: CustomRendezVous, namespace: string, customPeerRecord: CustomPeerRecord
 ) {.async: (raises: [CancelledError, AdvertiseError]).} =
   let se = SignedPayload[CustomPeerRecord].init(
-    rdv.switch.peerInfo.privateKey, customPeerRecord
+    rdv.switch.localPeerInfo.privateKey, customPeerRecord
   ).valueOr:
     raise newException(AdvertiseError, "Failed to sign Custom Peer Record")
   let sprBuff = se.encode()
@@ -179,8 +180,9 @@ suite "RendezVous":
 
     await connect(peerNodes[0], rendezvousNode)
 
-    peerNodes[0].switch.peerInfo.signedPeerRecord =
+    peerNodes[0].switch.localPeerInfo.setTestSignedPeerRecord(
       createCorruptedSignedPeerRecord(peerNodes[0].switch.peerInfo.peerId)
+    )
 
     const namespace = "foo"
     await peerNodes[0].advertise(namespace)

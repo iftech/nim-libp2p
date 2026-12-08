@@ -43,7 +43,7 @@ proc graftsAfterRejection(
     grafts = n0.countGrafts(topic, rejectBackoff)
 
   # n0 never grafts n1, so only n1 sends GRAFTs
-  n0.backingOff.mgetOrPut(topic, initTable[PeerId, Moment]())[n1.peerInfo.peerId] =
+  n0.backingOff.mgetOrPut(topic, initTable[PeerId, Moment]())[n1.switch.peerInfo.peerId] =
     Moment.fromNow(1.hours)
 
   startAndDeferStop(nodes)
@@ -52,11 +52,11 @@ proc graftsAfterRejection(
   waitSubscribeStar(nodes, topic)
 
   checkUntilTimeout:
-    n0.peerInfo.peerId in n1.backingOff.getOrDefault(topic)
+    n0.switch.peerInfo.peerId in n1.backingOff.getOrDefault(topic)
 
   # without the backoff, n1 re-GRAFTs on the next heartbeat; the third lets it arrive
   await n1.waitForHeartbeatByEvent(3)
-  check not n1.mesh.hasPeerId(topic, n0.peerInfo.peerId)
+  check not n1.mesh.hasPeerId(topic, n0.switch.peerInfo.peerId)
 
   grafts[]
 
@@ -95,8 +95,8 @@ suite "GossipSub Component - Control Messages":
 
     # Because of the hack-ish dValues, the peers are added to gossipsub but not GRAFTed to mesh
     checkUntilTimeout:
-      not n0.mesh.hasPeerId(topic, n1.peerInfo.peerId)
-      not n1.mesh.hasPeerId(topic, n0.peerInfo.peerId)
+      not n0.mesh.hasPeerId(topic, n1.switch.peerInfo.peerId)
+      not n1.mesh.hasPeerId(topic, n0.switch.peerInfo.peerId)
 
     # Pause automatic GRAFTs while testing explicit control messages.
     await n0.heartbeatFut.cancelAndWait()
@@ -111,8 +111,8 @@ suite "GossipSub Component - Control Messages":
     n1.parameters.applyDValues(newDValues)
 
     # When a GRAFT message is sent
-    let p0 = n1.getOrCreatePeer(n0.peerInfo.peerId, @[GossipSubCodec_12])
-    let p1 = n0.getOrCreatePeer(n1.peerInfo.peerId, @[GossipSubCodec_12])
+    let p0 = n1.getOrCreatePeer(n0.switch.peerInfo.peerId, @[GossipSubCodec_12])
+    let p1 = n0.getOrCreatePeer(n1.switch.peerInfo.peerId, @[GossipSubCodec_12])
     n0.broadcastResponse(@[p1], RPCMsg.withControl(graftMessage), MessagePriority.High)
     n1.broadcastResponse(@[p0], RPCMsg.withControl(graftMessage), MessagePriority.High)
 
@@ -121,10 +121,10 @@ suite "GossipSub Component - Control Messages":
 
     # Then the peers are GRAFTed
     check:
-      n0.gossipsub.hasPeerId(topic, n1.peerInfo.peerId)
-      n1.gossipsub.hasPeerId(topic, n0.peerInfo.peerId)
-      n0.mesh.hasPeerId(topic, n1.peerInfo.peerId)
-      n1.mesh.hasPeerId(topic, n0.peerInfo.peerId)
+      n0.gossipsub.hasPeerId(topic, n1.switch.peerInfo.peerId)
+      n1.gossipsub.hasPeerId(topic, n0.switch.peerInfo.peerId)
+      n0.mesh.hasPeerId(topic, n1.switch.peerInfo.peerId)
+      n1.mesh.hasPeerId(topic, n0.switch.peerInfo.peerId)
 
   asyncTest "Received GRAFT for non-subscribed topic":
     let
@@ -147,23 +147,23 @@ suite "GossipSub Component - Control Messages":
     check:
       n0.topics.hasKey(topic)
       not n1.topics.hasKey(topic)
-      not n0.gossipsub.hasPeerId(topic, n1.peerInfo.peerId)
-      n1.gossipsub.hasPeerId(topic, n0.peerInfo.peerId)
-      not n0.mesh.hasPeerId(topic, n1.peerInfo.peerId)
-      not n1.mesh.hasPeerId(topic, n0.peerInfo.peerId)
+      not n0.gossipsub.hasPeerId(topic, n1.switch.peerInfo.peerId)
+      n1.gossipsub.hasPeerId(topic, n0.switch.peerInfo.peerId)
+      not n0.mesh.hasPeerId(topic, n1.switch.peerInfo.peerId)
+      not n1.mesh.hasPeerId(topic, n0.switch.peerInfo.peerId)
 
     # When a GRAFT message is sent
-    let p1 = n0.getOrCreatePeer(n1.peerInfo.peerId, @[GossipSubCodec_12])
+    let p1 = n0.getOrCreatePeer(n1.switch.peerInfo.peerId, @[GossipSubCodec_12])
     n0.broadcastResponse(@[p1], RPCMsg.withControl(graftMessage), MessagePriority.High)
 
     # Then the peer is not GRAFTed
     checkUntilTimeout:
       n0.topics.hasKey(topic)
       not n1.topics.hasKey(topic)
-      not n0.gossipsub.hasPeerId(topic, n1.peerInfo.peerId)
-      n1.gossipsub.hasPeerId(topic, n0.peerInfo.peerId)
-      not n0.mesh.hasPeerId(topic, n1.peerInfo.peerId)
-      not n1.mesh.hasPeerId(topic, n0.peerInfo.peerId)
+      not n0.gossipsub.hasPeerId(topic, n1.switch.peerInfo.peerId)
+      n1.gossipsub.hasPeerId(topic, n0.switch.peerInfo.peerId)
+      not n0.mesh.hasPeerId(topic, n1.switch.peerInfo.peerId)
+      not n1.mesh.hasPeerId(topic, n0.switch.peerInfo.peerId)
 
   asyncTest "PRUNE messages correctly removes peers from mesh":
     let
@@ -185,32 +185,32 @@ suite "GossipSub Component - Control Messages":
     waitSubscribeStar(nodes, topic)
 
     check:
-      n0.gossipsub.hasPeerId(topic, n1.peerInfo.peerId)
-      n1.gossipsub.hasPeerId(topic, n0.peerInfo.peerId)
-      n0.mesh.hasPeerId(topic, n1.peerInfo.peerId)
-      n1.mesh.hasPeerId(topic, n0.peerInfo.peerId)
+      n0.gossipsub.hasPeerId(topic, n1.switch.peerInfo.peerId)
+      n1.gossipsub.hasPeerId(topic, n0.switch.peerInfo.peerId)
+      n0.mesh.hasPeerId(topic, n1.switch.peerInfo.peerId)
+      n1.mesh.hasPeerId(topic, n0.switch.peerInfo.peerId)
 
     # When a PRUNE message is sent
-    let p1 = n0.getOrCreatePeer(n1.peerInfo.peerId, @[GossipSubCodec_12])
+    let p1 = n0.getOrCreatePeer(n1.switch.peerInfo.peerId, @[GossipSubCodec_12])
     n0.broadcastResponse(@[p1], RPCMsg.withControl(pruneMessage), MessagePriority.High)
 
     # Then the peer is PRUNEd
     checkUntilTimeout:
-      n0.gossipsub.hasPeerId(topic, n1.peerInfo.peerId)
-      n1.gossipsub.hasPeerId(topic, n0.peerInfo.peerId)
-      n0.mesh.hasPeerId(topic, n1.peerInfo.peerId)
-      not n1.mesh.hasPeerId(topic, n0.peerInfo.peerId)
+      n0.gossipsub.hasPeerId(topic, n1.switch.peerInfo.peerId)
+      n1.gossipsub.hasPeerId(topic, n0.switch.peerInfo.peerId)
+      n0.mesh.hasPeerId(topic, n1.switch.peerInfo.peerId)
+      not n1.mesh.hasPeerId(topic, n0.switch.peerInfo.peerId)
 
     # When another PRUNE message is sent
-    let p0 = n1.getOrCreatePeer(n0.peerInfo.peerId, @[GossipSubCodec_12])
+    let p0 = n1.getOrCreatePeer(n0.switch.peerInfo.peerId, @[GossipSubCodec_12])
     n1.broadcastResponse(@[p0], RPCMsg.withControl(pruneMessage), MessagePriority.High)
 
     # Then the peer is PRUNEd
     checkUntilTimeout:
-      n0.gossipsub.hasPeerId(topic, n1.peerInfo.peerId)
-      n1.gossipsub.hasPeerId(topic, n0.peerInfo.peerId)
-      not n0.mesh.hasPeerId(topic, n1.peerInfo.peerId)
-      not n1.mesh.hasPeerId(topic, n0.peerInfo.peerId)
+      n0.gossipsub.hasPeerId(topic, n1.switch.peerInfo.peerId)
+      n1.gossipsub.hasPeerId(topic, n0.switch.peerInfo.peerId)
+      not n0.mesh.hasPeerId(topic, n1.switch.peerInfo.peerId)
+      not n1.mesh.hasPeerId(topic, n0.switch.peerInfo.peerId)
 
   asyncTest "GRAFT rejected by handleGraft is sent once":
     check (await graftsAfterRejection(topic, Opt.none(uint64))) == 1
@@ -239,23 +239,23 @@ suite "GossipSub Component - Control Messages":
     check:
       n0.topics.hasKey(topic)
       not n1.topics.hasKey(topic)
-      not n0.gossipsub.hasPeerId(topic, n1.peerInfo.peerId)
-      n1.gossipsub.hasPeerId(topic, n0.peerInfo.peerId)
-      not n0.mesh.hasPeerId(topic, n1.peerInfo.peerId)
-      not n1.mesh.hasPeerId(topic, n0.peerInfo.peerId)
+      not n0.gossipsub.hasPeerId(topic, n1.switch.peerInfo.peerId)
+      n1.gossipsub.hasPeerId(topic, n0.switch.peerInfo.peerId)
+      not n0.mesh.hasPeerId(topic, n1.switch.peerInfo.peerId)
+      not n1.mesh.hasPeerId(topic, n0.switch.peerInfo.peerId)
 
     # When a PRUNE message is sent
-    let p1 = n0.getOrCreatePeer(n1.peerInfo.peerId, @[GossipSubCodec_12])
+    let p1 = n0.getOrCreatePeer(n1.switch.peerInfo.peerId, @[GossipSubCodec_12])
     n0.broadcastResponse(@[p1], RPCMsg.withControl(pruneMessage), MessagePriority.High)
 
     # Then the peer is not PRUNEd
     checkUntilTimeout:
       n0.topics.hasKey(topic)
       not n1.topics.hasKey(topic)
-      not n0.gossipsub.hasPeerId(topic, n1.peerInfo.peerId)
-      n1.gossipsub.hasPeerId(topic, n0.peerInfo.peerId)
-      not n0.mesh.hasPeerId(topic, n1.peerInfo.peerId)
-      not n1.mesh.hasPeerId(topic, n0.peerInfo.peerId)
+      not n0.gossipsub.hasPeerId(topic, n1.switch.peerInfo.peerId)
+      n1.gossipsub.hasPeerId(topic, n0.switch.peerInfo.peerId)
+      not n0.mesh.hasPeerId(topic, n1.switch.peerInfo.peerId)
+      not n1.mesh.hasPeerId(topic, n0.switch.peerInfo.peerId)
 
   asyncTest "IHAVE messages correctly advertise message ID to peers":
     let
@@ -281,11 +281,11 @@ suite "GossipSub Component - Control Messages":
     waitSubscribeStar(nodes, topic)
 
     check:
-      n0.gossipsub.hasPeerId(topic, n1.peerInfo.peerId)
-      n1.gossipsub.hasPeerId(topic, n0.peerInfo.peerId)
+      n0.gossipsub.hasPeerId(topic, n1.switch.peerInfo.peerId)
+      n1.gossipsub.hasPeerId(topic, n0.switch.peerInfo.peerId)
 
     # When an IHAVE message is sent
-    let p1 = n0.getOrCreatePeer(n1.peerInfo.peerId, @[GossipSubCodec_12])
+    let p1 = n0.getOrCreatePeer(n1.switch.peerInfo.peerId, @[GossipSubCodec_12])
     n0.broadcastResponse(@[p1], RPCMsg.withControl(ihaveMessage), MessagePriority.High)
 
     # Wait until IHAVE response is received
@@ -318,11 +318,11 @@ suite "GossipSub Component - Control Messages":
     waitSubscribeStar(nodes, topic)
 
     check:
-      n0.gossipsub.hasPeerId(topic, n1.peerInfo.peerId)
-      n1.gossipsub.hasPeerId(topic, n0.peerInfo.peerId)
+      n0.gossipsub.hasPeerId(topic, n1.switch.peerInfo.peerId)
+      n1.gossipsub.hasPeerId(topic, n0.switch.peerInfo.peerId)
 
     # When an IWANT message is sent
-    let p1 = n0.getOrCreatePeer(n1.peerInfo.peerId, @[GossipSubCodec_12])
+    let p1 = n0.getOrCreatePeer(n1.switch.peerInfo.peerId, @[GossipSubCodec_12])
     n0.broadcastResponse(@[p1], RPCMsg.withControl(iwantMessage), MessagePriority.High)
 
     # Wait until IWANT response is received
@@ -355,7 +355,7 @@ suite "GossipSub Component - Control Messages":
     waitSubscribeStar(nodes, topic)
 
     # When an IHAVE message is sent from node0
-    let p1 = n0.getOrCreatePeer(n1.peerInfo.peerId, @[GossipSubCodec_12])
+    let p1 = n0.getOrCreatePeer(n1.switch.peerInfo.peerId, @[GossipSubCodec_12])
     n0.broadcastResponse(@[p1], RPCMsg.withControl(ihaveMessage), MessagePriority.High)
 
     # Wait until IWANT response is received

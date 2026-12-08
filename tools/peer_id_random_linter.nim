@@ -9,13 +9,19 @@ import lint
 
 type PeerIdRandomSettings* = object
 
+proc moduleOf(sym: PSym): PSym =
+  var owner = sym
+  while not owner.isNil and owner.kind != skModule:
+    owner = owner.owner
+  owner
+
 proc isRng(typ: PType): bool =
   if typ.isNil:
     return false
   let resolved = typ.skipTypes({tyAlias, tyVar, tyLent, tySink})
   if resolved.isNil or resolved.sym.isNil or resolved.sym.name.s != "Rng":
     return false
-  let module = resolved.sym.originatingModule
+  let module = moduleOf(resolved.sym)
   not module.isNil and module.name.s == "rng"
 
 proc runPeerIdRandom(
@@ -30,7 +36,9 @@ proc runPeerIdRandom(
       continue
     if node.kind in nkCallKinds and node.len > 1 and node[0].kind == nkSym:
       let callee = node[0].sym
-      let module = callee.originatingModule
+      if callee.isNil:
+        continue
+      let module = moduleOf(callee)
       if callee.name.s == "random" and not module.isNil and module.name.s == "peerid":
         for index in 1 ..< node.len:
           # Use the resolved overload's parameter type: an argument alias may
