@@ -3,7 +3,7 @@
 
 {.used.}
 
-import chronos, strutils, stew/[byteutils, endians2], results, nimcrypto/sha2
+import chronos, strutils, stew/byteutils, results, nimcrypto/sha2
 import
   ../../../libp2p/[
     peerid,
@@ -34,7 +34,22 @@ suite "Message":
     check encoded == @[0x1a'u8, 8, 1, 2, 3, 4, 5, 6, 7, 8, 0x22, 1, 0x74]
     check Message.decode(encoded).get().seqno == msg.seqno
     check Message.decode(@[0x1a'u8, 1, 1, 0x22, 1, 0x74]).isErr
-    check Message(topic: "t", seqno: 0).encode(false) == @[0x22'u8, 1, 0x74]
+    check Message(topic: "t").encode(false) == @[0x22'u8, 1, 0x74]
+
+  test "zero sequence number remains present and verifies after decoding":
+    let
+      key = PrivateKey.random(Ed25519)
+      peer = PeerInfo.new(key)
+    var msg = Message.init(peer.peerId, @[1'u8], topic, 0)
+    check msg.signMessage(key).isOk
+    let encoded = msg.encode(false)
+    let decoded = Message.decode(encoded).get()
+    check:
+      decoded.seqno == Opt.some(0'u64)
+      decoded.defaultMsgIdProvider().isOk
+      decoded.verify()
+      decoded.encode(false) == encoded
+      Message(topic: topic).seqno.isNone
 
   test "log formatting uses short byte values and renders seqno":
     let
@@ -191,7 +206,7 @@ suite "Message":
     let msg = Message(
       fromPeer: PeerId(data: @['a'.byte, 'b'.byte]), # 2 bytes
       data: @[1'u8, 2, 3], # 3 bytes
-      seqno: 4'u64, # 8 bytes
+      seqno: 4, # 8 bytes
       signature: @['c'.byte, 'd'.byte], # 2 bytes
       key: @[6'u8, 7], # 2 bytes
       topic: "abcde", # 5 bytes
@@ -296,7 +311,7 @@ suite "Message":
       message.topic == topic
       message.data == @[]
       message.fromPeer == PeerId()
-      message.seqno == 0
+      message.seqno.isNone
       message.signature == @[]
       message.key == @[]
 
@@ -382,7 +397,7 @@ suite "Message":
       anon.data == msg.data
       anon.topic == msg.topic
       anon.fromPeer.data.len == 0
-      anon.seqno == 0
+      anon.seqno.isNone
       anon.signature.len == 0
       anon.key.len == 0
 
@@ -409,7 +424,7 @@ suite "Message":
     for m in anon.messages:
       check:
         m.fromPeer.data.len == 0
-        m.seqno == 0
+        m.seqno.isNone
         m.signature.len == 0
         m.key.len == 0
     check:

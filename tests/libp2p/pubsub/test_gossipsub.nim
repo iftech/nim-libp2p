@@ -949,7 +949,7 @@ suite "GossipSub":
 
     # And a message is created with invalid sequence number
     var msg = Message.init(peer.peerId, ("bar").toBytes(), topic, 1'u64)
-    msg.seqno = 1'u64
+    msg.seqno = 1
 
     # When the GossipSub processes the message
     await gossipSub.rpcHandler(peer, RPCMsg.withMessages(msg).encode(false))

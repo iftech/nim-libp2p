@@ -15,7 +15,7 @@ type
   TopicScopedMessage* {.proto, implicit.} = object
     fromPeer* {.fieldNumber: 1, ext.}: PeerId
     data* {.fieldNumber: 2.}: seq[byte]
-    seqno* {.fieldNumber: 3, pint, ext.}: Seqno
+    seqno* {.fieldNumber: 3, pint, ext.}: Opt[Seqno]
     # Presence is retained solely to reject the reserved wire field.
     topic* {.fieldNumber: 4.}: Opt[string]
     signature* {.fieldNumber: 5.}: seq[byte]

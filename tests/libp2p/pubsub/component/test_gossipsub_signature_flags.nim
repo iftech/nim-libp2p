@@ -40,7 +40,7 @@ suite "GossipSub Component - Signature Flags":
     check:
       rm.data == testData
       rm.fromPeer.data.len > 0
-      rm.seqno != 0
+      rm.seqno.isSome
       rm.signature.len > 0
       rm.key.len > 0
 
@@ -101,7 +101,7 @@ suite "GossipSub Component - Signature Flags":
     check:
       rm.data == testData
       rm.fromPeer.data.len == 0
-      rm.seqno == 0
+      rm.seqno.isNone
       rm.signature.len == 0
       rm.key.len == 0
 

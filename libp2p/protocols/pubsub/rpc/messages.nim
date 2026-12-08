@@ -28,19 +28,16 @@ proc expectedFields[T](
         $fieldNames,
     )
 
-type Seqno* = uint64 ## Zero represents an absent sequence number.
+type Seqno* = uint64
 
-# The extension encodes nonzero sequence numbers as eight big-endian bytes.
+# The extension encodes sequence numbers as eight big-endian bytes.
 # `pint` on the fields satisfies the integer schema check; `ext` selects this codec.
 Protobuf.extensionDefaults(Seqno, pbytes)
 
 func computeFieldSize*(
     field: int, value: Seqno, ProtoType: type ProtobufExt, skipDefault: static bool
 ): int =
-  if value == 0:
-    0
-  else:
-    computeFieldSize(field, @(value.toBytesBE()), pbytes, skipDefault)
+  computeFieldSize(field, @(value.toBytesBE()), pbytes, false)
 
 proc writeField*(
     stream: OutputStream,
@@ -49,8 +46,7 @@ proc writeField*(
     ProtoType: type ProtobufExt,
     skipDefault: static bool = false,
 ) {.raises: [IOError].} =
-  if value != 0:
-    writeField(stream, field, @(value.toBytesBE()), pbytes, skipDefault)
+  writeField(stream, field, @(value.toBytesBE()), pbytes, false)
 
 proc readFieldInto*(
     stream: InputStream,
@@ -61,9 +57,7 @@ proc readFieldInto*(
   var bytes: seq[byte]
   if not readFieldInto(stream, bytes, header, pbytes):
     return false
-  if bytes.len == 0:
-    value = 0
-  elif bytes.len == 8:
+  if bytes.len == 8:
     value = fromBytesBE(uint64, bytes)
   else:
     raise (ref ProtobufValueError)(msg: "Invalid pubsub sequence number length")
@@ -95,7 +89,7 @@ type
   Message* {.proto, implicit.} = object
     fromPeer* {.fieldNumber: 1, ext.}: PeerId
     data* {.fieldNumber: 2.}: seq[byte]
-    seqno* {.fieldNumber: 3, pint, ext.}: Seqno
+    seqno* {.fieldNumber: 3, pint, ext.}: Opt[Seqno]
     topic* {.fieldNumber: 4, required.}: string
     signature* {.fieldNumber: 5.}: seq[byte]
     key* {.fieldNumber: 6.}: seq[byte]
@@ -256,10 +250,10 @@ func shortLog*(msg: Message): auto =
   (
     topic: msg.topic.shortLog,
     seqno:
-      if msg.seqno == 0:
+      if msg.seqno.isNone:
         "<unset>"
       else:
-        $msg.seqno,
+        $msg.seqno.get(),
     fromPeer: msg.fromPeer.shortLog,
     dataLen: msg.data.len,
     key: msg.key.shortLog,
@@ -331,7 +325,7 @@ proc byteSize(subOpts: SubOpts): int =
 static:
   expectedFields(Message, @["fromPeer", "data", "seqno", "topic", "signature", "key"])
 proc byteSize*(msg: Message): int =
-  msg.fromPeer.len + msg.data.len + (if msg.seqno == 0: 0 else: 8) + msg.signature.len +
+  msg.fromPeer.len + msg.data.len + (if msg.seqno.isSome: 8 else: 0) + msg.signature.len +
     msg.key.len + msg.topic.len
 
 proc byteSize*(msgs: seq[Message]): int =
@@ -561,7 +555,7 @@ func anonymize*(msg: sink Message, anonymize: bool): Message =
   var anonymous = msg
   if anonymize:
     anonymous.fromPeer = PeerId()
-    anonymous.seqno = 0
+    anonymous.seqno = Opt.none(Seqno)
     anonymous.signature = @[]
     anonymous.key = @[]
   return anonymous
@@ -571,7 +565,7 @@ func anonymize*(msg: sink RPCMsg, anonymize: bool): RPCMsg =
   if anonymize:
     for m in anonymous.messages.mitems:
       m.fromPeer = PeerId()
-      m.seqno = 0
+      m.seqno = Opt.none(Seqno)
       m.signature = @[]
       m.key = @[]
   return anonymous

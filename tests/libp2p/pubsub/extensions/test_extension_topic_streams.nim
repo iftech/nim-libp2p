@@ -22,7 +22,7 @@ suite "GossipSub topic stream wire format":
       fromPeer: PeerId.random(),
       data: @[1.byte, 2],
       topic: "topic",
-      seqno: 3'u64,
+      seqno: 3,
       signature: @[4.byte],
       key: @[5.byte],
     )
@@ -32,7 +32,16 @@ suite "GossipSub topic stream wire format":
     check decoded.toRPC("topic").get().messages[0] == message
     let anonymous = message.anonymize(true).topicRPC().toRPC("topic").get().messages[0]
     check anonymous.signature.len == 0
-    check anonymous.seqno == 0
+    check anonymous.seqno.isNone
+
+  test "zero sequence number survives topic stream encoding":
+    let message = Message(data: @[1.byte], topic: "topic", seqno: 0)
+    let decoded = TopicRPC
+      .decode(message.topicRPC().encode())
+      .get()
+      .toRPC("topic")
+      .get().messages[0]
+    check decoded.seqno == Opt.some(0'u64)
 
   test "partial data and metadata-only requests restore topic":
     for partial in [

@@ -19,6 +19,9 @@ converter toOptUint32*(a: uint32): Opt[uint32] =
 converter toOptUint64*(a: uint64): Opt[uint64] =
   Opt.some(a)
 
+converter toOptSeqno*(a: int): Opt[Seqno] =
+  Opt.some(Seqno(a))
+
 converter toOptSeqByte*(a: seq[byte]): Opt[seq[byte]] =
   Opt.some(a)
 
