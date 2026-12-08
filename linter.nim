@@ -110,13 +110,13 @@ runLint:
         forbidden = [r"\bcheck\s+false\b", r"\bcheck\(false\)"]
         findingMsg = "Use `raiseAssert \"msg\"` instead of $forbiddenMatch"
     check patterns:
-      severity = hint
+      severity = error
       settings:
         forbidden = [
           r"\bwait\s+\d+\.\w+\b", r"\bwait\(\s*\d+\.\w+\s*\)",
           r"\bwait\(\s*\w+\s*,\s*\d+\.\w+\s*\)",
         ]
     check patterns:
-      severity = hint
+      severity = error
       settings:
         forbidden = [r"\bwithTimeout\s+\S+\b", r"\bwithTimeout\(\S+\)"]
