@@ -90,9 +90,9 @@ runLint:
         findingMsg = "Avoid using `sleepAsync`, especially as a way to solve races"
 
   step "Forbidden patterns across project":
-    ignoredPatterns = ["./examples/**/*", "./tools/**/*"]
+    ignoredPatterns = ["./examples/**/*", "./tools/**/*", "./tests/benchmarks/*", "./tests/interop/*"]
     check patterns:
-      severity = hint
+      severity = error
       settings:
         forbidden = [r"\becho\s+\S+\b", r"\becho\(\S+\)"]
 

@@ -24,8 +24,7 @@ proc getAddressesMock(
         InterfaceAddress.init(initTAddress("fe80::1:0"), 64),
       ]
   except TransportAddressError as e:
-    echo "Error: " & $e.msg
-    fail()
+    raiseAssert "Unexpected error: " & $e.msg
 
 proc createSwitch(addrs: seq[MultiAddress]): Switch =
   return makeStandardSwitchBuilder(addrs).withWildcardResolver(false).build()
