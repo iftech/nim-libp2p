@@ -89,9 +89,11 @@ template asyncTest*(name: string, timeout: untyped, body: untyped): untyped =
         checkpoint "[TIMEOUT] Timed out waiting for the test body to cancel."
       raise exc
 
-proc isBlockedAfter*[T](fut: Future[T], timeout: Duration): Future[bool] {.async.} =
+proc isBlockedAfter*[T](
+    fut: Future[T], timeout: Duration
+): Future[bool] {.async: (raises: [CancelledError]).} =
   ## Observe a future without cancelling it; the caller owns its cleanup.
-  await sleepAsync(timeout)
+  await sleepAsync(timeout) #nolint
   return not fut.finished()
 
 template isErrOf*(res: untyped, T: typedesc): bool =
