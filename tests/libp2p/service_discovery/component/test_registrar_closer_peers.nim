@@ -267,7 +267,7 @@ suite "Service Discovery Component - Registrar Closer Peers":
     let serviceId = serviceName.hashServiceId()
 
     let confirmedAdBytes = makeAdvertisement(
-        serviceName, confirmedNode.switch.peerInfo.privateKey
+        serviceName, confirmedNode.switch.localPeerInfo.privateKey
       )
       .encode()
       .get()
@@ -292,8 +292,11 @@ suite "Service Discovery Component - Registrar Closer Peers":
     check not tableAfterConfirmed.get().hasPeer(waitKey)
 
     # The cache is full so the registrar returns Wait.
-    let waitAdBytes =
-      makeAdvertisement(serviceName, waitNode.switch.peerInfo.privateKey).encode().get()
+    let waitAdBytes = makeAdvertisement(
+        serviceName, waitNode.switch.localPeerInfo.privateKey
+      )
+      .encode()
+      .get()
     let waitResponse = await waitNode.sendRegister(
       registrarNode.switch.peerInfo.peerId, serviceId, waitAdBytes
     )
@@ -388,7 +391,7 @@ suite "Service Discovery Component - Registrar Closer Peers":
     let serviceName = "service"
     let serviceId = serviceName.hashServiceId()
     let adBytes = makeAdvertisement(
-        serviceName, advertiserNode.switch.peerInfo.privateKey
+        serviceName, advertiserNode.switch.localPeerInfo.privateKey
       )
       .encode()
       .get()

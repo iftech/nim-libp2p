@@ -21,7 +21,7 @@ import
   ../nameresolving/nameresolver,
   ../nameresolving/dnsresolver,
   ../switch,
-  ../peerinfo,
+  ../local_peer_info,
   ../transports/transport,
   ../transports/tcptransport,
   ../transports/tls/certificate,
@@ -96,7 +96,7 @@ type AutotlsService* = ref object of Service
   running*: AsyncEvent
   config*: AutotlsConfig
   managerFut: Future[void]
-  peerInfo: PeerInfo
+  localPeerInfo: LocalPeerInfo
   rng*: Rng
   publicIpWarnings: LogRateLimit
   storage*: AutotlsStorage
@@ -234,7 +234,7 @@ proc isRunning*(self: AutotlsService): bool =
 proc newStorageKey(self: AutotlsService): LPResult[AutotlsStorageKey] =
   ok(
     AutotlsStorageKey(
-      peerLabel: ?encodePeerId(self.peerInfo.peerId),
+      peerLabel: ?encodePeerId(self.localPeerInfo.peerId),
       acmeDirectoryURL: self.config.acmeDirectoryURL,
       domainSuffix: self.config.domainSuffix,
     )
@@ -373,7 +373,7 @@ proc publishChallenge(
   # validation: it either registers the challenge or raises on failure
   let dnsSet =
     try:
-      await self.broker.sendChallenge(self.peerInfo, addrs, keyAuth)
+      await self.broker.sendChallenge(self.localPeerInfo, addrs, keyAuth)
       await checkDNSRecords(
         self.config.nameResolver,
         self.config.ipAddress.get(),
@@ -543,8 +543,8 @@ proc issueCertificate(
   trace "Issuing certificate"
   switch.checkIssuanceShutdown()
 
-  if self.peerInfo.isNil():
-    return err("Cannot issue new certificate: peerInfo not set")
+  if self.localPeerInfo.isNil():
+    return err("Cannot issue new certificate: localPeerInfo not set")
 
   if self.config.ipAddress.isNone():
     let ip = getPublicIPAddress().valueOr:
@@ -563,7 +563,7 @@ proc issueCertificate(
     return
       err("No dialable TCP address available before the address discovery deadline")
 
-  let peerLabel = ?encodePeerId(self.peerInfo.peerId)
+  let peerLabel = ?encodePeerId(self.localPeerInfo.peerId)
   let baseDomain = api.Domain(peerLabel & "." & self.config.domainSuffix)
 
   let certKeyPair = RsaPrivateKey.random(self.rng).valueOr:
@@ -636,7 +636,7 @@ method start*(
     self: AutotlsService, switch: Switch
 ) {.async: (raises: [CancelledError, LPError]).} =
   self.running.fire()
-  self.peerInfo = switch.peerInfo
+  self.localPeerInfo = switch.localPeerInfo
 
   let restored = await self.restoreState()
   if restored.isErr:

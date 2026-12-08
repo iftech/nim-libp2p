@@ -9,6 +9,7 @@ import
   switch,
   peerid,
   peerinfo,
+  local_peer_info,
   peeraddrpolicy,
   stream/connection,
   multiaddress,
@@ -624,7 +625,7 @@ proc buildSwitch(b: SwitchBuilder): LPResult[Switch] =
       Noise.new(b.rng, seckey, muxers = muxers.mapIt(it.codec)).Secure
     )
 
-  let peerInfo = ?PeerInfo.tryNew(
+  let peerInfo = ?PeerInfo.newSignedPeerInfo(
     seckey, protoVersion = b.protoVersion, agentVersion = b.agentVersion
   )
 
@@ -633,7 +634,8 @@ proc buildSwitch(b: SwitchBuilder): LPResult[Switch] =
   addressManager.setListenAddrs(b.addresses)
   addressManager.setAnnouncedAddrs(b.announcedAddrs)
   addressManager.setAddressPolicy(b.addressPolicy)
-  let identify = Identify.new(peerInfo, b.sendSignedPeerRecord, addressManager)
+  let localPeerInfo = ?LocalPeerInfo.new(seckey, peerInfo)
+  let identify = Identify.new(localPeerInfo, b.sendSignedPeerRecord, addressManager)
 
   var peerStore = block:
     b.peerStoreCapacity.ifValue(capacity):
@@ -698,7 +700,7 @@ proc buildSwitch(b: SwitchBuilder): LPResult[Switch] =
   )
 
   let switch = Switch(
-    peerInfo: peerInfo,
+    localPeerInfo: localPeerInfo,
     ms: ms,
     transports: transports,
     connManager: connManager,

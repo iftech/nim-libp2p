@@ -19,6 +19,7 @@ import
   protocols/protocol,
   protocols/identify,
   peerinfo,
+  local_peer_info,
   connmanager,
   upgrademngrs/muxedupgrade,
   nameresolving/nameresolver,
@@ -32,7 +33,9 @@ import
   utils/future,
   crypto/rng
 
-export connmanager, upgrade, dialer, peerstore, address_manager, observedaddrmanager
+export
+  connmanager, upgrade, dialer, peerstore, address_manager, observedaddrmanager,
+  local_peer_info
 
 logScope:
   topics = "libp2p switch"
@@ -52,7 +55,7 @@ const MissingAddressManager = "switch has no AddressManager"
 
 type
   Switch* = ref object of Dial
-    peerInfo*: PeerInfo
+    localPeerInfo*: LocalPeerInfo
     connManager*: ConnManager
     transports*: seq[Transport]
     muxedUpgrade*: MuxedUpgrade
@@ -90,6 +93,9 @@ method stop*(
     self: Service, switch: Switch
 ) {.base, async: (raises: [CancelledError]).} =
   raiseAssert "[Service.stop] abstract method not implemented!"
+
+proc peerInfo*(s: Switch): PeerInfo =
+  s.localPeerInfo.current()
 
 proc observedAddrManager*(
     s: Switch
@@ -206,14 +212,14 @@ method connect*(
   s.dialer.connect(address, allowUnknownPeerId)
 
 method dial*(
-    s: Switch, peerId: PeerId, protos: seq[string]
+    s: Switch, peerId: PeerId, protos: seq[ProtoCodec]
 ): Future[Stream] {.async: (raises: [DialFailedError, CancelledError], raw: true).} =
   ## Open a stream to a connected peer with the specified `protos`
 
   s.dialer.dial(peerId, protos)
 
 proc dial*(
-    s: Switch, peerId: PeerId, proto: string
+    s: Switch, peerId: PeerId, proto: ProtoCodec
 ): Future[Stream] {.async: (raises: [DialFailedError, CancelledError], raw: true).} =
   ## Open a stream to a connected peer with the specified `proto`
 
@@ -223,7 +229,7 @@ method dial*(
     s: Switch,
     peerId: PeerId,
     addrs: seq[MultiAddress],
-    protos: seq[string],
+    protos: seq[ProtoCodec],
     forceDial = false,
 ): Future[Stream] {.async: (raises: [DialFailedError, CancelledError], raw: true).} =
   ## Connected to a peer and open a stream
@@ -232,7 +238,7 @@ method dial*(
   s.dialer.dial(peerId, addrs, protos, forceDial)
 
 method dial*(
-    s: Switch, peerInfo: PeerInfo, protos: seq[string], forceDial = false
+    s: Switch, peerInfo: PeerInfo, protos: seq[ProtoCodec], forceDial = false
 ): Future[Stream] {.
     base, async: (raises: [DialFailedError, CancelledError], raw: true)
 .} =
@@ -241,7 +247,7 @@ method dial*(
   s.dial(peerInfo.peerId, peerInfo.addrs, protos, forceDial)
 
 method dial*(
-    s, other: Switch, protos: seq[string], forceDial = false
+    s, other: Switch, protos: seq[ProtoCodec], forceDial = false
 ): Future[Stream] {.
     base, async: (raises: [DialFailedError, CancelledError], raw: true)
 .} =
@@ -250,7 +256,7 @@ method dial*(
   s.dial(other.peerInfo, protos, forceDial)
 
 proc dial*(
-    s: Switch, peerId: PeerId, addrs: seq[MultiAddress], proto: string
+    s: Switch, peerId: PeerId, addrs: seq[MultiAddress], proto: ProtoCodec
 ): Future[Stream] {.async: (raises: [DialFailedError, CancelledError], raw: true).} =
   ## Connected to a peer and open a stream
   ## with the specified `proto`
@@ -258,14 +264,14 @@ proc dial*(
   dial(s, peerId, addrs, @[proto])
 
 proc dial*(
-    s: Switch, peerInfo: PeerInfo, proto: string, forceDial = false
+    s: Switch, peerInfo: PeerInfo, proto: ProtoCodec, forceDial = false
 ): Future[Stream] {.async: (raises: [DialFailedError, CancelledError], raw: true).} =
   ## Connects to a peer described by `peerInfo` and opens a stream with `proto`
 
   dial(s, peerInfo.peerId, peerInfo.addrs, @[proto], forceDial)
 
 proc dial*(
-    s, other: Switch, proto: string, forceDial = false
+    s, other: Switch, proto: ProtoCodec, forceDial = false
 ): Future[Stream] {.async: (raises: [DialFailedError, CancelledError], raw: true).} =
   ## Connects to another switch and opens a stream with the specified `proto`
 
@@ -291,8 +297,7 @@ proc tryMount*[T: LPProtocol](
 
   s.ms.addHandler(proto, matcher)
   if not proto.unadvertised:
-    s.peerInfo.protocols.add(proto.codec)
-    s.peerInfo.notifyObservers()
+    s.localPeerInfo.addProtocol(proto.codec)
   ok()
 
 proc mount*[T: LPProtocol](
@@ -307,20 +312,18 @@ proc unmount*(s: Switch, proto: LPProtocol): bool =
     return false
 
   if s.ms.lookupProtocol(proto.codec).isNone:
-    s.peerInfo.protocols.keepItIf(it != proto.codec)
-  s.peerInfo.notifyObservers()
+    s.localPeerInfo.removeProtocol(proto.codec)
   true
 
-proc setAdvertised*(s: Switch, codec: string, advertised: bool) =
+proc setAdvertised*(s: Switch, codec: ProtoCodec, advertised: bool) =
   ## Add or drop `codec` in the protocol list that identify sends.
   if (codec in s.peerInfo.protocols) == advertised:
     return
 
   if advertised:
-    s.peerInfo.protocols.add(codec)
+    s.localPeerInfo.addProtocol(codec)
   else:
-    s.peerInfo.protocols.keepItIf(it != codec)
-  s.peerInfo.notifyObservers()
+    s.localPeerInfo.removeProtocol(codec)
 
 proc upgrader(
     switch: Switch, trans: Transport, conn: RawConn, observer: string
@@ -440,13 +443,13 @@ proc requestAddressRefresh(s: Switch) =
     # Do not run mappers inside a synchronous manager setter.
     await sleepAsync(0.milliseconds)
     while not s.stopping and s.addressManager.isRunning and
-        s.peerInfo.addressRevision < s.addressManager.revision:
+        s.localPeerInfo.addressRevision < s.addressManager.revision:
       let resolution = await s.addressManager.resolve()
       if s.stopping or not s.addressManager.isRunning:
         return
       if resolution.stale:
         continue
-      discard s.peerInfo.publishAddresses(resolution).valueOr:
+      discard s.localPeerInfo.publishAddresses(resolution).valueOr:
         error "Publishing addresses failed", error = error
         return
 
@@ -586,13 +589,13 @@ proc start*(s: Switch) {.async: (raises: [CancelledError, LPError]).} =
       if s.stopping or s.addressManager.shuttingDown:
         raise newException(LPError, "switch stopped during startup")
       initial = await s.addressManager.resolve()
-    discard s.peerInfo.publishAddresses(initial).valueOr:
+    discard s.localPeerInfo.publishAddresses(initial).valueOr:
       raise newException(LPError, "initial address publication failed: " & $error)
     s.addressManager.onAddressChange = proc() =
       s.requestAddressRefresh()
     s.startingAddresses = false
     s.addressManager.enableReachabilityNotifications()
-    if s.peerInfo.addressRevision < s.addressManager.revision:
+    if s.localPeerInfo.addressRevision < s.addressManager.revision:
       s.requestAddressRefresh()
     # Protocol startup may immediately publish records using PeerInfo.
     await s.ms.start()
@@ -622,6 +625,6 @@ proc start*(s: Switch) {.async: (raises: [CancelledError, LPError]).} =
     peerId = s.peerInfo.peerId,
     listenAddresses = s.addressManager.boundAddrs,
     announcedAddresses = s.peerInfo.addrs,
-    protocols = s.peerInfo.protocols, #nolint
+    protocols = s.peerInfo.protocols,
     transports = s.transports.len,
     services = s.services.len

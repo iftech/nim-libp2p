@@ -73,33 +73,38 @@ proc verify*(m: Message): bool =
     libp2p_pubsub_sig_verify_failure.inc()
   verified
 
+proc signMessage*(msg: var Message, privateKey: PrivateKey): LPResult[void] =
+  ## Sign the completed message without including signature or key fields.
+  let signingResult =
+    if msg.signature.len == 0 and msg.key.len == 0:
+      sign(msg, privateKey)
+    else:
+      var unsigned = msg
+      unsigned.signature = @[]
+      unsigned.key = @[]
+      sign(unsigned, privateKey)
+  let signature = signingResult.valueOr:
+    return err(error, "Failed to sign pubsub message")
+  let publicKey = privateKey.getPublicKey().valueOr:
+    return err(error, "Failed to derive pubsub signing key")
+  let key = publicKey.getBytes().valueOr:
+    return err(error, "Failed to encode pubsub signing key")
+  msg.signature = signature
+  msg.key = key
+  ok()
+
 proc init*(
     T: type Message,
     peer: Opt[PeerInfo],
     data: sink seq[byte],
     topic: string,
     seqno: Opt[uint64],
-    sign: bool = true,
 ): Message {.gcsafe, raises: [].} =
-  if sign and peer.isNone():
-    doAssert(false, "Cannot sign message without peer info")
-
   var msg = Message(data: move(data), topic: topic)
-
-  # order matters, we want to include seqno in the signature
   seqno.ifValue(seqn):
     msg.seqno = @(seqn.toBytesBE())
-
-  peer.ifValue(peer):
-    msg.fromPeer = peer.peerId
-    if sign:
-      msg.signature = sign(msg, peer.privateKey).expect("Couldn't sign message!")
-      msg.key = peer.privateKey
-        .getPublicKey()
-        .expect("Invalid private key!")
-        .getBytes().valueOr:
-          @[]
-
+  if peer.isSome():
+    msg.fromPeer = peer.get().peerId
   msg
 
 proc init*(

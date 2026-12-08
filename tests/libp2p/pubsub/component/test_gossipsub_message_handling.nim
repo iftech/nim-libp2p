@@ -63,12 +63,12 @@ proc createMessages(
     sentMessages.incl(data)
 
     let msg =
-      Message.init(gossip1.peerInfo.peerId, data, topic, Opt.some(uint64(i + 1)))
+      Message.init(gossip1.switch.peerInfo.peerId, data, topic, Opt.some(uint64(i + 1)))
     let iwantMessageId = gossip1.msgIdProvider(msg).expect(MsgIdSuccess)
     iwantMessageIds.add(iwantMessageId)
     gossip1.mcache.put(iwantMessageId, msg)
 
-    let peer = gossip1.peers[(gossip0.peerInfo.peerId)]
+    let peer = gossip1.peers[(gossip0.switch.peerInfo.peerId)]
     peer.sentIHaves[^1].incl(iwantMessageId)
 
   return (iwantMessageIds, sentMessages)
@@ -253,7 +253,7 @@ suite "GossipSub Component - Message Handling":
     proc validator(
         topic: string, message: Message
     ): Future[ValidationResult] {.async.} =
-      if message.fromPeer != flooder.peerInfo.peerId:
+      if message.fromPeer != flooder.switch.peerInfo.peerId:
         return ValidationResult.Accept
       started.inc()
       running.inc()
@@ -270,7 +270,7 @@ suite "GossipSub Component - Message Handling":
       started == cap
     tryPublish(await other.publish(topic, "other".toBytes()), 1)
 
-    let flooderSlots = receiver.peers[flooder.peerInfo.peerId].validationSlots
+    let flooderSlots = receiver.peers[flooder.switch.peerInfo.peerId].validationSlots
     checkUntilTimeout:
       delivered == @["other"]
     check:
@@ -459,10 +459,10 @@ suite "GossipSub Component - Message Handling":
     check:
       topic in nodes[0].gossipsub
       topic in nodes[1].gossipsub
-      nodes[0].mesh.hasPeerId(topic, nodes[1].peerInfo.peerId)
-      not nodes[0].fanout.hasPeerId(topic, nodes[1].peerInfo.peerId)
-      nodes[1].mesh.hasPeerId(topic, nodes[0].peerInfo.peerId)
-      not nodes[1].fanout.hasPeerId(topic, nodes[0].peerInfo.peerId)
+      nodes[0].mesh.hasPeerId(topic, nodes[1].switch.peerInfo.peerId)
+      not nodes[0].fanout.hasPeerId(topic, nodes[1].switch.peerInfo.peerId)
+      nodes[1].mesh.hasPeerId(topic, nodes[0].switch.peerInfo.peerId)
+      not nodes[1].fanout.hasPeerId(topic, nodes[0].switch.peerInfo.peerId)
 
   asyncTest "GossipSub should not send to source & peers who already seen":
     # 3 nodes: A, B, C
@@ -568,14 +568,14 @@ suite "GossipSub Component - Message Handling":
     # it would relay to A (original source) because peer=B is the only excluded peer.
     # Removing C from A's gossipsub prevents the heartbeat from re-GRAFTing C into
     # A's mesh between now and the assertion.
-    let cPeer = nodes[0].peers[nodes[2].peerInfo.peerId]
+    let cPeer = nodes[0].peers[nodes[2].switch.peerInfo.peerId]
     nodes[0].mesh[topic].excl(cPeer)
     nodes[0].gossipsub[topic].excl(cPeer)
 
     check:
-      not nodes[0].mesh.hasPeerId(topic, nodes[2].peerInfo.peerId)
-      not nodes[0].gossipsub.hasPeerId(topic, nodes[2].peerInfo.peerId)
-      nodes[2].mesh.hasPeerId(topic, nodes[0].peerInfo.peerId)
+      not nodes[0].mesh.hasPeerId(topic, nodes[2].switch.peerInfo.peerId)
+      not nodes[0].gossipsub.hasPeerId(topic, nodes[2].switch.peerInfo.peerId)
+      nodes[2].mesh.hasPeerId(topic, nodes[0].switch.peerInfo.peerId)
 
     # A publishes – only reaches B (C removed from A's mesh/gossipsub)
     tryPublish(await nodes[0].publish(topic, msgData), 1)
@@ -611,7 +611,7 @@ suite "GossipSub Component - Message Handling":
     check:
       topic in nodes[0].gossipsub
       topic notin nodes[1].gossipsub
-      not nodes[0].mesh.hasPeerId(topic, nodes[1].peerInfo.peerId)
+      not nodes[0].mesh.hasPeerId(topic, nodes[1].switch.peerInfo.peerId)
 
   asyncTest "GossipSub floodPublish with bandwidthEstimatebps":
     let nodes = generateNodes(
@@ -737,7 +737,7 @@ suite "GossipSub Component - Message Handling":
       let dialer = nodes[i]
       var handler: TopicHandler
       closureScope:
-        var peerName = $dialer.peerInfo.peerId
+        var peerName = $dialer.switch.peerInfo.peerId
         handler = proc(handlerTopic: string, data: seq[byte]) {.async.} =
           seen.mgetOrPut(peerName, 0).inc()
           check handlerTopic == topic
@@ -747,7 +747,7 @@ suite "GossipSub Component - Message Handling":
       dialer.subscribe(topic, handler)
     await waitSubGraph(nodes, topic)
 
-    let msgData = toBytes("from node " & $nodes[0].peerInfo.peerId)
+    let msgData = toBytes("from node " & $nodes[0].switch.peerInfo.peerId)
     tryPublish(await nodes[0].publish(topic, msgData), 1)
 
     await seenFut
@@ -776,7 +776,7 @@ suite "GossipSub Component - Message Handling":
       let dialer = nodes[i]
       var handler: TopicHandler
       capture dialer, i:
-        var peerName = $dialer.peerInfo.peerId
+        var peerName = $dialer.switch.peerInfo.peerId
         handler = proc(handlerTopic: string, data: seq[byte]) {.async.} =
           try:
             if peerName notin seen:
@@ -791,7 +791,7 @@ suite "GossipSub Component - Message Handling":
       dialer.subscribe(topic, handler)
 
     await waitSubGraph(nodes, topic)
-    let msgData = toBytes("from node " & $nodes[0].peerInfo.peerId)
+    let msgData = toBytes("from node " & $nodes[0].switch.peerInfo.peerId)
     tryPublish(await nodes[0].publish(topic, msgData), 1)
 
     await seenFut
@@ -826,7 +826,7 @@ suite "GossipSub Component - Message Handling":
       dialer.parameters.dOut = 1
       var handler: TopicHandler
       closureScope:
-        var peerName = $dialer.peerInfo.peerId
+        var peerName = $dialer.switch.peerInfo.peerId
         handler = proc(handlerTopic: string, data: seq[byte]) {.async.} =
           seen.mgetOrPut(peerName, 0).inc()
           info "seen up", count = seen.len
@@ -838,8 +838,9 @@ suite "GossipSub Component - Message Handling":
       waitSubscribe(nodes[0], dialer, topic)
 
     # we want to test ping pong deliveries via control Iwant/Ihave, so we publish just in a tap
-    let publishedTo =
-      nodes[0].publish(topic, toBytes("from node " & $nodes[0].peerInfo.peerId)).await
+    let publishedTo = nodes[0].publish(
+      topic, toBytes("from node " & $nodes[0].switch.peerInfo.peerId)
+    ).await
     check:
       publishedTo != 0
       publishedTo != numberOfNodes
@@ -920,8 +921,8 @@ suite "GossipSub Component - Message Handling":
 
     # Connect them as direct peers
     await allFuturesRaising(
-      node0.addDirectPeer(node1.peerInfo.peerId, node1.peerInfo.addrs),
-      node1.addDirectPeer(node0.peerInfo.peerId, node0.peerInfo.addrs),
+      node0.addDirectPeer(node1.switch.peerInfo.peerId, node1.switch.peerInfo.addrs),
+      node1.addDirectPeer(node0.switch.peerInfo.peerId, node0.switch.peerInfo.addrs),
     )
 
     # When node 0 sends a message

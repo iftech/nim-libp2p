@@ -27,8 +27,9 @@ proc newTopicStreamsSwitch*(rng: Rng): Switch =
   let
     key = PrivateKey.random(rng).get()
     peerInfo = PeerInfo.new(key)
+    localPeerInfo = LocalPeerInfo.new(key, peerInfo).expect("create local peer info")
     addressManager = AddressManager.new()
-    identify = Identify.new(peerInfo, addressManager = addressManager)
+    identify = Identify.new(localPeerInfo, addressManager = addressManager)
     peerStore = PeerStore.new(identify)
     connManager = ConnManager.new()
     ms = MultistreamSelect.new()
@@ -38,7 +39,7 @@ proc newTopicStreamsSwitch*(rng: Rng): Switch =
   )
   connManager.peerStore = peerStore
   let switch = Switch(
-    peerInfo: peerInfo,
+    localPeerInfo: localPeerInfo,
     peerStore: peerStore,
     connManager: connManager,
     ms: ms,

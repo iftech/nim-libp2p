@@ -20,7 +20,7 @@ import
   ./rpc/[messages, message, protobuf],
   ../protocol,
   ../../stream/connection,
-  ../../peerinfo,
+  ../../local_peer_info,
   ../../peerid,
   ../../utils/[opt, shortlog, collections],
   ../../switch
@@ -92,7 +92,7 @@ when defined(libp2p_expensive_metrics):
     labels = ["id", "topic"],
   )
 
-proc gossipExtensionsSupported(proto: string): bool =
+proc gossipExtensionsSupported(proto: ProtoCodec): bool =
   return proto == GossipSubCodec_13
 
 proc init*(
@@ -315,7 +315,7 @@ proc usesExtensions(g: GossipSub): bool =
 
 proc sendExtensionsControl(g: GossipSub, peer: PubSubPeer) =
   # Called from StreamOpened where codec is always set from the negotiated connection.
-  doAssert peer.codec != "", "sendExtensionsControl requires codec to be negotiated"
+  doAssert peer.codec.isSet, "sendExtensionsControl requires codec to be negotiated"
 
   if not gossipExtensionsSupported(peer.codec):
     return
@@ -1078,10 +1078,16 @@ method publish*(
 
   let msg =
     if g.anonymize:
-      Message.init(Opt.none(PeerInfo), data, topic, Opt.none(uint64), false)
+      Message.init(Opt.none(PeerInfo), data, topic, Opt.none(uint64))
     else:
       inc g.msgSeqno
-      Message.init(Opt.some(g.peerInfo), data, topic, Opt.some(g.msgSeqno), g.sign)
+      var message =
+        Message.init(g.localPeerInfo.peerId, data, topic, Opt.some(g.msgSeqno))
+      if g.sign:
+        message.signMessage(g.localPeerInfo.privateKey).isOkOr:
+          error "Failed to sign pubsub message", error = error
+          return 0
+      message
 
   # Application-published messages are never split - reject oversized messages
   # up front so the caller can handle the error before any dedup/cache side
@@ -1346,14 +1352,14 @@ method stop*(g: GossipSub): Future[void] {.async: (raw: true, raises: []).} =
 proc createTopicStreamProtocol(g: GossipSub): LPProtocol =
   let protocol = LPProtocol(codecs: @[TopicStreamsCodec])
   protocol.handler = proc(
-      stream: Stream, proto: string
+      stream: Stream, proto: ProtoCodec
   ) {.async: (raises: [CancelledError]).} =
     if not g.started or g.switch.isStopping:
       await stream.reset()
       return
     let peer = g.getOrCreatePeer(stream.peerId, @[GossipSubCodec_13])
     # An empty codec means control-stream protocol negotiation is still pending.
-    if peer.codec != "" and not gossipExtensionsSupported(peer.codec):
+    if peer.codec.isSet and not gossipExtensionsSupported(peer.codec):
       g.pendingTasks.trackFut(g.disconnectPeer(peer))
       await stream.reset()
       return
@@ -1363,7 +1369,9 @@ proc createTopicStreamProtocol(g: GossipSub): LPProtocol =
 method initPubSub*(g: GossipSub) {.raises: [InitializationError].} =
   procCall FloodSub(g).initPubSub()
 
-  proc handler(stream: Stream, proto: string) {.async: (raises: [CancelledError]).} =
+  proc handler(
+      stream: Stream, proto: ProtoCodec
+  ) {.async: (raises: [CancelledError]).} =
     try:
       await g.handleConn(stream, proto)
     except CancelledError as exc:
@@ -1410,8 +1418,8 @@ method initPubSub*(g: GossipSub) {.raises: [InitializationError].} =
 method getOrCreatePeer*(
     g: GossipSub,
     peerId: PeerId,
-    protosToDial: seq[string],
-    protoNegotiated: string = "",
+    protosToDial: seq[ProtoCodec],
+    protoNegotiated: ProtoCodec = UnsetProtoCodec,
 ): PubSubPeer =
   let peer = procCall PubSub(g).getOrCreatePeer(peerId, protosToDial, protoNegotiated)
   # a returning peer keeps its bucket, so a new stream is no way to refill it

@@ -78,7 +78,7 @@ suite "KadDHT PeerRegistry":
 
   test "markUseful accepts PeerId":
     let registry = PeerRegistry.new()
-    let peerId = PeerId.init(KeyPair.random(ECDSA, rng()).get().pubkey).get()
+    let peerId = PeerId.init(KeyPair.random().pubkey).get()
     let nodeId = peerId.toKey()
     let usefulAt = Moment.now()
 
@@ -304,7 +304,7 @@ suite "KadDHT PeerRegistry":
 
   test "isReplaceable accepts PeerId":
     let registry = PeerRegistry.new()
-    let peerId = PeerId.init(KeyPair.random(ECDSA, rng()).get().pubkey).get()
+    let peerId = PeerId.init(KeyPair.random().pubkey).get()
     let nodeId = peerId.toKey()
     let tableId = testKey(10)
     let now = Moment.now()

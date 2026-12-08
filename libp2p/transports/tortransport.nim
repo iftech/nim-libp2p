@@ -325,7 +325,7 @@ proc new*(
     builder = builder.withAddresses(addresses)
   let switch = builder.withMplex().withNoise().build()
   let torSwitch = T(
-    peerInfo: switch.peerInfo,
+    localPeerInfo: switch.localPeerInfo,
     ms: switch.ms,
     transports: switch.transports,
     connManager: switch.connManager,

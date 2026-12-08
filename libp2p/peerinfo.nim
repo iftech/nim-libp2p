@@ -3,9 +3,9 @@
 
 {.push raises: [].}
 
-import std/sequtils
 import pkg/[chronicles]
 import ./results
+import ./protocodec
 import
   address_types,
   peerid,
@@ -19,96 +19,63 @@ import
 
 export
   address_types, peerid, multiaddress, crypto, routing_record, peeraddrpolicy, errors,
-  results
-
-logScope:
-  topics = "libp2p peer-info"
+  results, protocodec
 
 const
-  ErrSigningPeerRecordFailed* = "Signing peer record update failed"
+  p2pMultiCodec = multiCodec("p2p")
+  ErrPeerInfoMissingPeerId* = "missing p2p part from multiaddress"
+  ErrPeerInfoInvalidPeerId* = "invalid peerid"
+  ErrPeerInfoInvalidPrivateKey* = "Invalid private key: could not derive public key"
+  ErrPeerInfoPeerIdDerivationFailed* = "Failed to derive peer ID from key"
+  ErrPeerInfoSignedRecordInitFailed* = "Failed to create signed peer record"
+  ErrSigningPeerRecordFailed* = "Signing peer record failed"
   ErrSignedPeerRecordSeqNoExhausted* = "Signed peer record sequence number exhausted"
 
-const p2pMultiCodec = multiCodec("p2p")
+type PeerInfo* = ref object ## A public peer snapshot.
+  peerId*: PeerId
+  addrs*: seq[MultiAddress]
+  protocols*: seq[ProtoCodec]
+  protoVersion*: string
+  agentVersion*: string
+  publicKey*: PublicKey
+  signedPeerRecord*: SignedPeerRecord
 
-type
-  PeerInfoError* = object of LPError
+proc copy*(p: PeerInfo): LPResult[PeerInfo] =
+  if p.isNil:
+    return ok(PeerInfo(nil))
+  # Value assignment copies strings, sequences, and nested value objects.
+  var snapshot = PeerInfo(
+    peerId: p.peerId,
+    addrs: p.addrs,
+    protocols: p.protocols,
+    protoVersion: p.protoVersion,
+    agentVersion: p.agentVersion,
+    signedPeerRecord: p.signedPeerRecord,
+    publicKey: ?p.publicKey.copy(),
+  )
+  snapshot.signedPeerRecord.envelope.publicKey =
+    ?p.signedPeerRecord.envelope.publicKey.copy()
+  ok(snapshot)
 
-  PeerInfoObserver* = proc(p: PeerInfo) {.gcsafe, raises: [].}
-    ## A callback type for observing changes in a `PeerInfo`'s resolved addresses.
-    ## `PeerInfo` object passed to the observer contains the updated state at the time of the callback.
-    ##
-    ## This observer is invoked in two scenarios:
-    ## 1. Automatically after a call to `PeerInfo.publishAddresses`, which may change the
-    ##    resolved `addrs` list.
-    ## 2. Manually when `PeerInfo.notifyObservers` is called explicitly.
-
-  PeerInfo* = ref object ## PeerInfo represents our local peer info
-    peerId*: PeerId
-    addrs*: seq[MultiAddress]
-      ## Published addresses must already be resolved and dialable; their
-      ## calculation belongs to AddressManager.
-    addressRevision*: uint64
-    hasAddressSnapshot: bool
-    protocols*: seq[string]
-    protoVersion*: string
-    agentVersion*: string
-    privateKey*: PrivateKey
-    publicKey*: PublicKey
-    signedPeerRecord*: SignedPeerRecord
-    observers: seq[PeerInfoObserver]
+proc uniqueProtocols*(protocols: openArray[ProtoCodec]): seq[ProtoCodec] =
+  ## Preserve the first occurrence of each protocol.
+  var unique: seq[ProtoCodec]
+  for codec in protocols:
+    if codec notin unique:
+      unique.add(codec)
+  unique
 
 func shortLog*(p: PeerInfo): auto =
   (
     peerId: $p.peerId,
-    addrs: p.addrs.mapIt($it),
-    protocols: p.protocols.mapIt($it),
+    addrs: p.addrs,
+    protocols: p.protocols,
     protoVersion: p.protoVersion,
     agentVersion: p.agentVersion,
   )
 
 chronicles.formatIt(PeerInfo):
   shortLog(it)
-
-proc addObserver*(p: PeerInfo, observer: PeerInfoObserver) =
-  if observer.isNil:
-    return
-  p.observers.add(observer)
-
-proc removeObserver*(p: PeerInfo, observer: PeerInfoObserver) =
-  p.observers.keepItIf(it != observer)
-
-proc notifyObservers*(p: PeerInfo) =
-  for observer in p.observers:
-    observer(p)
-
-proc publishAddresses*(p: PeerInfo, resolution: AddressResolution): LPResult[bool] =
-  ## Sign before replacing any state, so signing failure leaves a consistent snapshot.
-  if resolution.stale or resolution.revision < p.addressRevision:
-    return ok(false)
-
-  let changed = p.addrs != resolution.addrs
-  if not changed and p.hasAddressSnapshot:
-    p.addressRevision = resolution.revision
-    return ok(false)
-
-  let signed = block:
-    var record = PeerRecord.init(p.peerId, resolution.addrs)
-    let previousSeqNo = p.signedPeerRecord.data.seqNo
-    if record.seqNo <= previousSeqNo:
-      if previousSeqNo == high(uint64):
-        return err(ErrSignedPeerRecordSeqNoExhausted)
-    record.seqNo = previousSeqNo + 1
-    SignedPeerRecord.init(p.privateKey, record).valueOr:
-      return err(error, ErrSigningPeerRecordFailed)
-
-  p.addrs = resolution.addrs
-  p.signedPeerRecord = signed
-  p.addressRevision = resolution.revision
-  p.hasAddressSnapshot = true
-
-  if changed:
-    p.notifyObservers()
-  ok(changed)
 
 proc addrs*(p: PeerInfo): seq[MultiAddress] =
   p.addrs
@@ -123,9 +90,9 @@ proc fullAddrs*(p: PeerInfo): MaResult[seq[MultiAddress]] =
 proc parseFullAddress*(ma: MultiAddress): MaResult[(PeerId, MultiAddress)] =
   let p2pPart = ?ma[^1]
   if ?p2pPart.protoCode != p2pMultiCodec:
-    return err("missing p2p part from multiaddress")
+    return err(ErrPeerInfoMissingPeerId)
 
-  let peerId = ?PeerId.init(?p2pPart.protoArgument()).orErr("invalid peerid")
+  let peerId = ?PeerId.init(?p2pPart.protoArgument()).orErr(ErrPeerInfoInvalidPeerId)
 
   ok((peerId, ?ma[0 .. ^2]))
 
@@ -136,40 +103,74 @@ proc toFullAddress*(peerId: PeerId, ma: MultiAddress): MaResult[MultiAddress] =
   let peerIdPart = ?MultiAddress.init(p2pMultiCodec, peerId.data)
   concat(ma, peerIdPart)
 
-proc tryNew*(
+proc signPeerRecord*(
+    key: PrivateKey,
+    peerId: PeerId,
+    addresses: openArray[MultiAddress],
+    previousSeqNo: uint64 = 0,
+): LPResult[SignedPeerRecord] =
+  ## Sign a record with a sequence number greater than the previous one.
+  var record = PeerRecord.init(peerId, @addresses)
+  if record.peerId.len == 0:
+    return err(ErrPeerInfoInvalidPeerId)
+  ?record.addresses.checkAddresses()
+  if record.seqNo <= previousSeqNo:
+    if previousSeqNo == high(uint64):
+      return err(ErrSignedPeerRecordSeqNoExhausted)
+    record.seqNo = previousSeqNo + 1
+  let signed = SignedPeerRecord.init(key, record).valueOr:
+    return err(error, ErrSigningPeerRecordFailed)
+  signed.checkValid().isOkOr:
+    return err(error, ErrSigningPeerRecordFailed)
+  ok(signed)
+
+proc newSignedPeerInfo*(
     p: typedesc[PeerInfo],
     key: PrivateKey,
     addrs: openArray[MultiAddress] = [],
-    protocols: openArray[string] = [],
+    protocols: openArray[ProtoCodec] = [],
     protoVersion: string = "",
     agentVersion: string = "",
 ): LPResult[PeerInfo] =
   let pubkey = key.getPublicKey().valueOr:
-    return err(error, "PeerInfo.tryNew called with invalid private key")
+    return err(error, ErrPeerInfoInvalidPrivateKey)
   let peerId = PeerId.init(pubkey).valueOr:
-    return err(error, "PeerInfo.tryNew failed to derive peer id from public key")
-  # publishAddresses signs a new record when resolved addresses arrive.
-  let signed = SignedPeerRecord.init(key, PeerRecord.init(peerId, @addrs)).valueOr:
-    return err(error, "Signed peer record initialization failed")
-  ok PeerInfo(
-    peerId: peerId,
-    publicKey: pubkey,
-    privateKey: key,
-    protoVersion: protoVersion,
-    agentVersion: agentVersion,
-    addrs: @addrs,
-    signedPeerRecord: signed,
-    protocols: @protocols,
+    return err(error, ErrPeerInfoPeerIdDerivationFailed)
+  let addresses = @addrs
+  let signed = signPeerRecord(key, peerId, addresses).valueOr:
+    return err(error, ErrPeerInfoSignedRecordInitFailed)
+  ok(
+    PeerInfo(
+      peerId: peerId,
+      publicKey: pubkey,
+      addrs: addresses,
+      protocols: uniqueProtocols(protocols),
+      protoVersion: protoVersion,
+      agentVersion: agentVersion,
+      signedPeerRecord: signed,
+    )
   )
 
+# This proc will be removed in the next PR. It is technically deprecated,
+# but it is not marked as such because deprecation warnings are treated as errors.
+proc tryNew*(
+    p: typedesc[PeerInfo],
+    key: PrivateKey,
+    addrs: openArray[MultiAddress] = [],
+    protocols: openArray[ProtoCodec] = [],
+    protoVersion = "",
+    agentVersion = "",
+): LPResult[PeerInfo] =
+  p.newSignedPeerInfo(key, addrs, protocols, protoVersion, agentVersion)
+
+# This proc will be removed in the next PR. It is technically deprecated,
+# but it is not marked as such because deprecation warnings are treated as errors.
 proc new*(
     p: typedesc[PeerInfo],
     key: PrivateKey,
     addrs: openArray[MultiAddress] = [],
-    protocols: openArray[string] = [],
-    protoVersion: string = "",
-    agentVersion: string = "",
+    protocols: openArray[ProtoCodec] = [],
+    protoVersion = "",
+    agentVersion = "",
 ): PeerInfo {.raises: [LPError].} =
-  PeerInfo.tryNew(key, addrs, protocols, protoVersion, agentVersion).valueOrRaise(
-    PeerInfoError
-  )
+  p.tryNew(key, addrs, protocols, protoVersion, agentVersion).valueOrRaise(LPError)

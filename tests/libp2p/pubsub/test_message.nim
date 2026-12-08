@@ -18,6 +18,13 @@ import
 import ../../tools/[unittest, crypto as cryptoTools]
 import converters
 
+proc signedMessage(
+    peer: PeerInfo, key: PrivateKey, data: seq[byte], topic: string, seqno: Opt[uint64]
+): Message =
+  var message = Message.init(Opt.some(peer), data, topic, seqno)
+  message.signMessage(key).expect("sign message")
+  message
+
 suite "Message":
   const topic = "foobar"
 
@@ -42,11 +49,44 @@ suite "Message":
       shortLog(message).seqno == $seqno
       shortLog(Message(topic: topic)).seqno == "<unset>"
 
+  test "signing a completed message covers its fields":
+    let
+      key = PrivateKey.random(Ed25519)
+      peer = PeerInfo.new(key)
+    var msg = Message.init(Opt.some(peer), @[1'u8], topic, Opt.some(11'u64))
+    check msg.signature.len == 0
+    check msg.signMessage(key).isOk
+    check msg.verify()
+    msg.data.add(2'u8)
+    check not msg.verify()
+    check msg.signMessage(key).isOk
+    check msg.verify()
+
+  test "failed signing preserves the existing signature":
+    let key = PrivateKey.random(Ed25519)
+    let peer = PeerInfo.new(key)
+    var msg = signedMessage(peer, key, @[1'u8], topic, Opt.some(11'u64))
+    let signature = msg.signature
+    let publicKey = msg.key
+    check msg.signMessage(PrivateKey(scheme: RSA)).isErr
+    check msg.signature == signature
+    check msg.key == publicKey
+    check msg.verify()
+
+  test "signing clears a pre-existing key from the signed payload":
+    let key = PrivateKey.random(Ed25519)
+    let peer = PeerInfo.new(key)
+    var msg = Message.init(Opt.some(peer), @[1'u8], topic, Opt.some(11'u64))
+    msg.key = @[1'u8]
+    check msg.signMessage(key).isOk
+    check msg.verify()
+
   test "signature":
     var seqno = 11'u64
     let
-      peer = PeerInfo.new(PrivateKey.random())
-      msg = Message.init(Opt.some(peer), @[], topic, Opt.some(seqno), sign = true)
+      seckey = PrivateKey.random()
+      peer = PeerInfo.new(seckey)
+      msg = signedMessage(peer, seckey, @[], topic, Opt.some(seqno))
 
     check verify(msg)
 
@@ -56,7 +96,7 @@ suite "Message":
       seckey = PrivateKey.random(Ed25519)
       peer = PeerInfo.new(seckey)
     check peer.peerId.hasPublicKey() == true
-    var msg = Message.init(Opt.some(peer), @[], topic, Opt.some(seqno), sign = true)
+    var msg = signedMessage(peer, seckey, @[], topic, Opt.some(seqno))
     msg.key = @[]
     # get the key from fromPeer field (inlined)
     check verify(msg)
@@ -66,7 +106,7 @@ suite "Message":
       seqno = 11'u64
       seckey = PrivateKey.random(Ed25519)
       peer = PeerInfo.new(seckey)
-    var msg = Message.init(Opt.some(peer), @[], topic, Opt.some(seqno), sign = true)
+    var msg = signedMessage(peer, seckey, @[], topic, Opt.some(seqno))
     msg.fromPeer.data.add(0'u8)
     msg.key = @[]
     msg.signature = sign(msg, seckey).tryGet()
@@ -74,10 +114,12 @@ suite "Message":
     check not verify(msg)
 
   test "signature without inlined pubkey in peerId":
+    const nonInlineKeyScheme = PKScheme.ECDSA # Its public key is too large to inline.
     let
       seqno = 11'u64
-      peer = PeerInfo.new(PrivateKey.random(RSA))
-    var msg = Message.init(Opt.some(peer), @[], topic, Opt.some(seqno), sign = true)
+      seckey = PrivateKey.random(nonInlineKeyScheme)
+      peer = PeerInfo.new(seckey)
+    var msg = signedMessage(peer, seckey, @[], topic, Opt.some(seqno))
     msg.key = @[]
     # shouldn't work since there's no key field
     # and the key is not inlined in peerid (too large)
@@ -93,7 +135,7 @@ suite "Message":
           "valid private key bytes"
         )
       peer = PeerInfo.new(seckey)
-      msg = Message.init(Opt.some(peer), @[], topic, Opt.some(seqno), sign = true)
+      msg = signedMessage(peer, seckey, @[], topic, Opt.some(seqno))
       msgIdResult = msg.defaultMsgIdProvider()
 
     check:
@@ -112,7 +154,7 @@ suite "Message":
         )
       peer = PeerInfo.new(seckey)
 
-    var msg = Message.init(Opt.some(peer), @[], topic, Opt.some(seqno), sign = true)
+    var msg = signedMessage(peer, seckey, @[], topic, Opt.some(seqno))
     msg.fromPeer = PeerId()
     let msgIdResult = msg.defaultMsgIdProvider()
 
@@ -129,7 +171,7 @@ suite "Message":
           "valid private key bytes"
         )
       peer = PeerInfo.new(seckey)
-      msg = Message.init(Opt.some(peer), @[], topic, Opt.none(uint64), sign = true)
+      msg = signedMessage(peer, seckey, @[], topic, Opt.none(uint64))
       msgIdResult = msg.defaultMsgIdProvider()
 
     check:
@@ -323,9 +365,9 @@ suite "Message":
     check decoded.testExtension.isNone()
 
   test "anonymize Message - anonymize=true strips identity fields":
-    let peer = PeerInfo.new(PrivateKey.random(ECDSA))
-    let msg =
-      Message.init(Opt.some(peer), @[1'u8, 2, 3], topic, Opt.some(1'u64), sign = true)
+    let seckey = PrivateKey.random(ECDSA)
+    let peer = PeerInfo.new(seckey)
+    let msg = signedMessage(peer, seckey, @[1'u8, 2, 3], topic, Opt.some(1'u64))
     let anon = msg.anonymize(true)
     check:
       anon.data == msg.data
@@ -336,9 +378,9 @@ suite "Message":
       anon.key.len == 0
 
   test "anonymize Message - anonymize=false returns message unchanged":
-    let peer = PeerInfo.new(PrivateKey.random(ECDSA))
-    let msg =
-      Message.init(Opt.some(peer), @[1'u8, 2, 3], topic, Opt.some(1'u64), sign = true)
+    let seckey = PrivateKey.random(ECDSA)
+    let peer = PeerInfo.new(seckey)
+    let msg = signedMessage(peer, seckey, @[1'u8, 2, 3], topic, Opt.some(1'u64))
     let anon = msg.anonymize(false)
     check:
       anon.fromPeer == msg.fromPeer
@@ -349,11 +391,10 @@ suite "Message":
       anon.topic == msg.topic
 
   test "anonymize RPCMsg - anonymize=true strips identity fields from all messages":
-    let peer = PeerInfo.new(PrivateKey.random(ECDSA))
-    let msg1 =
-      Message.init(Opt.some(peer), @[1'u8], topic, Opt.some(1'u64), sign = true)
-    let msg2 =
-      Message.init(Opt.some(peer), @[2'u8], topic, Opt.some(2'u64), sign = true)
+    let seckey = PrivateKey.random(ECDSA)
+    let peer = PeerInfo.new(seckey)
+    let msg1 = signedMessage(peer, seckey, @[1'u8], topic, Opt.some(1'u64))
+    let msg2 = signedMessage(peer, seckey, @[2'u8], topic, Opt.some(2'u64))
     let rpc = RPCMsg(messages: @[msg1, msg2])
     let anon = rpc.anonymize(true)
     for m in anon.messages:
@@ -367,8 +408,9 @@ suite "Message":
       anon.messages[1].data == msg2.data
 
   test "anonymize RPCMsg - anonymize=false returns RPCMsg unchanged":
-    let peer = PeerInfo.new(PrivateKey.random(ECDSA))
-    let msg = Message.init(Opt.some(peer), @[1'u8], topic, Opt.some(1'u64), sign = true)
+    let seckey = PrivateKey.random(ECDSA)
+    let peer = PeerInfo.new(seckey)
+    let msg = signedMessage(peer, seckey, @[1'u8], topic, Opt.some(1'u64))
     let rpc = RPCMsg(messages: @[msg])
     let anon = rpc.anonymize(false)
     check:

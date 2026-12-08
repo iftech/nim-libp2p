@@ -65,9 +65,9 @@ method stop(p: SlowStopProtocol) {.async: (raises: []).} =
 
 proc newSlowStopProtocol(): SlowStopProtocol =
   let protocol = SlowStopProtocol(stopping: newAsyncEvent(), release: newAsyncEvent())
-  protocol.codec = "/test/slow-stop/1.0.0"
+  protocol.codec = ProtoCodec("/test/slow-stop/1.0.0")
   protocol.handler = proc(
-      stream: Stream, proto: string
+      stream: Stream, proto: ProtoCodec
   ) {.async: (raises: [CancelledError]).} =
     await stream.close()
   protocol
@@ -228,7 +228,7 @@ suite "Pending inbound upgrades":
         await socket.closeWait()
     for _ in 0 ..< MaxPendingUpgradesPerSource + 4:
       sockets.add(await wire.connect(server.peerInfo.addrs[0]))
-    check (await sockets[^1].read().wait(1.seconds)).len == 0
+    check len(await sockets[^1].read()) == 0
     checkUntilTimeout:
       server.pendingUpgrades == MaxPendingUpgradesPerSource
       server.upgradeFuts.len == MaxPendingUpgradesPerSource
@@ -312,7 +312,7 @@ suite "Pending inbound upgrades":
     let rejected = await peer.transports[0].dial("", server.peerInfo.addrs[0])
     connections.add(rejected)
     var buffer: byte
-    check (await rejected.readOnce(addr buffer, 1).wait(1.seconds)) == 0
+    check (await rejected.readOnce(addr buffer, 1)) == 0
     check server.pendingUpgrades == 10
     for conn in connections:
       await conn.close()
@@ -336,7 +336,7 @@ suite "Pending inbound upgrades":
     let second = await wire.connect(tcpAddr)
     defer:
       await second.closeWait()
-    check (await second.read().wait(1.seconds)).len == 0
+    check len(await second.read()) == 0
     check:
       server.pendingUpgrades == 1
       server.connManager.availableSlots(Direction.In) == 1
