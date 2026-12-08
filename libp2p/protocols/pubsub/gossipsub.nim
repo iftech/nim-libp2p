@@ -849,13 +849,6 @@ template processRPC(
       await g.punishInvalidMessage(peer, msg)
       continue
 
-    if msg.seqno.len > 0 and msg.seqno.len != 8:
-      # if we have seqno should be 8 bytes long
-      trace "Dropping message due to invalid seqno length",
-        msgId = shortLog(msgId), peer
-      await g.punishInvalidMessage(peer, msg)
-      continue
-
     g.extensionsState.preambleMsgReceived(peer.peerId, msgId, msg.data.len)
 
     if g.addSeen(msgIdSalted):

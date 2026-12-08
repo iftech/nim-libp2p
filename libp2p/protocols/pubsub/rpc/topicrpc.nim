@@ -15,7 +15,7 @@ type
   TopicScopedMessage* {.proto, implicit.} = object
     fromPeer* {.fieldNumber: 1, ext.}: PeerId
     data* {.fieldNumber: 2.}: seq[byte]
-    seqno* {.fieldNumber: 3.}: seq[byte]
+    seqno* {.fieldNumber: 3, pint, ext.}: Seqno
     # Presence is retained solely to reject the reserved wire field.
     topic* {.fieldNumber: 4.}: Opt[string]
     signature* {.fieldNumber: 5.}: seq[byte]
@@ -61,7 +61,7 @@ proc toRPC*(msg: sink TopicRPC, topic: string): Result[RPCMsg, string] =
         Message(
           fromPeer: move(m.fromPeer),
           data: move(m.data),
-          seqno: move(m.seqno),
+          seqno: m.seqno,
           topic: topic,
           signature: move(m.signature),
           key: move(m.key),

@@ -13,7 +13,7 @@ const MsgIdGenSuccess = "msg id generation success"
 suite "MCache":
   test "put/get":
     var mCache = MCache.init(3, 5)
-    var msg = Message(fromPeer: PeerId.random(), seqno: "12345".toBytes())
+    var msg = Message(fromPeer: PeerId.random(), seqno: 12345)
     let msgId = defaultMsgIdProvider(msg).expect(MsgIdGenSuccess)
     mCache.put(msgId, msg)
     check mCache.get(msgId) == msg
@@ -22,13 +22,11 @@ suite "MCache":
     var mCache = MCache.init(3, 5)
 
     for i in 0 ..< 3:
-      var msg =
-        Message(fromPeer: PeerId.random(), seqno: "12345".toBytes(), topic: "foo")
+      var msg = Message(fromPeer: PeerId.random(), seqno: 12345, topic: "foo")
       mCache.put(defaultMsgIdProvider(msg).expect(MsgIdGenSuccess), msg)
 
     for i in 0 ..< 5:
-      var msg =
-        Message(fromPeer: PeerId.random(), seqno: "12345".toBytes(), topic: "bar")
+      var msg = Message(fromPeer: PeerId.random(), seqno: 12345, topic: "bar")
       mCache.put(defaultMsgIdProvider(msg).expect(MsgIdGenSuccess), msg)
 
     var mids = mCache.window("foo")
@@ -41,24 +39,21 @@ suite "MCache":
     var mCache = MCache.init(1, 5)
 
     for i in 0 ..< 3:
-      var msg =
-        Message(fromPeer: PeerId.random(), seqno: "12345".toBytes(), topic: "foo")
+      var msg = Message(fromPeer: PeerId.random(), seqno: 12345, topic: "foo")
       mCache.put(defaultMsgIdProvider(msg).expect(MsgIdGenSuccess), msg)
 
     mCache.shift()
     check mCache.window("foo").len == 0
 
     for i in 0 ..< 3:
-      var msg =
-        Message(fromPeer: PeerId.random(), seqno: "12345".toBytes(), topic: "bar")
+      var msg = Message(fromPeer: PeerId.random(), seqno: 12345, topic: "bar")
       mCache.put(defaultMsgIdProvider(msg).expect(MsgIdGenSuccess), msg)
 
     mCache.shift()
     check mCache.window("bar").len == 0
 
     for i in 0 ..< 3:
-      var msg =
-        Message(fromPeer: PeerId.random(), seqno: "12345".toBytes(), topic: "baz")
+      var msg = Message(fromPeer: PeerId.random(), seqno: 12345, topic: "baz")
       mCache.put(defaultMsgIdProvider(msg).expect(MsgIdGenSuccess), msg)
 
     mCache.shift()
@@ -68,18 +63,15 @@ suite "MCache":
     var mCache = MCache.init(1, 5)
 
     for i in 0 ..< 3:
-      var msg =
-        Message(fromPeer: PeerId.random(), seqno: "12345".toBytes(), topic: "foo")
+      var msg = Message(fromPeer: PeerId.random(), seqno: 12345, topic: "foo")
       mCache.put(defaultMsgIdProvider(msg).expect(MsgIdGenSuccess), msg)
 
     for i in 0 ..< 3:
-      var msg =
-        Message(fromPeer: PeerId.random(), seqno: "12345".toBytes(), topic: "bar")
+      var msg = Message(fromPeer: PeerId.random(), seqno: 12345, topic: "bar")
       mCache.put(defaultMsgIdProvider(msg).expect(MsgIdGenSuccess), msg)
 
     for i in 0 ..< 3:
-      var msg =
-        Message(fromPeer: PeerId.random(), seqno: "12345".toBytes(), topic: "baz")
+      var msg = Message(fromPeer: PeerId.random(), seqno: 12345, topic: "baz")
       mCache.put(defaultMsgIdProvider(msg).expect(MsgIdGenSuccess), msg)
 
     mCache.shift()

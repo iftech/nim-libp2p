@@ -28,12 +28,20 @@ proc signedMessage(
 suite "Message":
   const topic = "foobar"
 
+  test "sequence number uses eight big-endian bytes on the wire":
+    let msg = Message(topic: "t", seqno: 0x0102030405060708'u64)
+    let encoded = msg.encode(false)
+    check encoded == @[0x1a'u8, 8, 1, 2, 3, 4, 5, 6, 7, 8, 0x22, 1, 0x74]
+    check Message.decode(encoded).get().seqno == msg.seqno
+    check Message.decode(@[0x1a'u8, 1, 1, 0x22, 1, 0x74]).isErr
+    check Message(topic: "t", seqno: 0).encode(false) == @[0x22'u8, 1, 0x74]
+
   test "log formatting uses short byte values and renders seqno":
     let
       seqno = 42'u64
       message = Message(
         data: "message-payload-secret".toBytes(),
-        seqno: @(seqno.toBytesBE()),
+        seqno: seqno,
         topic: topic,
         signature: "signature-secret".toBytes(),
         key: "key-secret".toBytes(),
@@ -171,7 +179,7 @@ suite "Message":
           "valid private key bytes"
         )
       peer = PeerInfo.new(seckey)
-    var msg = Message.init(peer.peerId, @[], topic)
+    var msg = Message(fromPeer: peer.peerId, data: @[], topic: topic)
     msg.signMessage(seckey).expect("sign message")
     let msgIdResult = msg.defaultMsgIdProvider()
 
@@ -183,12 +191,12 @@ suite "Message":
     let msg = Message(
       fromPeer: PeerId(data: @['a'.byte, 'b'.byte]), # 2 bytes
       data: @[1'u8, 2, 3], # 3 bytes
-      seqno: @[4'u8, 5], # 2 bytes
+      seqno: 4'u64, # 8 bytes
       signature: @['c'.byte, 'd'.byte], # 2 bytes
       key: @[6'u8, 7], # 2 bytes
       topic: "abcde", # 5 bytes
     )
-    check byteSize(msg) == 16
+    check byteSize(msg) == 22
 
     let peerInfo = PeerInfoMsg(
       peerId: PeerId(data: @['e'.byte]), # 1 byte
@@ -244,12 +252,12 @@ suite "Message":
         ), # 1 + 12 + 1 + 1 = 15 bytes
         SubOpts(subscribe: false, topic: "b".repeat(14)), # 1 + 14 = 15 bytes
       ],
-      messages: @[msg, msg], # 16 * 2 = 32 bytes
+      messages: @[msg, msg], # 22 * 2 = 44 bytes
       control: Opt.some(control), # 12 + 3 + 3 + 17 + 3 = 38 bytes
       partialMessageExtension: Opt.some(partialMessageExtensionRPC), # 4 bytes
       pingpongExtension: Opt.some(pingPongExtensionRPC), # 4 bytes
     )
-    check byteSize(rpcMsg) == 30 + 32 + 38 + 4 + 4 # Total: 108 bytes
+    check byteSize(rpcMsg) == 30 + 44 + 38 + 4 + 4 # Total: 120 bytes
 
     check rpcMsg.encodedSize() == rpcMsg.encode(false).len
 
@@ -288,7 +296,7 @@ suite "Message":
       message.topic == topic
       message.data == @[]
       message.fromPeer == PeerId()
-      message.seqno == @[]
+      message.seqno == 0
       message.signature == @[]
       message.key == @[]
 
@@ -374,7 +382,7 @@ suite "Message":
       anon.data == msg.data
       anon.topic == msg.topic
       anon.fromPeer.data.len == 0
-      anon.seqno.len == 0
+      anon.seqno == 0
       anon.signature.len == 0
       anon.key.len == 0
 
@@ -401,7 +409,7 @@ suite "Message":
     for m in anon.messages:
       check:
         m.fromPeer.data.len == 0
-        m.seqno.len == 0
+        m.seqno == 0
         m.signature.len == 0
         m.key.len == 0
     check:

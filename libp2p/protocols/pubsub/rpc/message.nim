@@ -24,8 +24,8 @@ declareCounter(
 declareCounter(libp2p_pubsub_sig_verify_failure, "pubsub failed validated messages")
 
 func defaultMsgIdProvider*(m: Message): Result[MessageId, ValidationResult] =
-  if m.seqno.len > 0 and m.fromPeer.data.len > 0:
-    let mid = byteutils.toHex(m.seqno) & $m.fromPeer
+  if m.seqno != 0 and m.fromPeer.data.len > 0:
+    let mid = byteutils.toHex(m.seqno.toBytesBE()) & $m.fromPeer
     ok mid.toBytes()
   else:
     err ValidationResult.Reject
@@ -95,4 +95,4 @@ proc signMessage*(msg: var Message, privateKey: PrivateKey): LPResult[void] =
 func init*(
     T: type Message, peerId: PeerId, data: sink seq[byte], topic: string, seqno: uint64
 ): Message {.gcsafe, raises: [].} =
-  Message(fromPeer: peerId, data: move(data), topic: topic, seqno: @(seqno.toBytesBE()))
+  Message(fromPeer: peerId, data: move(data), topic: topic, seqno: seqno)

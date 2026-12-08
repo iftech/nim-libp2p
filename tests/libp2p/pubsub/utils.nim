@@ -10,7 +10,7 @@ import
   sequtils,
   chronos,
   results,
-  stew/byteutils,
+  stew/[byteutils, endians2],
   chronos/ratelimit
 import
   ../../../libp2p/[
@@ -156,8 +156,8 @@ proc teardownGossipSub*(gossipSub: TestGossipSub, conns: seq[Stream]) {.async.} 
 
 func defaultMsgIdProvider*(m: Message): Result[MessageId, ValidationResult] =
   let mid =
-    if m.seqno.len > 0 and m.fromPeer.data.len > 0:
-      byteutils.toHex(m.seqno) & $m.fromPeer
+    if m.seqno != 0 and m.fromPeer.data.len > 0:
+      byteutils.toHex(m.seqno.toBytesBE()) & $m.fromPeer
     else:
       # This part is irrelevant because it's not standard,
       # We use it exclusively for testing basically and users should
