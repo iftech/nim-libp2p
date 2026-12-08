@@ -141,7 +141,8 @@ template defineSeqnoCodec*(Root: typedesc) =
       ProtoType: type ProtobufExt[Seqno, Root, "seqno"],
       skipDefault: static bool,
   ): int =
-    computeFieldSize(field, @(value.toBytesBE()), pbytes, false)
+    computeSize(FieldHeader.init(field, WireKind.LengthDelim)) +
+      computeSize(puint64(8)) + 8
 
   proc writeField*(
       stream: OutputStream,
@@ -150,7 +151,10 @@ template defineSeqnoCodec*(Root: typedesc) =
       ProtoType: type ProtobufExt[Seqno, Root, "seqno"],
       skipDefault: static bool = false,
   ) {.raises: [IOError].} =
-    writeField(stream, field, @(value.toBytesBE()), pbytes, false)
+    let bytes = value.toBytesBE()
+    stream.writeValue(FieldHeader.init(field, WireKind.LengthDelim))
+    stream.writeValue(puint64(bytes.len))
+    stream.write(bytes)
 
   proc readFieldInto*(
       stream: InputStream,

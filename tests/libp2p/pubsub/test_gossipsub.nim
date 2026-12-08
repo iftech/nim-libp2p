@@ -936,27 +936,30 @@ suite "GossipSub":
     check:
       gossipSub.mcache.msgs.len == 0
 
-  asyncTest "rpcHandler - peer is punished when message contains invalid sequence number":
-    # Given a GossipSub instance with one peer
+  asyncTest "rpcHandler - malformed sequence number rejects the RPC and penalizes the peer":
     let
       (gossipSub, conns, peers) = setupGossipSubWithPeers(1, topic)
       peer = peers[0]
     defer:
       await teardownGossipSub(gossipSub, conns)
 
-    # And signature verification disabled to avoid message being dropped
     gossipSub.verifySignature = false
+    let validMessage = Message.init(peer.peerId, "bar".toBytes(), topic, 1'u64)
+    var data = RPCMsg(
+      subscriptions: @[SubOpts(subscribe: true, topic: topic)],
+      messages: @[validMessage],
+    ).encode(false)
+    # RPC field 2 contains a message whose seqno field 3 is only one byte long.
+    data.add(@[0x12'u8, 3, 0x1a, 1, 1])
 
-    # And a message is created with invalid sequence number
-    var msg = Message.init(peer.peerId, ("bar").toBytes(), topic, 1'u64)
-    msg.seqno = 1
+    expect PeerMessageDecodeError:
+      await gossipSub.rpcHandler(peer, data)
 
-    # When the GossipSub processes the message
-    await gossipSub.rpcHandler(peer, RPCMsg.withMessages(msg).encode(false))
-
-    # Then the peer's invalidMessageDeliveries counter is incremented 
+    # Decoding fails before any valid messages or subscriptions are processed.
     check:
-      gossipSub.getPeerTopicInfo(peer.peerId, topic).invalidMessageDeliveries == 1.0
+      peer.behaviourPenalty == 0.1
+      gossipSub.mcache.msgs.len == 0
+      not gossipSub.gossipsub.hasPeerId(topic, peer.peerId)
 
   asyncTest "rpcHandler - peer is punished when message id generation fails":
     # Given a GossipSub instance with one peer

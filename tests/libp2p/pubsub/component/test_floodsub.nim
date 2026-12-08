@@ -481,6 +481,25 @@ suite "FloodSub Component", timeout = 120.seconds:
     node.unsubscribePeer(peerId)
     check node.floodsub.len == 0
 
+  asyncTest "FloodSub charges the RPC size when a sequence number is malformed":
+    const budget = 1024
+    let
+      node = generateNodes(1).toFloodSub()[0]
+      peer = node.addRateLimitedPeer(TokenBucket.new(budget, 1.hours))
+      validMessage = Message.init(peer.peerId, "bar".toBytes(), topic, 1'u64)
+    var data = RPCMsg.withMessages(validMessage).encode(false)
+    # RPC field 2 contains a message whose seqno field 3 is only one byte long.
+    data.add(@[0x12'u8, 3, 0x1a, 1, 1])
+    let rpcSize = data.len
+
+    expect PeerMessageDecodeError:
+      await node.rpcHandler(peer, data)
+
+    let bucket = peer.overheadRateLimitOpt.get()
+    check:
+      bucket.tryConsume(budget - rpcSize)
+      not bucket.tryConsume(1)
+
   asyncTest "FloodSub charges the overhead budget when message id generation fails":
     const budget = 1024
 
