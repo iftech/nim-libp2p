@@ -443,7 +443,7 @@ suite "Quic transport":
     defer:
       await readFut.cancelAndWait()
 
-    await readFut
+    await readFut.join()
     check:
       serverConn.closed
       clientConn.closed
