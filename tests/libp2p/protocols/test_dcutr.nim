@@ -333,7 +333,7 @@ suite "Dcutr":
         .startSync(
           behindNATSwitch, publicSwitch.peerInfo.peerId, behindNATSwitch.peerInfo.addrs
         )
-        .wait(300.millis)
+        .wait(300.millis) #nolint
 
     checkUntilTimeout:
       connectCalls > 0

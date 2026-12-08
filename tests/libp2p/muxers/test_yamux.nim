@@ -218,7 +218,7 @@ suite "Yamux":
         not secondWriter.finished()
 
       readerBlocker.complete()
-      await wait(secondWriter, 1.seconds)
+      await secondWriter
 
       await streamA.close()
 
@@ -262,7 +262,7 @@ suite "Yamux":
         not secondWriter.finished()
       readerBlocker.complete()
 
-      await wait(secondWriter, 1.seconds)
+      await secondWriter
       await streamA.close()
       await streamB.close()
 
@@ -350,7 +350,7 @@ suite "Yamux":
         not secondWriter.finished()
 
       readerBlocker.complete()
-      await wait(secondWriter, 1.seconds)
+      await secondWriter
 
       await streamA.close()
 
@@ -383,7 +383,7 @@ suite "Yamux":
         not secondWriter.finished()
 
       readerBlocker1.complete()
-      await wait(secondWriter, 1.seconds)
+      await secondWriter
 
       let thirdWriter = streamA.write(newSeq[byte](10))
       await sleepAsync(10.milliseconds)
@@ -391,7 +391,7 @@ suite "Yamux":
         not thirdWriter.finished()
 
       readerBlocker2.complete()
-      await wait(thirdWriter, 1.seconds)
+      await thirdWriter
       await streamA.close()
 
   suite "Send window bounds":
@@ -583,7 +583,7 @@ suite "Yamux":
 
       check streamA.closed
       expect LPStreamError:
-        discard await pendingRead.wait(1.seconds)
+        discard await pendingRead
       blocker.complete()
 
     asyncTest "Peer must be able to read from stream after closing it for writing":

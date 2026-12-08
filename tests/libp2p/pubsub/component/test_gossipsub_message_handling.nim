@@ -845,7 +845,7 @@ suite "GossipSub Component - Message Handling":
       publishedTo != 0
       publishedTo != numberOfNodes
 
-    await wait(seenFut, 5.minutes)
+    await seenFut
     check:
       seen.len >= numberOfNodes
     for k, v in seen.pairs:
