@@ -4,7 +4,7 @@
 import chronos, unittest2, std/[macros, strutils]
 import ./trackers
 
-export checkTrackers # TODO: maybe consider importing it on demand?
+export checkTrackers
 export unittest2 except suite
 
 const
