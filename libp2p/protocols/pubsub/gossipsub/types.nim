@@ -229,7 +229,7 @@ type
     parameters*: GossipSubParams
     topicParams*: Table[string, TopicParams]
     directPeersLoop*: Future[void]
-    peersInIP*: Table[MultiAddress, HashSet[PeerId]]
+    peersInIP*: Table[IpAddress, HashSet[PeerId]]
     routingRecordsHandler*: seq[RoutingRecordsHandler] # Callback for peer exchange
     heartbeatEvents*: seq[AsyncEvent]
     scoringHeartbeatEvents*: seq[AsyncEvent]

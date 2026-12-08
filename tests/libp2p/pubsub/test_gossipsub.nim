@@ -309,7 +309,7 @@ suite "GossipSub":
     # And peer has an address and is in peersInIP
     let
       testAddress = TcpAutoAddress
-      testIP = ma("/ip4/127.0.0.1")
+      testIP = testAddress.getIp().get()
     peer.address = Opt.some(testAddress)
     gossipSub.updateScores()
 
@@ -340,8 +340,8 @@ suite "GossipSub":
     gossipSub.updateScores()
     check:
       gossipSub.peersInIP.len == 1
-      oldAddress.colocationKey().get() notin gossipSub.peersInIP
-      peer.peerId in gossipSub.peersInIP[newAddress.colocationKey().get()]
+      oldAddress.getIp().get() notin gossipSub.peersInIP
+      peer.peerId in gossipSub.peersInIP[newAddress.getIp().get()]
 
     peer.address = Opt.none(MultiAddress)
     gossipSub.updateScores()
