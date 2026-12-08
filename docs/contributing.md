@@ -19,6 +19,27 @@ Feel free to let us know if you found anything that can a) speed up the project 
 - **Are you stuck or need help?**. Direct questions to core maintainers via issues, they will be fast to respond. Or connect with core contributors in our [community channel](https://discord.com/channels/1204447718093750272/1351621032263417946).
 - **Open a PR**. Open a PR whenever you feel ready. Assign the core maintainers for review, and they’ll be right there to help you through the process.
 
+## Pull request titles
+
+PR titles follow the [Conventional Commits specification](https://www.conventionalcommits.org/en/v1.0.0/) and are checked by CI. Use `type: description` or `type(scope): description`, for example `feat(transport): add a new transport`.
+
+Choose the type that best describes the main purpose of the change:
+
+| Type | Use for |
+| --- | --- |
+| `feat` | New functionality available to downstream projects that depend on nim-libp2p. |
+| `fix` | A correction to functionality used by downstream projects. Fixes to tests or CI use `test` or `ci`, respectively. |
+| `docs` | Documentation changes. |
+| `style` | Formatting or other code-style changes that do not alter behavior. |
+| `refactor` | Code restructuring that does not add functionality or fix a bug. |
+| `perf` | Changes that improve performance. |
+| `test` | Adding, updating, or fixing tests. |
+| `build` | Changes to the build system or dependencies. |
+| `ci` | Changes to CI configuration or workflows, including fixes. |
+| `chore` | Routine maintenance that does not fit another type. |
+| `revert` | Reverting a previous change. |
+| `tool` | Changes to development tools or tooling used to work on the project. |
+
 ## Core Maintainers
 
 <table>
