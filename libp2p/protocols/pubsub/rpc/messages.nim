@@ -141,8 +141,8 @@ template defineSeqnoCodec*(Root: typedesc) =
       ProtoType: type ProtobufExt[Seqno, Root, "seqno"],
       skipDefault: static bool,
   ): int =
-    computeSize(FieldHeader.init(field, WireKind.LengthDelim)) +
-      computeSize(puint64(8)) + 8
+    computeSize(FieldHeader.init(field, WireKind.LengthDelim)) + computeSize(puint64(8)) +
+      8
 
   proc writeField*(
       stream: OutputStream,
