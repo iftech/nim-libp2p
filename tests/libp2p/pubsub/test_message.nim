@@ -487,7 +487,7 @@ suite "Control RPC fragmentation":
             of "empty":
               inc empty
             else:
-              check false
+              raiseAssert "unexpected IHAVE topic: " & entry.topicID
           for entry in c.iwant:
             wanted.add(entry.messageIDs)
           for entry in c.idontwant:
