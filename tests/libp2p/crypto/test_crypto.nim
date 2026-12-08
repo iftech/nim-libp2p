@@ -350,7 +350,7 @@ proc testStretcher(s, e: int, cs: string, ds: string): bool =
 
 suite "Key interface test suite":
   test "Explicit key copies preserve independent key material":
-    for scheme in PKScheme:
+    for scheme in SupportedSchemes:
       let privateKey = PrivateKey.random(scheme, rng(), 2048).get()
       let publicKey = privateKey.getPublicKey().get()
       let privateBytes = privateKey.getBytes().get()
@@ -376,6 +376,10 @@ suite "Key interface test suite":
       of Secp256k1:
         privateCopy.skkey = default(typeof(privateCopy.skkey))
         publicCopy.skkey = default(typeof(publicCopy.skkey))
+      of MLDSA:
+        when supported(PKScheme.MLDSA):
+          privateCopy.mldsakey = default(typeof(privateCopy.mldsakey))
+          publicCopy.mldsakey = default(typeof(publicCopy.mldsakey))
       check:
         privateKey.getBytes().get() == privateBytes
         publicKey.getBytes().get() == publicBytes
