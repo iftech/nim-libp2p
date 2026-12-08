@@ -4,11 +4,12 @@
 ## Run blocking calls on worker threads and complete chronos futures on the
 ## event-loop thread.
 ##
-## - `T` is fixed-size plain data. Variable-size data crosses as a
-##   `ptr UncheckedArray[byte]` plus a length inside `T`: the submitter
-##   allocates it with `allocShared` and owns it. Free it after the future
-##   completes with a result, or after `stop` returns when the future was
-##   cancelled.
+## - `T` is fixed-size plain data. Variable-size data crosses as a `SharedBuf`
+##   inside `T`.
+## - The submitter owns each `SharedBuf`: it allocates the buffer before `submit`
+##   and frees it after the future completes, also on a `JobDiscarded` error. A
+##   cancelled future completes before a worker that took the job returns, so
+##   free the buffer of a cancelled job only after `stop` returns.
 ## - `work` returns true for Done and false for Discarded. Done completes the
 ##   future with the payload, Discarded completes it with a `JobDiscarded` error.
 ## - A cancel of the future flips the job to Discarded and completes the future
@@ -31,6 +32,11 @@ const JobDiscarded* = "Pool job discarded"
   ## Error cause when `work` returned false, the pool stopped, or the job was queued at stop.
 
 type
+  SharedBuf* = object
+    ## Bytes on the shared heap. Plain data, so it can sit inside a pool payload.
+    data*: ptr UncheckedArray[byte]
+    size: int
+
   WorkProc*[T] = proc(payload: var T): bool {.nimcall, gcsafe, raises: [].}
 
   JobState {.pure.} = enum
@@ -71,6 +77,36 @@ type
     stopped: bool
 
   BlockingPool*[T] = ref BlockingPoolObj[T]
+
+proc alloc*(_: type SharedBuf, size: Natural): SharedBuf =
+  ## Allocate `size` bytes on the shared heap; the caller must `free` them.
+  if size == 0:
+    return SharedBuf()
+  SharedBuf(data: cast[ptr UncheckedArray[byte]](allocShared(size)), size: size)
+
+func len*(buf: SharedBuf): int =
+  ## Number of bytes in `buf`.
+  buf.size
+
+proc copyFrom*(buf: var SharedBuf, src: openArray[byte]) =
+  ## Copy `src` into `buf`; `src` must have the length of `buf`.
+  doAssert len(src) == buf.size,
+    "SharedBuf size mismatch: " & $len(src) & " != " & $buf.size
+  if buf.size > 0:
+    copyMem(buf.data, unsafeAddr(src[0]), buf.size)
+
+func toSeq*(buf: SharedBuf): seq[byte] =
+  ## Copy the bytes of `buf` into a new seq.
+  var bytes = newSeq[byte](buf.size)
+  if buf.size > 0:
+    copyMem(addr(bytes[0]), buf.data, buf.size)
+  bytes
+
+proc free*(buf: var SharedBuf) =
+  ## Release the bytes of `buf`. A second call does nothing.
+  if not buf.data.isNil():
+    deallocShared(buf.data)
+  buf = SharedBuf()
 
 proc spawnThread[S](
     worker: var Thread[S], entry: proc(shared: S) {.thread, nimcall.}, shared: S

@@ -8,6 +8,7 @@ import chronos
 import stew/endians2
 import ../../libp2p/nameresolving/dnsresolver {.all.}
 import ../../libp2p/nameresolving/dnsmessage
+import ../../libp2p/crypto/rng
 import ../tools/[unittest, crypto]
 import ./suite_name_resolver
 
@@ -68,24 +69,30 @@ type TcpReply = enum
   Timeout
   Cancel
 
+const
+  FixturePortMin = 20000'u16
+  FixturePortSpan = 29000'u16
+  FixtureBindAttempts = 20
+
 proc createDnsServers(
     callback: DatagramCallback
 ): Future[tuple[tcp: StreamServer, udp: DatagramTransport]] {.async.} =
-  # TCP and UDP choose ephemeral ports independently. Retry if the UDP port
-  # happens to be unavailable for TCP (including on Windows).
+  # Windows walks ephemeral ports in sequence through its excluded UDP/TCP ranges, so pick random ports below the dynamic range.
   var failures: seq[string]
-  for attempt in 1 .. 10:
+  for attempt in 1 .. FixtureBindAttempts:
+    let port = FixturePortMin + rng().generate(uint16) mod FixturePortSpan
+    let address = initTAddress("127.0.0.1", Port(port))
     var udp: DatagramTransport
     try:
-      udp = newDatagramTransport(callback, local = initTAddress("127.0.0.1:0"))
+      udp = newDatagramTransport(callback, local = address)
     except TransportOsError as e:
-      failures.add("attempt " & $attempt & " (UDP 127.0.0.1:0): " & e.msg)
+      failures.add("attempt " & $attempt & " (UDP " & $address & "): " & e.msg)
       continue
     try:
-      let tcp = createStreamServer(udp.localAddress)
+      let tcp = createStreamServer(address)
       return (tcp, udp)
     except TransportOsError as e:
-      failures.add("attempt " & $attempt & " (TCP " & $udp.localAddress & "): " & e.msg)
+      failures.add("attempt " & $attempt & " (TCP " & $address & "): " & e.msg)
       await udp.closeWait()
   raise newException(
     TransportOsError,
