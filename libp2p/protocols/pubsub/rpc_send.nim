@@ -5,7 +5,7 @@
 
 import std/[sequtils, sets]
 import chronicles
-import ./pubsub, ./pubsubpeer, ./rpc/[messages, protobuf]
+import ./pubsub, ./pubsubpeer, ./rpc/[messages, protobuf, fragmentation]
 
 logScope:
   topics = "libp2p pubsub"
@@ -51,7 +51,6 @@ proc broadcastResponse*(
 
   trace "broadcasting responses to peers", peers = sendPeers.len, rpcMsg = msg
 
-  # Multiple messages need per-peer splitting on the legacy transport.
   if msg.messages.len > 1 or anyIt(sendPeers, it.hasObservers):
     for peer in sendPeers:
       p.sendResponse(peer, msg, priority, useCustomStream, relayedSaltedId)
@@ -59,15 +58,28 @@ proc broadcastResponse*(
     # Lazily encode each wire format and reuse it across recipients.
     var encoded: seq[byte]
     var preparedRPC: PreparedTopicRPC
+    var controlBytes = -1
     for peer in sendPeers:
       if (msg.messages.len > 0 or msg.partialMessageExtension.isSome) and
           peer.extensionsState.peerHasTopicStreams(peer.peerId):
+        if controlBytes < 0:
+          controlBytes = msg.controlSize()
+        if controlBytes > peer.maxControlSize():
+          p.sendResponse(peer, msg, priority, useCustomStream, relayedSaltedId)
+          continue
         if preparedRPC.isZero():
           preparedRPC = makePreparedTopicRPC(msg, p.anonymize)
         peer.sendTopicRPC(preparedRPC, priority)
       else:
         if encoded.len == 0:
           encoded = msg.encode(p.anonymize)
+        # The encoded body bounds control size; small broadcasts need no sizing pass.
+        if encoded.len > peer.maxControlSize():
+          if controlBytes < 0:
+            controlBytes = msg.controlSize()
+          if controlBytes > peer.maxControlSize():
+            p.sendResponse(peer, msg, priority, useCustomStream, relayedSaltedId)
+            continue
         var peerEncoded = encoded
         peer.trackSend(
           peer.sendEncoded(

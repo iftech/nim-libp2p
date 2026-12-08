@@ -3,12 +3,14 @@
 
 {.used.}
 
+import std/[sets, tables]
 import chronos, chronos/rateLimit, stew/byteutils, utils, sequtils, strutils
 import ../../../libp2p/[muxers/muxer, connmanager, switch]
 import ../../../libp2p/stream/[bufferstream, connection]
 import ../../../libp2p/utils/future
 import ../../../libp2p/utils/protobuf_metrics
 import ../../tools/metrics_utils
+import ../../tools/stall_stream
 import
   ../../../libp2p/protocols/pubsub/[
     floodsub,
@@ -20,6 +22,7 @@ import
     pubsubpeer,
     rpc/message,
     rpc/protobuf,
+    rpc_send,
     timedcache,
   ]
 import ../../tools/[unittest, bufferstream, crypto, switch_builder, multiaddress]
@@ -471,6 +474,66 @@ suite "GossipSub":
     await handleFut
 
     check handled
+
+  asyncTest "heartbeat IHAVE RPCs stay within 128 KiB of control":
+    let topics =
+      (0 ..< 64).toSeq.mapIt("/eth2/00000000/beacon_attestation_" & $it & "/ssz_snappy")
+    let (gossipSub, conns, peers) =
+      setupGossipSubWithPeers(1, topics, populateGossipsub = true)
+    gossipSub.fanout.clear()
+    let peer = peers[0]
+    let stream = peer.stallSendStream(stallCount = 0)
+    defer:
+      await peer.stopTasks()
+      await stream.close()
+      await teardownGossipSub(gossipSub, conns)
+
+    var expected: Table[string, HashSet[MessageId]]
+    for t, topic in topics:
+      # Backoff keeps this peer outside every mesh and eligible for gossip.
+      gossipSub.backingOff.mgetOrPut(topic)[peer.peerId] = Moment.now() + 1.hours
+      for i in 0 ..< 100:
+        let id = @[byte t, byte i] & newSeq[byte](18)
+        expected.mgetOrPut(topic).incl(id)
+        gossipSub.mcache.put(id, Message(topic: topic))
+
+    let heartbeat = gossipSub.heartbeat()
+    await heartbeat.cancelAndWait()
+    var received: Table[string, HashSet[MessageId]]
+    check stream.writes.len > 1
+    for body in stream.writes:
+      let rpc = RPCMsg.decode(body).tryGet()
+      check:
+        body.len <= 128 * 1024
+        rpc.subscriptions.len == 0
+        rpc.messages.len == 0
+      for ihave in rpc.control.get().ihave:
+        for id in ihave.messageIDs:
+          check id notin received.getOrDefault(ihave.topicID)
+          received.mgetOrPut(ihave.topicID).incl(id)
+    check received == expected
+
+  asyncTest "broadcastResponse splits oversized control":
+    let (gossipSub, conns, peers) = setupGossipSubWithPeers(1, topic)
+    let stream = peers[0].stallSendStream(stallCount = 0)
+    defer:
+      await peers[0].stopTasks()
+      await stream.close()
+      await teardownGossipSub(gossipSub, conns)
+    let ids = @[newSeq[byte](70000), @[1.byte] & newSeq[byte](70000)]
+    gossipSub.broadcastResponse(
+      peers,
+      RPCMsg.withControl(ControlMessage(iwant: @[ControlIWant(messageIDs: ids)])),
+      MessagePriority.High,
+    )
+    var received: seq[MessageId]
+    check stream.writes.len == 2
+    for body in stream.writes:
+      check body.len <= 128 * 1024
+      let rpc = RPCMsg.decode(body).tryGet()
+      for entry in rpc.control.get().iwant:
+        received.add(entry.messageIDs)
+    check received == ids
 
   asyncTest "subscribe and unsubscribeAll":
     let (gossipSub, conns, _) =

@@ -896,7 +896,7 @@ suite "PubSubPeer sendResponse":
 
     conn.releaseFirstWrite()
 
-  asyncTest "sendResponse drops an oversized RPC with no messages":
+  asyncTest "sendResponse splits control to the peer maximum message size":
     var grafts: seq[ControlGraft]
     for i in 0 ..< 20:
       grafts.add(ControlGraft(topicID: topic & $i))
@@ -914,4 +914,10 @@ suite "PubSubPeer sendResponse":
 
     peer.sendResponse(msg, false, MessagePriority.High)
 
-    check conn.writes.len == 0
+    var received: seq[ControlGraft]
+    check conn.writes.len == 2
+    for data in conn.writes:
+      check data.len <= maxSize
+      received.add(RPCMsg.decode(data).tryGet().control.get().graft)
+    check received == grafts
+    conn.releaseFirstWrite()
