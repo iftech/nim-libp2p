@@ -190,6 +190,7 @@ type
     sendStream*: Stream # cached send stream
     connectedFut: Future[void]
     address*: Opt[MultiAddress]
+    colocationAddress*: Opt[MultiAddress] # key under which peersInIP counts this peer
     peerId*: PeerId
     handler*: RPCHandler
     observers*: ref seq[PubSubObserver] # ref as in smart_ptr
@@ -238,7 +239,7 @@ when defined(libp2p_agents_metrics):
     if p.sendStream.isNil or p.sendStream.getWrapped().isNil:
       "unknown"
     else:
-      # sendStream is set up before identify, so read the agent of the parent
+      # TODO:3635 Read the parent agent because sendStream is created before Identify.
       p.sendStream.getWrapped().shortAgent
 
 func len(q: RelayQueue): int =
@@ -462,7 +463,7 @@ proc recvObservers*(p: PubSubPeer, msg: var RPCMsg) =
   # trigger hooks
   if not (isNil(p.observers)) and p.observers[].len > 0:
     for obs in p.observers[]:
-      if not (isNil(obs)):
+      if not (isNil(obs)): # TODO:3635 Enforce non-nil observers.
         if not (isNil(obs.onRecv)):
           obs.onRecv(p, msg)
 
@@ -477,7 +478,7 @@ proc sendObservers(p: PubSubPeer, msg: var RPCMsg) =
   # trigger hooks
   if not (isNil(p.observers)) and p.observers[].len > 0:
     for obs in p.observers[]:
-      if not (isNil(obs)):
+      if not (isNil(obs)): # TODO:3635 Enforce non-nil observers.
         if not (isNil(obs.onSend)):
           obs.onSend(p, msg)
 
