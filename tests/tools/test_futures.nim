@@ -24,6 +24,16 @@ suite "Test future helpers":
     check pending.cancelled()
     check cleanedUp
 
+  asyncTest "isBlockedAfter observes pending and completed futures":
+    let pending = waitForCancellation()
+    check await pending.isBlockedAfter(1.milliseconds)
+    check not pending.finished()
+    await pending.cancelAndWait()
+
+    let completed = newFuture[void]()
+    completed.complete()
+    check not await completed.isBlockedAfter(1.milliseconds)
+
   asyncTest "allFuturesRaising propagates a cancelled child":
     let child = waitForCancellation()
     await child.cancelAndWait()

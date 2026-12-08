@@ -40,6 +40,7 @@ proc waitForPeers*(
   # A timed-out or cancelled waiter must leave shared discovery state intact.
   if not discovery.completed.finished() and
       (timeout.isZero() or not await discovery.completed.join().withTimeout(timeout)):
+    #nolint
     return err(
       "mDNS discovery timed out; discovered " & $discovery.peers.len & " of " &
         $discovery.expected & " peers"

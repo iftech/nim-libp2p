@@ -84,24 +84,24 @@ template basicTransportTest*(
 
       let acceptFut = server.accept()
       check:
-        await acceptFut.withTimeout(200.milliseconds)
+        await acceptFut.withTimeout(200.milliseconds) #nolint
         acceptFut.failed()
 
     asyncTest "accept on a never-started transport reports it closed without waiting":
       let server = transportProvider()
       let acceptFut = server.accept()
       check:
-        await acceptFut.withTimeout(200.milliseconds)
+        await acceptFut.withTimeout(200.milliseconds) #nolint
         acceptFut.failed()
 
     asyncTest "transport start/stop events":
       let transport = transportProvider()
 
       await transport.start(@[maddr])
-      check await transport.onRunning.wait().withTimeout(1.seconds)
+      check await transport.onRunning.wait().withTimeout(1.seconds) #nolint
 
       await transport.stop()
-      check await transport.onStop.wait().withTimeout(1.seconds)
+      check await transport.onStop.wait().withTimeout(1.seconds) #nolint
 
     asyncTest "start succeeds for valid wire addresses":
       for maddr in validWireAddresses:

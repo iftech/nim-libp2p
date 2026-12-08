@@ -43,15 +43,15 @@ suite "WaitGroup":
       asyncSpawn countDown()
 
     check not wg.wait().finished
-    check await wg.wait().withTimeout(200.millis)
+    check await wg.wait().withTimeout(200.millis) #nolint
 
   asyncTest "wait with interval":
     let wg = newWaitGroup(1)
     expect AsyncTimeoutError:
-      await wg.wait(10.millis)
+      await wg.wait(10.millis) #nolint
 
   asyncTest "canceling wait() does not cancel underlying future":
     let wg = newWaitGroup(1)
-    discard await wg.wait().withTimeout(1.millis)
+    discard await wg.wait().withTimeout(1.millis) #nolint
 
     check not wg.wait().finished

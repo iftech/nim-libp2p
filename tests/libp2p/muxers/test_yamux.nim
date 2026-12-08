@@ -93,13 +93,13 @@ suite "Yamux":
 
       let streamA = await yamuxa.newStream()
       await streamA.write(fromHex("00"))
-      check await handlerDone.withTimeout(1.seconds)
+      await handlerDone
       await channelB.handlerFut
       check yamuxb.channels.len == 1
 
       await streamA.write(fromHex("01"))
 
-      check await channelB.closedRemotely.wait().withTimeout(1.seconds)
+      await channelB.closedRemotely.wait()
       check channelB.isReset
       check channelB.recvQueue.len == 0
       check channelB.recvWindow == YamuxDefaultWindowSize - 2

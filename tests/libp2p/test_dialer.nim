@@ -960,7 +960,7 @@ suite "Dialer":
     for _ in 0 .. 1:
       let dial = src.connect(dst, forceDial = true, reuseConnection = false)
       # `join`, not `wait`: a cancel waits out a dial parked in `noCancel`.
-      if not await dial.join().withTimeout(closeTimeout * 2):
+      if not await dial.join().withTimeout(closeTimeout * 2): #nolint
         fail()
         return
       await dial

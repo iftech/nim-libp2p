@@ -564,7 +564,7 @@ proc sendAddProviderAndGetStatus*(
   if writeRes.isErr:
     return err(writeRes.error.msg)
   let readFut = stream.readLp(MaxMsgSize)
-  if not (await readFut.withTimeout(sender.config.timeout)):
+  if not (await readFut.withTimeout(sender.config.timeout)): #nolint
     return ok(AddProviderStatus.accepted)
   let readRes = catch:
     await readFut

@@ -221,7 +221,7 @@ suite "Quic transport":
       discard await client.dial("", server.addrs[0], Opt.some(wrongPeerId))
 
     # Ensure there was no connection accepted on the server side.
-    check not (await acceptFut.withTimeout(200.milliseconds))
+    check not (await acceptFut.withTimeout(200.milliseconds)) #nolint
 
   asyncTest "should allow multiple local addresses":
     let server = await createQuicTransport(
@@ -444,7 +444,7 @@ suite "Quic transport":
       await readFut.cancelAndWait()
 
     check:
-      await readFut.withTimeout(1.seconds)
+      await readFut.withTimeout(1.seconds) #nolint
       serverConn.closed
       clientConn.closed
 
@@ -500,7 +500,7 @@ suite "Quic transport":
       check not idleStream.closed
 
     check (await inboundTimeout) == 2.seconds
-    check await idleStream.join().withTimeout(500.milliseconds)
+    await idleStream.join()
     check idleStream.wasResetLocally
 
     # The stream timeout must not close the containing QUIC connection.
