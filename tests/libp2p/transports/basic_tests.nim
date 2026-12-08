@@ -98,10 +98,10 @@ template basicTransportTest*(
       let transport = transportProvider()
 
       await transport.start(@[maddr])
-      check await transport.onRunning.wait()
+      await transport.onRunning.wait()
 
       await transport.stop()
-      check await transport.onStop.wait()
+      await transport.onStop.wait()
 
     asyncTest "start succeeds for valid wire addresses":
       for maddr in validWireAddresses:
