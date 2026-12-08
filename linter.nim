@@ -4,13 +4,13 @@
 import lint
 import lint/checks
 
-import tools/chronicles_linter
-import tools/log_payload_linter
-import tools/check_until_timeout_linter
-import tools/completed_cancel_linter
-import tools/peer_id_random_linter
-import tools/todo_linter
-import tools/code_style_linter
+import tools/linters/chronicles_linter
+import tools/linters/log_payload_linter
+import tools/linters/check_until_timeout_linter
+import tools/linters/completed_cancel_linter
+import tools/linters/peer_id_random_linter
+import tools/linters/todo_linter
+import tools/linters/code_style_linter
 
 runLint:
   sources = ["."]
@@ -90,28 +90,33 @@ runLint:
         findingMsg = "Avoid using `sleepAsync`, especially as a way to solve races"
 
   step "Forbidden patterns across project":
-    ignoredPatterns = ["./examples/**/*", "./tools/**/*"]
+    ignoredPatterns = [
+      "./examples/**/*", "./tools/**/*", "./tests/benchmarks/**/*",
+      "./tests/interop/**/*", "./interop/**/*",
+    ]
     check patterns:
-      severity = hint
+      severity = error
       settings:
         forbidden = [r"\becho\s+\S+\b", r"\becho\(\S+\)"]
 
   step "Forbidden patterns in tests":
-    ignoredPatterns =
-      ["./libp2p/**/*", "./examples/**/*", "./tools/**/*", "./linter.nim"]
+    ignoredPatterns = [
+      "./libp2p/**/*", "./examples/**/*", "./tools/**/*", "./interop/**/*",
+      "./linter.nim",
+    ]
     check patterns:
       severity = error
       settings:
         forbidden = [r"\bcheck\s+false\b", r"\bcheck\(false\)"]
         findingMsg = "Use `raiseAssert \"msg\"` instead of $forbiddenMatch"
     check patterns:
-      severity = hint
+      severity = error
       settings:
         forbidden = [
           r"\bwait\s+\d+\.\w+\b", r"\bwait\(\s*\d+\.\w+\s*\)",
           r"\bwait\(\s*\w+\s*,\s*\d+\.\w+\s*\)",
         ]
     check patterns:
-      severity = hint
+      severity = error
       settings:
         forbidden = [r"\bwithTimeout\s+\S+\b", r"\bwithTimeout\(\S+\)"]

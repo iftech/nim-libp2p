@@ -129,12 +129,12 @@ suite "Dcutr":
         .startSync(
           behindNATSwitch, publicSwitch.peerInfo.peerId, behindNATSwitch.peerInfo.addrs
         )
-        .wait(300.millis)
+        .wait(300.millis) #nolint
 
     # we still expect a new connection to be open by the receiver peer acting as
     # the dcutr server; wait until it is identified so teardown doesn't race the
     # inbound identify stream
-    check await directConnIdentified.withTimeout(30.seconds)
+    await directConnIdentified
 
   asyncTest "DCUtR receiver ignores a Connect over a direct connection":
     let behindNATSwitch = makeSwitch()
@@ -241,7 +241,7 @@ suite "Dcutr":
     # we still expect a new connection to be open by the receiver peer acting as
     # the dcutr server; wait until it is identified so teardown doesn't race the
     # inbound identify stream
-    check await directConnIdentified.withTimeout(30.seconds)
+    await directConnIdentified
 
   asyncTest "Client connect timeout":
     proc connectTimeoutProc(
@@ -333,7 +333,7 @@ suite "Dcutr":
         .startSync(
           behindNATSwitch, publicSwitch.peerInfo.peerId, behindNATSwitch.peerInfo.addrs
         )
-        .wait(300.millis)
+        .wait(300.millis) #nolint
 
     checkUntilTimeout:
       connectCalls > 0
