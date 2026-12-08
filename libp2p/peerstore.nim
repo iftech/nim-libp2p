@@ -544,7 +544,7 @@ proc updatePeerInfo*(
     if sprBook.shouldStoreSignedPeerRecord(info.peerId, signedPeerRecord):
       sprBook[info.peerId] = signedPeerRecord
 
-  peerStore.removeFromCleanupQueue(info.peerId)
+  # Identify may complete after disconnect, so only connection lifecycle updates toClean.
 
 proc cleanup*(peerStore: PeerStore, peerId: PeerId) =
   if peerStore.capacity == 0:

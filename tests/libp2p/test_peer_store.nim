@@ -257,6 +257,39 @@ suite "PeerStore":
       peerId1 in peerStore[AgentBook]
       peerId2 notin peerStore[AgentBook]
 
+  test "Pruner - updatePeerInfo keeps a disconnected peer queued":
+    let peerStore = PeerStore.new(nil, capacity = 1)
+    peerStore.cleanup(peerId1)
+
+    peerStore.updatePeerInfo(
+      IdentifyInfo(peerId: peerId1, agentVersion: Opt.some("agent"))
+    )
+
+    check peerStore.toClean == @[peerId1]
+
+    peerStore.cleanup(peerId2)
+
+    check peerId1 notin peerStore[AgentBook]
+
+  test "Pruner - updatePeerInfo does not queue an active peer":
+    let peerStore = PeerStore.new(nil, capacity = 1)
+    peerStore.updatePeerInfo(
+      IdentifyInfo(peerId: peerId1, agentVersion: Opt.some("agent"))
+    )
+    check peerStore.toClean.len == 0
+
+    peerStore.cleanup(peerId1)
+    peerStore.markPeerConnected(peerId1)
+    peerStore.updatePeerInfo(
+      IdentifyInfo(peerId: peerId1, agentVersion: Opt.some("agent"))
+    )
+
+    check peerStore.toClean.len == 0
+
+    peerStore.cleanup(peerId2)
+
+    check peerId1 in peerStore[AgentBook]
+
   test "Pruner - regular capacity":
     var peerStore = PeerStore.new(nil, capacity = 20)
 
