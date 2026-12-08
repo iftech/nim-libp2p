@@ -221,18 +221,14 @@ method publish*(
     debug "Empty topic, skipping publish", topic
     return 0
 
-  let msg =
-    if f.anonymize:
-      Message.init(Opt.none(PeerInfo), data, topic, Opt.none(uint64))
-    else:
-      inc f.msgSeqno
-      var message =
-        Message.init(f.localPeerInfo.peerId, data, topic, Opt.some(f.msgSeqno))
-      if f.sign:
-        message.signMessage(f.localPeerInfo.privateKey).isOkOr:
-          error "Failed to sign pubsub message", error = error
-          return 0
-      message
+  inc f.msgSeqno
+  var msg = Message
+    .init(f.localPeerInfo.peerId, data, topic, Opt.some(f.msgSeqno))
+    .anonymize(f.anonymize)
+  if f.sign and not f.anonymize:
+    msg.signMessage(f.localPeerInfo.privateKey).isOkOr:
+      error "Failed to sign pubsub message", error = error
+      return 0
 
   # Application-published messages are never split - reject oversized messages
   # up front so the caller can handle the error before any dedup side effects

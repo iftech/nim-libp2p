@@ -273,7 +273,7 @@ suite "GossipSub Component - Message Cache":
     # Given Node0 has msgId already in seen cache
     let data = "Hello".toBytes()
     let msg = Message.init(
-      Opt.some(nodes[0].switch.peerInfo), data, topic, Opt.some(nodes[0].msgSeqno)
+      nodes[0].switch.peerInfo.peerId, data, topic, Opt.some(nodes[0].msgSeqno)
     )
     let msgId = nodes[0].msgIdProvider(msg)
 

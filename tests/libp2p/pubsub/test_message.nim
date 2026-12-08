@@ -21,7 +21,7 @@ import converters
 proc signedMessage(
     peer: PeerInfo, key: PrivateKey, data: seq[byte], topic: string, seqno: Opt[uint64]
 ): Message =
-  var message = Message.init(Opt.some(peer), data, topic, seqno)
+  var message = Message.init(peer.peerId, data, topic, seqno)
   message.signMessage(key).expect("sign message")
   message
 
@@ -53,7 +53,7 @@ suite "Message":
     let
       key = PrivateKey.random(Ed25519)
       peer = PeerInfo.new(key)
-    var msg = Message.init(Opt.some(peer), @[1'u8], topic, Opt.some(11'u64))
+    var msg = Message.init(peer.peerId, @[1'u8], topic, Opt.some(11'u64))
     check msg.signature.len == 0
     check msg.signMessage(key).isOk
     check msg.verify()
@@ -76,7 +76,7 @@ suite "Message":
   test "signing clears a pre-existing key from the signed payload":
     let key = PrivateKey.random(Ed25519)
     let peer = PeerInfo.new(key)
-    var msg = Message.init(Opt.some(peer), @[1'u8], topic, Opt.some(11'u64))
+    var msg = Message.init(peer.peerId, @[1'u8], topic, Opt.some(11'u64))
     msg.key = @[1'u8]
     check msg.signMessage(key).isOk
     check msg.verify()

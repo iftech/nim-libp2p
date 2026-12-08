@@ -320,7 +320,7 @@ suite "GossipSub Component - Topic streams":
     await connect(nodes[0], nodes[1])
     waitSubscribeStar(nodes, topic)
 
-    var msg = Message.init(nodes[0].switch.peerInfo, "reply", topic, 10'u64)
+    var msg = Message.init(nodes[0].switch.peerInfo.peerId, "reply", topic, 10'u64)
     check msg.signMessage(nodes[0].localPeerInfo.privateKey).isOk
     let peer = nodes[0].peers.getOrDefault(nodes[1].switch.peerInfo.peerId)
     const additionalTopic = "additional"

@@ -8,7 +8,6 @@ import
   ./messages,
   ./protobuf,
   ../../../peerid,
-  ../../../peerinfo,
   ../../../crypto/crypto,
   ../../../protocols/pubsub/errors
 
@@ -92,20 +91,6 @@ proc signMessage*(msg: var Message, privateKey: PrivateKey): LPResult[void] =
   msg.signature = signature
   msg.key = key
   ok()
-
-proc init*(
-    T: type Message,
-    peer: Opt[PeerInfo],
-    data: sink seq[byte],
-    topic: string,
-    seqno: Opt[uint64],
-): Message {.gcsafe, raises: [].} =
-  var msg = Message(data: move(data), topic: topic)
-  seqno.ifValue(seqn):
-    msg.seqno = @(seqn.toBytesBE())
-  if peer.isSome():
-    msg.fromPeer = peer.get().peerId
-  msg
 
 proc init*(
     T: type Message,
