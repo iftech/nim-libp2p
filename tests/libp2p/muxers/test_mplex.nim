@@ -689,7 +689,7 @@ suite "Mplex":
         data: sink seq[byte]
     ) {.async: (raises: [CancelledError, LPStreamError]).} =
       writeStarted.complete()
-      await waitForCancellation()
+      await sleepAsync(1.hours)
 
     let
       conn = TestBufferStream.new(stalledWriteHandler)

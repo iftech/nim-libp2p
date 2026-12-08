@@ -103,10 +103,10 @@ proc rejectedHandshake(
   serverConn.dir = Direction.In
 
   let
-    serverKey = PrivateKey.random()
+    serverKey = PrivateKey.random(ECDSA, rng()).get()
     serverInfo = PeerInfo.new(serverKey, @[])
-    expectedKey = PrivateKey.random()
-    clientKey = PrivateKey.random()
+    expectedKey = PrivateKey.random(ECDSA, rng()).get()
+    clientKey = PrivateKey.random(ECDSA, rng()).get()
     serverNoise = Noise.new(rng(), serverKey, outgoing = false)
     clientNoise = Noise.new(rng(), clientKey, outgoing = true)
     expectedPeerId =
