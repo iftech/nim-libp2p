@@ -402,12 +402,9 @@ method unsubscribePeer*(g: GossipSub, peer: PeerId) =
     trace "no peer to unsubscribe", peer
     return
 
-  # remove from peer IPs collection too
-  pubSubPeer.address.ifValue(address):
-    g.peersInIP.withValue(address, s):
-      s[].excl(pubSubPeer.peerId)
-      if s[].len == 0:
-        g.peersInIP.del(address)
+  pubSubPeer.colocationAddress.ifValue(address):
+    g.releasePeerIP(pubSubPeer.peerId, address)
+    pubSubPeer.colocationAddress = Opt.none(MultiAddress)
 
   for t in toSeq(g.mesh.keys):
     trace "pruning unsubscribing peer", pubSubPeer, score = pubSubPeer.score

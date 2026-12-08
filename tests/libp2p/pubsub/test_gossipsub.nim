@@ -309,8 +309,7 @@ suite "GossipSub":
     # And peer has an address and is in peersInIP
     let testAddress = TcpAutoAddress
     peer.address = Opt.some(testAddress)
-    gossipSub.peersInIP[testAddress] = initHashSet[PeerId]()
-    gossipSub.peersInIP[testAddress].incl(peerId)
+    gossipSub.updateScores()
 
     # And verify peer is initially in peersInIP
     check:
@@ -322,6 +321,35 @@ suite "GossipSub":
     # Then peer is removed from peersInIP
     check:
       testAddress notin gossipSub.peersInIP
+
+  asyncTest "unsubscribePeer - removes peer from peersInIP after its address changed":
+    let
+      (gossipSub, conns, peers) = setupGossipSubWithPeers(1, topic)
+      peer = peers[0]
+      oldAddress = ma("/ip4/203.0.113.7/tcp/9000")
+      newAddress = ma("/ip6/2001:db8::7/tcp/40000")
+    defer:
+      await teardownGossipSub(gossipSub, conns)
+
+    peer.address = Opt.some(oldAddress)
+    gossipSub.updateScores()
+
+    peer.address = Opt.some(newAddress)
+    gossipSub.updateScores()
+    check:
+      gossipSub.peersInIP.len == 1
+      oldAddress notin gossipSub.peersInIP
+      peer.peerId in gossipSub.peersInIP[newAddress]
+
+    peer.address = Opt.none(MultiAddress)
+    gossipSub.updateScores()
+    check gossipSub.peersInIP.len == 0
+
+    peer.address = Opt.some(oldAddress)
+    gossipSub.updateScores()
+    peer.address = Opt.some(newAddress)
+    gossipSub.unsubscribePeer(peer.peerId)
+    check gossipSub.peersInIP.len == 0
 
   asyncTest "handleSubscribe via rpcHandler - subscribe and unsubscribe with direct peer":
     # Given a GossipSub instance with one peer
