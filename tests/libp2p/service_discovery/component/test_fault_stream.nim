@@ -73,7 +73,7 @@ suite "Service Discovery Component - Fault Stream":
     startAndDeferStop(@[clientNode])
 
     proc slowHandler(
-        stream: Connection, proto: string
+        stream: Connection, proto: ProtoCodec
     ) {.async: (raises: [CancelledError]).} =
       defer:
         await stream.close()
