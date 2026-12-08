@@ -307,20 +307,22 @@ suite "GossipSub":
       await teardownGossipSub(gossipSub, conns)
 
     # And peer has an address and is in peersInIP
-    let testAddress = TcpAutoAddress
+    let
+      testAddress = TcpAutoAddress
+      testIP = testAddress.getIp().get()
     peer.address = Opt.some(testAddress)
     gossipSub.updateScores()
 
     # And verify peer is initially in peersInIP
     check:
-      peerId in gossipSub.peersInIP[testAddress]
+      peerId in gossipSub.peersInIP[testIP]
 
     # When unsubscribePeer is called
     gossipSub.unsubscribePeer(peerId)
 
     # Then peer is removed from peersInIP
     check:
-      testAddress notin gossipSub.peersInIP
+      testIP notin gossipSub.peersInIP
 
   asyncTest "unsubscribePeer - removes peer from peersInIP after its address changed":
     let
@@ -338,8 +340,8 @@ suite "GossipSub":
     gossipSub.updateScores()
     check:
       gossipSub.peersInIP.len == 1
-      oldAddress notin gossipSub.peersInIP
-      peer.peerId in gossipSub.peersInIP[newAddress]
+      oldAddress.getIp().get() notin gossipSub.peersInIP
+      peer.peerId in gossipSub.peersInIP[newAddress.getIp().get()]
 
     peer.address = Opt.none(MultiAddress)
     gossipSub.updateScores()

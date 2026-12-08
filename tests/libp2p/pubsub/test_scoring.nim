@@ -3,7 +3,7 @@
 
 {.used.}
 
-import chronos, math, std/[tables, sets], utils
+import chronos, math, std/tables, utils
 import ../../../libp2p/protocols/pubsub/[gossipsub, mcache, peertable, pubsubpeer]
 import ../../../libp2p/protocols/pubsub/gossipsub/[types, scoring]
 import ../../../libp2p/muxers/muxer
@@ -406,23 +406,18 @@ suite "GossipSub Scoring":
     gossipSub.parameters.ipColocationFactorWeight = -1.0
     gossipSub.parameters.ipColocationFactorThreshold = 2.0
 
-    # Simulate peers from same IP
-    let sharedAddress = ma("/ip4/192.168.1.1/tcp/4001")
-    peers[0].address = Opt.some(sharedAddress)
-    peers[1].address = Opt.some(sharedAddress)
-    peers[2].address = Opt.some(sharedAddress)
+    peers[0].address = Opt.some(ma("/ip4/192.168.1.1/tcp/4001"))
+    peers[1].address = Opt.some(ma("/ip4/192.168.1.1/tcp/4002"))
+    peers[2].address = Opt.some(ma("/ip4/192.168.1.1/udp/4003/quic-v1"))
+    peers[3].address = Opt.some(ma("/ip6/2001:db8::1/tcp/4001"))
+    peers[4].address = Opt.some(ma("/ip4/192.168.1.2/tcp/4001"))
 
-    # Add to peersInIP to simulate colocation detection
-    gossipSub.peersInIP[sharedAddress] =
-      toHashSet([peers[0].peerId, peers[1].peerId, peers[2].peerId])
-
-    # Different IP for other peers
-    peers[3].address = Opt.some(ma("/ip4/192.168.1.2/tcp/4001"))
-    peers[4].address = Opt.some(ma("/ip4/192.168.1.3/tcp/4001"))
-
+    # The first pass populates IP membership; the second scores the full groups.
+    gossipSub.updateScores()
     gossipSub.updateScores()
 
     check:
+      gossipSub.peersInIP.len == 3
       # First 3 peers should have colocation penalty
       # over = 3 - 2 = 1, penalty = 1^2 * -1.0 = -1.0
       round(peers[0].score, 1) == -1.0
