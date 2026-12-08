@@ -109,7 +109,7 @@ proc handshakeXXHFSOutbound(
       hs.ss.mixHash(hs.re)
       msg.consume(Curve25519Key.len)
 
-      hs.ss.mixKey(dh(hs.e.privateKey, hs.re)) # ee
+      hs.ss.mixKeyDh(hs.e.privateKey, hs.re) # ee
 
       let ekem1Len = MLKEM768CiphertextLen + ChaChaPolyTag.len
       if msg.len < ekem1Len:
@@ -136,13 +136,13 @@ proc handshakeXXHFSOutbound(
         hs.ss.decryptAndHash(msg.toOpenArray(0, rsLen - 1))
       msg.consume(rsLen)
 
-      hs.ss.mixKey(dh(hs.e.privateKey, hs.rs)) # es (initiator)
+      hs.ss.mixKeyDh(hs.e.privateKey, hs.rs) # es (initiator)
 
       remoteP2psecret = hs.ss.decryptAndHash(msg.data())
 
     block: # -> s, se
       let sbytes = hs.ss.encryptAndHash(hs.s.publicKey)
-      hs.ss.mixKey(dh(hs.s.privateKey, hs.re)) # se (initiator)
+      hs.ss.mixKeyDh(hs.s.privateKey, hs.re) # se (initiator)
       let hbytes = hs.ss.encryptAndHash(p2pSecret)
 
       conn.sendHSMessage(sbytes, hbytes)
@@ -189,7 +189,7 @@ proc handshakeXXHFSInbound(
       hs.ss.mixHash(hs.e.publicKey)
       let ebytes = hs.e.publicKey.getBytes
 
-      hs.ss.mixKey(dh(hs.e.privateKey, hs.re)) # ee
+      hs.ss.mixKeyDh(hs.e.privateKey, hs.re) # ee
 
       var kemCiphertext: MLKEM768CiphertextBytes
       mlkem768.encapsulate(hs.re1, kemCiphertext, hs.kemSecret).isOkOr:
@@ -199,7 +199,7 @@ proc handshakeXXHFSInbound(
       burnMem(hs.kemSecret)
 
       let sbytes = hs.ss.encryptAndHash(hs.s.publicKey)
-      hs.ss.mixKey(dh(hs.s.privateKey, hs.re)) # es (responder)
+      hs.ss.mixKeyDh(hs.s.privateKey, hs.re) # es (responder)
       let hbytes = hs.ss.encryptAndHash(p2pSecret)
 
       conn.sendHSMessage(ebytes, ekem1bytes, sbytes, hbytes)
@@ -218,7 +218,7 @@ proc handshakeXXHFSInbound(
         hs.ss.decryptAndHash(msg.toOpenArray(0, rsLen - 1))
       msg.consume(rsLen)
 
-      hs.ss.mixKey(dh(hs.e.privateKey, hs.rs)) # se (responder)
+      hs.ss.mixKeyDh(hs.e.privateKey, hs.rs) # se (responder)
 
       remoteP2psecret = hs.ss.decryptAndHash(msg.data())
 
