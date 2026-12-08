@@ -31,7 +31,7 @@ suite "Test future helpers":
     await pending.cancelAndWait()
 
     let completed =
-      Future[void].Raising([CatchableError]).init("test_futures.completed")
+      Future[void].Raising([CancelledError]).init("test_futures.completed")
     completed.complete()
     check not await completed.isBlockedAfter(1.milliseconds)
 
