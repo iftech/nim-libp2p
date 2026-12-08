@@ -92,12 +92,7 @@ proc signMessage*(msg: var Message, privateKey: PrivateKey): LPResult[void] =
   msg.key = key
   ok()
 
-proc init*(
-    T: type Message, peerId: PeerId, data: sink seq[byte], topic: string
-): Message {.gcsafe, raises: [].} =
-  Message(fromPeer: peerId, data: move(data), topic: topic)
-
-proc init*(
+func init*(
     T: type Message, peerId: PeerId, data: sink seq[byte], topic: string, seqno: uint64
 ): Message {.gcsafe, raises: [].} =
   Message(fromPeer: peerId, data: move(data), topic: topic, seqno: @(seqno.toBytesBE()))
