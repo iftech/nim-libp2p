@@ -171,7 +171,8 @@ suite "Message":
           "valid private key bytes"
         )
       peer = PeerInfo.new(seckey)
-    var msg = Message.init(peer.peerId, @[], topic)
+    var msg = Message.init(peer.peerId, @[], topic, 11'u64)
+    msg.seqno = @[]
     msg.signMessage(seckey).expect("sign message")
     let msgIdResult = msg.defaultMsgIdProvider()
 
