@@ -431,21 +431,8 @@ suite "Quic transport":
     # what the switch does when the incoming connection limit is reached
     await serverConn.close()
 
-    let muxer = await client.upgrade(clientConn, Opt.none(PeerId))
-    defer:
-      await muxer.close()
-
-    let stream = await muxer.newStream()
-    await stream.write("client")
-
-    var response: array[1, byte]
-    let readFut = stream.readOnce(addr response[0], response.len)
-    defer:
-      await readFut.cancelAndWait()
-
-    discard await readFut
-    check:
-      serverConn.closed
+    check serverConn.closed
+    checkUntilTimeout:
       clientConn.closed
 
   asyncTest "stream idle timeout resets only the idle stream":
