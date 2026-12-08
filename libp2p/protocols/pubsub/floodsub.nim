@@ -221,7 +221,9 @@ method publish*(
     debug "Empty topic, skipping publish", topic
     return 0
 
-  inc f.msgSeqno
+  if not f.anonymize:
+    inc f.msgSeqno
+
   var msg =
     Message.init(f.localPeerInfo.peerId, data, topic, f.msgSeqno).anonymize(f.anonymize)
   if f.sign and not f.anonymize:
