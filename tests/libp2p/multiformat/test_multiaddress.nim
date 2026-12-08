@@ -3,7 +3,7 @@
 
 {.used.}
 
-import std/net, stew/byteutils, chronos
+import std/[net, strutils], stew/byteutils, chronos
 import protobuf_serialization, protobuf_serialization/pkg/results
 import ../../../libp2p/[multicodec, multiaddress, peerid]
 import ../../tools/[unittest, multiaddress]
@@ -286,6 +286,25 @@ suite "Protobuf serialization of types containing MultiAddress":
     check decoded.ma == base.ma
 
 suite "MultiAddress test suite":
+  test "Strip only a terminal peer ID from a multiaddress":
+    const peer = "QmcgpsyWgH8Y8ajJz1Cu72KnS5uo2Aa2LpzU7kinSupNKC"
+    let
+      direct = MultiAddress.init("/ip4/127.0.0.1/tcp/1234").get()
+      full = MultiAddress.init($direct & "/p2p/" & peer).get()
+      relay = MultiAddress.init($full & "/p2p-circuit").get()
+      relayFull = MultiAddress.init($relay & "/p2p/" & peer).get()
+      peerOnly = MultiAddress.init("/p2p/" & peer).get()
+      nonterminal = MultiAddress.init($full & "/tcp/5678").get()
+      empty = MultiAddress.init()
+    check:
+      full.stripPeerId() == direct
+      direct.stripPeerId() == direct
+      relayFull.stripPeerId() == relay
+      relay.stripPeerId() == relay
+      peerOnly.stripPeerId() == peerOnly
+      nonterminal.stripPeerId() == nonterminal
+      empty.stripPeerId() == empty
+
   test "go-multiaddr success test vectors":
     for item in SuccessVectors:
       var a = MultiAddress.init(item).get()
@@ -405,16 +424,14 @@ suite "MultiAddress test suite":
       MultiAddress.init(multiCodec("sctp"), -1).isErr()
 
   test "MultiAddress protoAddress(fixed) test":
-    var
-      address_v4: array[4, byte]
-      address_v6: array[16, byte]
     let
       onionMa = MultiAddress.init("/onion/timaq4ygg2iegci7:1234/http").get()
       onionPart = onionMa.getPart(multiCodec("onion")).get()
       onionArg = onionPart.protoAddress().get()
     check:
-      MultiAddress.init("/ip4/0.0.0.0").get().protoAddress().get() == address_v4
-      MultiAddress.init("/ip6/::0").get().protoAddress().get() == address_v6
+      MultiAddress.init("/ip4/0.0.0.0").get().protoAddress().get() == [0'u8, 0, 0, 0]
+      MultiAddress.init("/ip6/::0").get().protoAddress().get() ==
+        [0'u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
       $onionMa == "/onion/timaq4ygg2iegci7:1234/http"
       onionMa.protocols().get() == @[multiCodec("onion"), multiCodec("http")]
       len(onionMa).get() == 2
@@ -490,6 +507,13 @@ suite "MultiAddress test suite":
     for item in CrashesVectors:
       let res = MultiAddress.init(hexToSeqByte(item))
       check res.isErr()
+
+  test "protocol codes that do not fit in a 32-bit int are rejected":
+    check:
+      # code 2^31 + 4
+      MultiAddress.init(@[byte 0x84, 0x80, 0x80, 0x80, 0x08]).isErr()
+      # code 2^32 + 4, ip4 in the low 32 bits
+      MultiAddress.init(@[byte 0x84, 0x80, 0x80, 0x80, 0x10, 1, 2, 3, 4]).isErr()
 
   test "areAddrsConsistent":
     # same address should be consistent
@@ -614,14 +638,61 @@ suite "MultiAddress IP utilities":
   test "long marker sequences preserve slice boundaries":
     var raw: seq[byte]
     let marker = MultiAddress.init("/ws").get().bytes()
-    for i in 0 ..< 4000:
+    for i in 0 ..< MaxMultiAddressParts:
       raw.add(marker)
     let address = MultiAddress.init(raw).get()
-    let middle = address[1000 ..< 3000].get()
-    check middle.bytes().len == 2000 * marker.len
-    check middle.len().get() == 2000
+    let middle = address[8 ..< 24].get()
+    check middle.bytes().len == 16 * marker.len
+    check middle.len().get() == 16
     check address[0 .. ^1].get() == address
     check address[^1 .. ^1].get().bytes() == marker
-    check address[0 .. 4000].isErr()
+    check address[0 .. MaxMultiAddressParts].isErr()
     check address[-1 .. 1].isErr()
     check address[2 .. 1].get().bytes().len == 0
+
+  test "an address past MaxMultiAddressParts components is refused everywhere":
+    let marker = MultiAddress.init("/ws").get()
+    var raw: seq[byte]
+    for i in 0 ..< MaxMultiAddressParts:
+      raw.add(marker.bytes())
+    var address = MultiAddress.init(raw).get()
+    check:
+      MultiAddress.init(raw & marker.bytes()).isErr()
+      MultiAddress.init($address & "/ws").isErr()
+      MultiAddress.init($address & "/unix/tmp/sock").isErr()
+      address.append(marker).isErr()
+      concat(MultiAddress.init(raw).get(), marker).isErr()
+    check address.bytes() == raw
+    check address.validate()
+
+  test "an address past MaxMultiAddressLen bytes is refused everywhere":
+    let longName = "a".repeat(250)
+    var text = ""
+    while text.len + longName.len + 6 <= MaxMultiAddressLen:
+      text &= "/dns4/" & longName
+    let fits = MultiAddress.init(text).get()
+    check:
+      fits.bytes().len <= MaxMultiAddressLen
+      MultiAddress.init(fits.bytes()).isOk()
+      MultiAddress.init(text & "/dns4/" & longName).isErr()
+      MultiAddress
+        .init(fits.bytes() & MultiAddress.init("/dns4/" & longName).get().bytes())
+        .isErr()
+      MultiAddress.init(multiCodec("dns4"), newSeq[byte](MaxMultiAddressLen + 1)).isErr()
+      # the protocol and length headers count toward the cap
+      MultiAddress
+        .init(multiCodec("dns4"), "a".repeat(MaxMultiAddressLen).toBytes())
+        .isErr()
+      MultiAddress.init("/" & "x".repeat(4 * MaxMultiAddressLen)).isErr()
+    var address = fits
+    check address.append(MultiAddress.init("/dns4/" & longName).get()).isErr()
+    check address == fits
+
+  test "a single component that fills MaxMultiAddressLen decodes back":
+    # a two-byte length header and a one-byte protocol header leave the rest
+    let value = "a".repeat(MaxMultiAddressLen - 3).toBytes()
+    let address = MultiAddress.init(multiCodec("dns4"), value).get()
+    check:
+      address.bytes().len == MaxMultiAddressLen
+      MultiAddress.init(address.bytes()).get() == address
+      MultiAddress.init(multiCodec("dns4"), value & @[byte('a')]).isErr()

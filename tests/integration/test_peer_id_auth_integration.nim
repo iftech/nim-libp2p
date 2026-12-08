@@ -4,7 +4,9 @@
 {.push raises: [].}
 
 import json, chronos, chronos/apps/http/httpclient
-import ../../libp2p/[stream/connection, upgrademngrs/upgrade, peeridauth/client, wire]
+import
+  ../../libp2p/
+    [stream/connection, upgrademngrs/upgrade, peeridauth/client, wire, local_peer_info]
 from ../../libp2p/autotls/broker import DefaultRegistrationURL
 import ../tools/[unittest, crypto]
 
@@ -15,7 +17,7 @@ const HttpPeerAuthFailed = 401
 
 suite "PeerID Auth":
   var client {.threadvar.}: PeerIDAuthClient
-  var peerInfo {.threadvar.}: PeerInfo
+  var peerInfo {.threadvar.}: LocalPeerInfo
 
   asyncTeardown:
     await client.close()
@@ -23,7 +25,9 @@ suite "PeerID Auth":
 
   asyncSetup:
     client = PeerIDAuthClient.new(rng())
-    peerInfo = PeerInfo.new(PrivateKey.random(PKScheme.RSA, rng()).get())
+    let key = PrivateKey.random(PKScheme.RSA)
+    let snapshot = PeerInfo.newSignedPeerInfo(key).expect("create peer snapshot")
+    peerInfo = LocalPeerInfo.new(key, snapshot).expect("create local peer info")
 
   asyncTest "test peerID send":
     let payload = %*{

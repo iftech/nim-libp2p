@@ -55,7 +55,7 @@ type LibP2P* = ref object
   kad: Opt[KadDHT]
   relayClient: Opt[RelayClient]
   topicHandlers: Table[string, TopicHandler]
-  customProtocols: Table[string, LPProtocol]
+  customProtocols: Table[ProtoCodec, LPProtocol]
   streams: StreamRegistry
   running: bool
 
@@ -406,19 +406,20 @@ proc mountProtocols(lib: LibP2P, cfg: ParsedConfig): Result[void, string] =
     return err(e)
   ok()
 
-proc withConfiguredTransport(
-    builder: SwitchBuilder, transport: ParsedTransport
+proc withConfiguredTransports(
+    builder: SwitchBuilder, cfg: ParsedConfig
 ): SwitchBuilder =
-  case transport.kind
-  of TransportType.Quic:
-    builder.withQuicTransport()
-  of TransportType.Tcp:
-    let tcp = builder.withTcpTransport()
-    case transport.muxer
+  var b = builder
+  if (cfg.transports and TransportTcp) != 0:
+    b = b.withTcpTransport()
+    case cfg.muxer
     of MuxerType.Mplex:
-      tcp.withMplex()
+      b = b.withMplex()
     of MuxerType.Yamux:
-      tcp.withYamux()
+      b = b.withYamux()
+  if (cfg.transports and TransportQuic) != 0:
+    b = b.withQuicTransport()
+  b
 
 proc createLibp2pNode(config: Libp2pConfig): Result[LibP2P, string] =
   let cfg = ?config.parse()
@@ -432,7 +433,8 @@ proc createLibp2pNode(config: Libp2pConfig): Result[LibP2P, string] =
     .withNoise()
     .withPrivateKey(cfg.privKey)
     .withAddresses(cfg.addrs)
-    .withConfiguredTransport(cfg.transport)
+    .withConfiguredTransports(cfg)
+    .withDialRanking(cfg.dialRanking)
 
   if cfg.maxIn > 0 and cfg.maxOut > 0:
     switchBuilder = switchBuilder.withConnectionLimits(
@@ -530,8 +532,8 @@ proc libp2pDestroy*(lib: LibP2P): Future[void] {.ffiDtor.} =
 
 # Hand-maintained plain-C mirror of `Libp2pConfig`, for hosts that build the
 # config without the generated header. Not layout-compatible with the generated
-# `Libp2pConfig` (strings and enums differ); `muxer`/`transport` carry the
-# `MuxerType`/`TransportType` ordinals. Keep the field list in sync.
+# `Libp2pConfig` (strings and enums differ); `muxer` carries the
+# `MuxerType` ordinal and `transports` the `TRANSPORT_*` bits. Keep the field list in sync.
 type CRateLimitConfig {.exportc: "libp2p_rate_limit_config", bycopy.} = object
   bytes: cint
   intervalMs: int64
@@ -565,7 +567,8 @@ type CLibp2pConfig {.exportc: "libp2p_config", bycopy.} = object
   addrs: ptr cstring
   addrsLen: csize_t
   muxer: cint
-  transport: cint
+  transports: cint
+  dialRanking: cint
   bootstrapNodes: pointer
   bootstrapNodesLen: csize_t
   privKey: ptr byte
@@ -595,7 +598,8 @@ type CLibp2pConfig {.exportc: "libp2p_config", bycopy.} = object
 proc libp2pNewDefaultConfig(): CLibp2pConfig {.
     exportc: "libp2p_new_default_config", cdecl, dynlib
 .} =
-  CLibp2pConfig()
+  ## TCP only. A zero-initialized config enables no transport and fails to parse.
+  CLibp2pConfig(transports: 1)
 
 proc libp2pPublicKey*(lib: LibP2P): Future[Result[seq[byte], string]] {.ffi.} =
   ## The node's public key, serialized in its own key scheme's format.
@@ -689,9 +693,9 @@ proc libp2pDial*(
   # connection the caller did not open.
   let dialing =
     if multiaddresses.len == 0:
-      lib.switch.dial(peerId, req.proto)
+      lib.switch.dial(peerId, ProtoCodec(req.proto))
     else:
-      lib.switch.dial(peerId, multiaddresses, @[req.proto], req.forceDial)
+      lib.switch.dial(peerId, multiaddresses, @[ProtoCodec(req.proto)], req.forceDial)
   let stream =
     try:
       await dialing.wait(callTimeout(req.timeoutMs))
@@ -712,7 +716,7 @@ proc libp2pDialCircuitRelay*(
     return err(error)
   let stream =
     try:
-      await lib.switch.dial(dstPeerId, @[relayCircuitAddr], req.proto).wait(
+      await lib.switch.dial(dstPeerId, @[relayCircuitAddr], ProtoCodec(req.proto)).wait(
         callTimeout(req.timeoutMs)
       )
     except AsyncTimeoutError:
@@ -849,14 +853,15 @@ proc libp2pMountProtocol*(
   if lib.switch.isNil():
     return err("libp2p switch is not initialized")
 
+  let codec = ProtoCodec(proto)
   let peerInfo = lib.switch.peerInfo
-  if lib.customProtocols.hasKey(proto) or proto in peerInfo.protocols:
+  if lib.customProtocols.hasKey(codec) or codec in peerInfo.protocols:
     return err(proto, "protocol already mounted")
 
   # Capture the registry ref, not `lib`: a closure over `lib` stored back into `lib.customProtocols` would cycle and leak under `--mm:refc`.
   let streams = lib.streams
   proc handle(
-      stream: Stream, selectedProto: string
+      stream: Stream, selectedProto: ProtoCodec
   ) {.async: (raises: [CancelledError]).} =
     if streams.closed:
       return
@@ -871,15 +876,15 @@ proc libp2pMountProtocol*(
       discard streams.release(streamId)
     onIncomingStream(
       IncomingStreamEvent(
-        proto: selectedProto, streamId: streamId, peerId: $stream.peerId
+        proto: $selectedProto, streamId: streamId, peerId: $stream.peerId
       )
     )
-    if not await releaseWaiter.withTimeout(StreamReleaseTimeoutMs.milliseconds):
+    if not await releaseWaiter.withTimeout(StreamReleaseTimeoutMs.milliseconds): #nolint
       debug "stream not released in time, resetting",
         streamId, peerId = shortLog(stream.peerId)
       await stream.reset()
 
-  let mountedProtocol = LPProtocol.new(codecs = @[proto], handler = handle)
+  let mountedProtocol = LPProtocol.new(codecs = @[codec], handler = handle)
   await mountedProtocol.start()
 
   try:
@@ -888,7 +893,7 @@ proc libp2pMountProtocol*(
     await mountedProtocol.stop()
     return err(e)
 
-  lib.customProtocols[proto] = mountedProtocol
+  lib.customProtocols[codec] = mountedProtocol
   ok(true)
 
 proc libp2pGossipsubPublish*(
@@ -975,7 +980,7 @@ proc libp2pKadWaitBootstrap*(
     return err("kad-dht not initialized")
   if not lib.running:
     return err("switch not started")
-  if not await kad.waitBootstrap().withTimeout(callTimeout(timeoutMs)):
+  if not await kad.waitBootstrap().withTimeout(callTimeout(timeoutMs)): #nolint
     return err("bootstrap wait timeout")
   if not kad.started:
     return err("switch stopped")
@@ -1197,7 +1202,9 @@ proc libp2pCreateXpr*(
 
   let peerRecord = ExtendedPeerRecord.init(peerInfo.peerId, addresses, seqNo, services)
 
-  let xpr = SignedExtendedPeerRecord.build(peerInfo.privateKey, peerRecord).valueOr:
+  let xpr = SignedExtendedPeerRecord.build(
+    lib.switch.localPeerInfo.privateKey, peerRecord
+  ).valueOr:
     return err(error)
 
   ok(xpr.encode())
@@ -1254,7 +1261,7 @@ proc libp2pPeerstoreGetPeerInfo*(
   try:
     var entry = PeerStoreEntryResponse(peerId: $pid)
     entry.addrs = peerStore[AddressBook][pid].mapIt($it)
-    entry.protocols = peerStore[ProtoBook][pid]
+    entry.protocols = peerStore[ProtoBook][pid].mapIt($it)
     if peerStore[KeyBook].contains(pid):
       entry.publicKey = peerStore[KeyBook][pid].getBytes().valueOr:
         seq[byte].default
@@ -1279,7 +1286,7 @@ proc libp2pPeerstoreAddPeer*(
   let peerStore = lib.switch.peerStore
   peerStore[AddressBook].extend(pid, addrs)
   if req.protocols.len > 0:
-    peerStore[ProtoBook].extend(pid, req.protocols)
+    peerStore[ProtoBook].extend(pid, req.protocols.mapIt(ProtoCodec(it)))
   ok(true)
 
 proc libp2pPeerstoreSetPeerAddresses*(
@@ -1301,7 +1308,7 @@ proc libp2pPeerstoreSetPeerProtocols*(
   ## Replaces the peer store's protocol list for `peerId`.
   let pid = PeerId.init(req.peerId).valueOr:
     return err(error)
-  lib.switch.peerStore[ProtoBook][pid] = req.protocols
+  lib.switch.peerStore[ProtoBook][pid] = req.protocols.mapIt(ProtoCodec(it))
   ok(true)
 
 proc libp2pPeerstoreDeletePeer*(

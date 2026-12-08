@@ -26,17 +26,20 @@ proc newTopicStreamsSwitch*(rng: Rng): Switch =
   # Keep optional protocols out of the standalone interop build.
   let
     key = PrivateKey.random(rng).get()
-    peerInfo =
-      PeerInfo.new(key, @[MultiAddress.init("/ip4/127.0.0.1/udp/0/quic-v1").get()])
+    peerInfo = PeerInfo.new(key)
+    localPeerInfo = LocalPeerInfo.new(key, peerInfo).expect("create local peer info")
     addressManager = AddressManager.new()
-    identify = Identify.new(peerInfo, addressManager = addressManager)
+    identify = Identify.new(localPeerInfo, addressManager = addressManager)
     peerStore = PeerStore.new(identify)
     connManager = ConnManager.new()
     ms = MultistreamSelect.new()
     transports = @[Transport(QuicTransport.new(Upgrade(ms: ms), key, rng, connManager))]
+  addressManager.setListenAddrs(
+    @[MultiAddress.init("/ip4/127.0.0.1/udp/0/quic-v1").get()]
+  )
   connManager.peerStore = peerStore
-  result = Switch(
-    peerInfo: peerInfo,
+  let switch = Switch(
+    localPeerInfo: localPeerInfo,
     peerStore: peerStore,
     connManager: connManager,
     ms: ms,
@@ -45,7 +48,8 @@ proc newTopicStreamsSwitch*(rng: Rng): Switch =
     addressManager: addressManager,
     rng: rng,
   )
-  result.mount(identify)
+  switch.mount(identify)
+  switch
 
 proc topicStreamsInteropTest*(
     otherAddr: MultiAddress, otherPeerId: PeerId, timeout: Duration = 45.seconds
@@ -80,10 +84,12 @@ proc topicStreamsInteropTest*(
     gossip.subscribe(topic, nil)
 
   proc topicStreams(): HashSet[Stream] =
+    var streams: HashSet[Stream]
     for mux in switch.connManager.getConnections(otherPeerId).get(@[]):
       for stream in mux.getStreams():
         if stream.protocol == TopicStreamsCodec:
-          result.incl(stream)
+          streams.incl(stream)
+    streams
 
   proc scenario(): Future[bool] {.async.} =
     await switch.connect(otherPeerId, @[otherAddr])
@@ -137,7 +143,7 @@ proc topicStreamsInteropTest*(
   defer:
     await switch.stop()
   try:
-    return await scenario().wait(timeout)
+    await scenario().wait(timeout)
   except AsyncTimeoutError:
     error "Topic streams interop timed out"
-    return false
+    false

@@ -3,7 +3,7 @@
 {.used.}
 
 from std/times import getTime, toUnix
-import chronos, results
+import chronos, results, std/sequtils
 import
   ../../../../libp2p/[
     extended_peer_record,
@@ -15,6 +15,7 @@ import
     protocols/service_discovery/connection,
     protocols/service_discovery/dial_backoff,
     protocols/service_discovery/types,
+    muxers/mplex/lpchannel,
     stream/connection,
     switch,
   ]
@@ -74,7 +75,7 @@ suite "Service Discovery Component - Error Handling":
     let received =
       Future[void].Raising([CancelledError]).init("service discovery request received")
     registrarNode.handler = proc(
-        stream: Stream, proto: string
+        stream: Stream, proto: ProtoCodec
     ) {.async: (raises: [CancelledError]).} =
       try:
         discard await stream.readLp(ServiceDiscoveryMaxMsgSize)
@@ -109,9 +110,9 @@ suite "Service Discovery Component - Error Handling":
     # msgType = 99 is outside the MessageType enum, so decodeEnum will reject it.
     let invalidMsg = @[8'u8, 99]
 
+    let reply = clientSwitch.sendRawMessage(registrarNode, invalidMsg)
     expect AsyncTimeoutError:
-      discard
-        await clientSwitch.sendRawMessage(registrarNode, invalidMsg).wait(2.seconds)
+      discard await reply.wait(2.seconds) #nolint
 
   asyncTest "REGISTER without register body returns Rejected":
     let registrarNode = setupServiceDiscoveryNode()
@@ -180,7 +181,7 @@ suite "Service Discovery Component - Error Handling":
 
     let serviceId = "service".hashServiceId()
     let adBytes = makeAdvertisement(
-        "other-service", clientNode.switch.peerInfo.privateKey
+        "other-service", clientNode.switch.localPeerInfo.privateKey
       )
       .encode()
       .get()
@@ -220,7 +221,9 @@ suite "Service Discovery Component - Error Handling":
     let registrar = createSwitch()
     let oversizedReply = newSeq[byte](ServiceDiscoveryMaxMsgSize + 1)
 
-    proc handle(stream: Stream, proto: string) {.async: (raises: [CancelledError]).} =
+    proc handle(
+        stream: Stream, proto: ProtoCodec
+    ) {.async: (raises: [CancelledError]).} =
       defer:
         await stream.close()
       try:
@@ -250,6 +253,89 @@ suite "Service Discovery Component - Error Handling":
       disco.dialFailures.len == 0
       not disco.dialBackedOff(registrarId, registrar.peerInfo.addrs)
 
+  asyncTest "successful send frees the mplex client channel before the retire timeout":
+    const
+      ClientAndServerChannels = 2'u64
+      DeadlineMargin = 1.seconds
+      ChannelFreeDeadline = StreamRetireTimeout - DeadlineMargin
+    let disco = setupServiceDiscoveryNode()
+    let registrar = createSwitch()
+    let reply = kad_protobuf.Message(msgType: kad_protobuf.MessageType.getAds)
+
+    proc handle(
+        stream: Stream, proto: ProtoCodec
+    ) {.async: (raises: [CancelledError]).} =
+      defer:
+        await stream.closeWithEOF()
+      try:
+        discard await stream.readLp(ServiceDiscoveryMaxMsgSize)
+        await stream.writeLp(reply.encode())
+      except LPStreamError as e:
+        raiseAssert "unexpected stream error: " & e.msg
+
+    registrar.mount(LPProtocol.new(@[ExtendedServiceDiscoveryCodec], handle))
+    startAndDeferStop(@[disco])
+    await registrar.start()
+    defer:
+      await registrar.stop()
+
+    let registrarId = registrar.peerInfo.peerId
+    disco.switch.peerStore[AddressBook].set(
+      registrarId, registrar.peerInfo.addrs, AddressConfidence.Low
+    )
+
+    let response = await disco.send(
+      registrarId, kad_protobuf.Message(msgType: kad_protobuf.MessageType.getAds)
+    )
+    check response.isOk()
+
+    # The deadline is below the reset fallback, so only the EOF path passes.
+    checkUntilTimeoutCustom(ChannelFreeDeadline, 50.milliseconds):
+      getTrackerCounter(LPChannelTrackerName).opened >= ClientAndServerChannels
+      getTrackerCounter(LPChannelTrackerName).opened ==
+        getTrackerCounter(LPChannelTrackerName).closed
+
+  asyncTest "send returns and stop waits when the peer leaves its stream open":
+    let disco = setupServiceDiscoveryNode()
+    let registrar = createSwitch()
+    let reply = kad_protobuf.Message(msgType: kad_protobuf.MessageType.getAds)
+
+    proc handle(
+        stream: Stream, proto: ProtoCodec
+    ) {.async: (raises: [CancelledError]).} =
+      defer:
+        await stream.reset()
+      try:
+        discard await stream.readLp(ServiceDiscoveryMaxMsgSize)
+        await stream.writeLp(reply.encode())
+        await sleepAsync(StreamRetireTimeout * 2)
+      except LPStreamError as e:
+        raiseAssert "unexpected stream error: " & e.msg
+
+    registrar.mount(LPProtocol.new(@[ExtendedServiceDiscoveryCodec], handle))
+    await disco.start()
+    await registrar.start()
+    defer:
+      await registrar.stop()
+
+    let registrarId = registrar.peerInfo.peerId
+    disco.switch.peerStore[AddressBook].set(
+      registrarId, registrar.peerInfo.addrs, AddressConfidence.Low
+    )
+
+    let started = Moment.now()
+    let response = await disco.send(
+      registrarId, kad_protobuf.Message(msgType: kad_protobuf.MessageType.getAds)
+    )
+    check:
+      response.isOk()
+      Moment.now() - started < StreamRetireTimeout
+      disco.cleanups.len == 1
+
+    let cleanups = disco.cleanups
+    await disco.stop()
+    check cleanups.allIt(it.finished())
+
   asyncTest "REGISTER with non-32-byte key returns Rejected":
     # Spec calls for rejection on bad key length.
     # The handler rejects the key on its length, before seating the sender.
@@ -258,8 +344,11 @@ suite "Service Discovery Component - Error Handling":
     startAndDeferStop(@[registrarNode, clientNode])
     await connect(registrarNode, clientNode)
 
-    let adBytes =
-      makeAdvertisement("service", clientNode.switch.peerInfo.privateKey).encode().get()
+    let adBytes = makeAdvertisement(
+        "service", clientNode.switch.localPeerInfo.privateKey
+      )
+      .encode()
+      .get()
 
     for keyLen in [0, 31, 33, 64]:
       let key = newSeq[byte](keyLen)
@@ -290,10 +379,16 @@ suite "Service Discovery Component - Error Handling":
     await connect(registrarNode, clientNode)
 
     let serviceId = "service".hashServiceId()
-    let adBytes =
-      makeAdvertisement("service", clientNode.switch.peerInfo.privateKey).encode().get()
-    let otherAdBytes =
-      makeAdvertisement("other", clientNode.switch.peerInfo.privateKey).encode().get()
+    let adBytes = makeAdvertisement(
+        "service", clientNode.switch.localPeerInfo.privateKey
+      )
+      .encode()
+      .get()
+    let otherAdBytes = makeAdvertisement(
+        "other", clientNode.switch.localPeerInfo.privateKey
+      )
+      .encode()
+      .get()
 
     var badTicket = kad_protobuf.Ticket(
       advertisement: otherAdBytes,
@@ -302,7 +397,7 @@ suite "Service Discovery Component - Error Handling":
       tWaitFor: 1.secs,
       signature: Opt.none(seq[byte]),
     )
-    check badTicket.sign(registrarNode.switch.peerInfo.privateKey).isOk()
+    check badTicket.sign(registrarNode.switch.localPeerInfo.privateKey).isOk()
 
     let msg = kad_protobuf.Message(
       msgType: kad_protobuf.MessageType.register,
@@ -330,8 +425,11 @@ suite "Service Discovery Component - Error Handling":
     await connect(registrarNode, clientNode)
 
     let serviceId = "service".hashServiceId()
-    let adBytes =
-      makeAdvertisement("service", clientNode.switch.peerInfo.privateKey).encode().get()
+    let adBytes = makeAdvertisement(
+        "service", clientNode.switch.localPeerInfo.privateKey
+      )
+      .encode()
+      .get()
 
     # Sign with a different node's key
     let otherNode = setupServiceDiscoveryNode()
@@ -342,7 +440,7 @@ suite "Service Discovery Component - Error Handling":
       tWaitFor: 10.secs,
       signature: Opt.none(seq[byte]),
     )
-    check badTicket.sign(otherNode.switch.peerInfo.privateKey).isOk()
+    check badTicket.sign(otherNode.switch.localPeerInfo.privateKey).isOk()
 
     let msg = kad_protobuf.Message(
       msgType: kad_protobuf.MessageType.register,

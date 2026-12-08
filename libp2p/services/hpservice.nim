@@ -47,7 +47,7 @@ func natAddrs(switch: Switch): seq[MultiAddress] =
   # the announce set honors withAnnouncedAddresses over a per-listen-addr guess
   if switch.peerInfo.addrs.len > 0:
     return switch.peerInfo.addrs
-  switch.peerInfo.listenAddrs.mapIt(manager.externalAddrFor(it))
+  switch.addressManager.boundAddrs.mapIt(manager.externalAddrFor(it))
 
 proc directDialAddrs(switch: Switch, peerId: PeerId): seq[MultiAddress] =
   ## Live public addresses, highest confidence first, so a verified address is dialed first.

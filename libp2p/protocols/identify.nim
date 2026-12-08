@@ -6,11 +6,12 @@
 
 {.push raises: [].}
 
+import ../protocodec
 import std/strutils
 import results, chronos, chronicles
 import protobuf_serialization, protobuf_serialization/pkg/results
 import
-  ../peerinfo,
+  ../local_peer_info,
   ../stream/connection,
   ../peerid,
   ../crypto/crypto,
@@ -26,8 +27,8 @@ logScope:
   topics = "libp2p identify"
 
 const
-  IdentifyCodec* = "/ipfs/id/1.0.0"
-  IdentifyPushCodec* = "/ipfs/id/push/1.0.0"
+  IdentifyCodec* = ProtoCodec("/ipfs/id/1.0.0") ## Protocol id of Identify.
+  IdentifyPushCodec* = ProtoCodec("/ipfs/id/push/1.0.0") ## Protocol id of Identify push.
   ProtoVersion* = ""
   AgentVersion* = "nim-libp2p"
   identifyAddrsLogMax = 5
@@ -48,7 +49,7 @@ type
   IdentifyMsg {.proto2.} = object
     publicKey* {.fieldNumber: 1, ext.}: Opt[PublicKey]
     listenAddrs* {.fieldNumber: 2, ext.}: seq[MultiAddress]
-    protocols* {.fieldNumber: 3.}: seq[string]
+    protocols* {.fieldNumber: 3, ext.}: seq[ProtoCodec]
     observedAddr* {.fieldNumber: 4, ext.}: Opt[MultiAddress]
     protoVersion* {.fieldNumber: 5.}: Opt[string]
     agentVersion* {.fieldNumber: 6.}: Opt[string]
@@ -62,13 +63,14 @@ type
     observedAddr*: Opt[MultiAddress]
     protoVersion*: Opt[string]
     agentVersion*: Opt[string]
-    protos*: seq[string]
+    protos*: seq[ProtoCodec]
     signedPeerRecord*: Opt[Envelope]
 
   Identify* = ref object of LPProtocol
-    peerInfo*: PeerInfo
+    localPeerInfo*: LocalPeerInfo
     sendSignedPeerRecord*: bool
     addressManager*: AddressManager
+    observerConnected*: proc(peerId: PeerId): bool {.gcsafe, raises: [].}
 
   IdentifyPushHandler* =
     proc(newInfo: IdentifyInfo): Future[void] {.gcsafe, raises: [].}
@@ -135,22 +137,24 @@ proc makeIdentifyInfo(peer: PeerId, msg: IdentifyMsg): IdentifyInfo =
 
 proc new*(
     T: typedesc[Identify],
-    peerInfo: PeerInfo,
+    localPeerInfo: LocalPeerInfo,
     sendSignedPeerRecord = false,
     addressManager = AddressManager.new(),
 ): T =
   let p = T(
-    peerInfo: peerInfo,
+    localPeerInfo: localPeerInfo,
     sendSignedPeerRecord: sendSignedPeerRecord,
     addressManager: addressManager,
   )
-  proc handle(stream: Stream, proto: string) {.async: (raises: [CancelledError]).} =
+  proc handle(stream: Stream, proto: ProtoCodec) {.async: (raises: [CancelledError]).} =
     trace "handling identify request", stream
 
-    let msg = makeIdentifyMsg(p.peerInfo, stream.observedAddr, p.sendSignedPeerRecord)
+    let currentPeerInfo = p.localPeerInfo.current()
+    let msg =
+      makeIdentifyMsg(currentPeerInfo, stream.observedAddr, p.sendSignedPeerRecord)
     try:
       await stream.writeLp(msg.encode())
-      trace "identify: info sent", stream, info = p.peerInfo
+      trace "identify: info sent", stream, info = currentPeerInfo
     except LPError as e:
       trace "identify handler failed to write message", err = e.msg, stream
     finally:
@@ -190,8 +194,10 @@ proc tryIdentify*(
       return err(newException(IdentityNoMatchError, "Peer ids don't match"))
 
   identifyMsg.observedAddr.ifValue(observed):
-    if not self.addressManager.addObservation(peer, observed):
-      trace "Observed address is not valid", observedAddr = observed
+    stream.observedAddr.ifValue(observerAddr):
+      if (self.observerConnected.isNil() or self.observerConnected(peer)) and
+          not self.addressManager.addObservation(peer, observed, observerAddr):
+        trace "Observed address is not valid", observedAddr = observed
 
   ok(makeIdentifyInfo(peer, identifyMsg))
 
@@ -213,7 +219,7 @@ proc new*(T: typedesc[IdentifyPush], handler: IdentifyPushHandler = nil): T =
   ## Create a IdentifyPush protocol. `handler` will be called every time
   ## a peer sends us new `PeerInfo`
   let p = T(identifyHandler: handler)
-  proc handle(stream: Stream, proto: string) {.async: (raises: [CancelledError]).} =
+  proc handle(stream: Stream, proto: ProtoCodec) {.async: (raises: [CancelledError]).} =
     trace "handling identify push", stream
     defer:
       await stream.closeWithEOF()

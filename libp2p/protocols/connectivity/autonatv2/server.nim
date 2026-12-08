@@ -124,7 +124,7 @@ proc dialBack(
     trace "DialBack failed, remote closed the connection", err = exc.msg
     return DialStatus.EDialBackError
 
-  # TODO: failed because of client or server resources: EDialError
+  # TODO iftech/nim-libp2p#3591 failed because of client or server resources: EDialError
 
   trace "DialBack successful"
   return DialStatus.Ok
@@ -167,7 +167,7 @@ proc amplificationAttackPrevention(
   await self.handleDialDataResponses(stream)
 
 proc canDial(self: AutonatV2, addrs: MultiAddress): bool =
-  let (ipv4Support, ipv6Support) = self.switch.peerInfo.listenAddrs.ipSupport()
+  let (ipv4Support, ipv6Support) = self.switch.addressManager.boundAddrs.ipSupport()
   addrs[0].ifValue(addrIp):
     if IP4.match(addrIp) and not ipv4Support:
       return false
@@ -198,7 +198,7 @@ proc forceNewConnection(
       DialBackConn(
         mux: mux,
         stream: await self.switch.dialer.negotiateStream(
-          await mux.newStream(), @[$AutonatV2Codec.DialBack]
+          await mux.newStream(), @[AutonatV2DialBackCodec]
         ),
       )
     )
@@ -323,7 +323,7 @@ proc new*(
   )
 
   proc handleStream(
-      stream: Stream, proto: string
+      stream: Stream, proto: ProtoCodec
   ) {.async: (raises: [CancelledError]).} =
     defer:
       await stream.close()
@@ -352,5 +352,5 @@ proc new*(
       trace "Stream Error", err = exc.msg
 
   autonatV2.handler = handleStream
-  autonatV2.codec = $AutonatV2Codec.DialRequest
+  autonatV2.codec = AutonatV2DialRequestCodec
   autonatV2

@@ -53,6 +53,8 @@ const
   DefaultProvidedKeyCapacity* = 500 # maximum number of provided keys to store at once
   DefaultRepublishInterval* = 10.minutes # same as bootstrap
   DefaultProviderExpirationInterval* = 48.hours
+  DefaultProviderAddrTTL* = 24.hours
+    # as go-libp2p: an older provider record is served as the peer id alone
   DefaultRecordExpirationInterval* = 24.hours
     # KV entries older than this are considered stale and will be evicted
 
@@ -90,7 +92,6 @@ const
 
   MaxProviderKeyLen* = 80 ## Upper bound (bytes) on an ADD_PROVIDER key
   MaxProviderAddrs* = 16 ## Addresses kept per ADD_PROVIDER provider
-  MaxProviderAddrLen* = 1024 ## Longer provider addresses are dropped
 
 proc toCid*(k: Key): Cid =
   let cidRes = Cid.init(k.toBytes())
@@ -350,7 +351,7 @@ proc toPeerIds*(keys: seq[Key]): seq[PeerId] =
   return peerIds
 
 ## Currently a string, because for some reason, that's what is chosen at the protobuf level
-## TODO: convert between RFC3339 strings and use of integers (i.e. the _correct_ way)
+## TODO:3609 convert between RFC3339 strings and use of integers (i.e. the _correct_ way)
 type Timestamp* = string
 
 const TimestampFormat* = "yyyy-MM-dd'T'HH:mm:ss'Z'"
@@ -559,6 +560,8 @@ type KadDHTConfig* = object
     ## The storage backend. ``none`` gives each node a ``MemoryKadStore`` with ``storeLimits``.
   republishProvidedKeysInterval*: chronos.Duration
   providerExpirationInterval*: chronos.Duration
+  providerAddrTTL*: chronos.Duration
+    ## How long a stored provider record keeps its addresses. Later replies carry the peer id alone.
   recordExpirationInterval*: chronos.Duration
   addressPolicy*: PeerAddressPolicy
   hideConnectionStatus*: bool
@@ -602,6 +605,7 @@ proc new*(
     storeLimits: KadStoreLimits = KadStoreLimits.new(),
     republishProvidedKeysInterval: chronos.Duration = DefaultRepublishInterval,
     providerExpirationInterval: chronos.Duration = DefaultProviderExpirationInterval,
+    providerAddrTTL: chronos.Duration = DefaultProviderAddrTTL,
     recordExpirationInterval: chronos.Duration = DefaultRecordExpirationInterval,
     addressPolicy: PeerAddressPolicy = defaultAddressPolicy,
     hideConnectionStatus: bool = true,
@@ -636,6 +640,7 @@ proc new*(
     "maxProviders must be > 0; use Opt.none(int) for unlimited"
   doAssert storeLimits.maxProvided.isNone or storeLimits.maxProvided.get() > 0,
     "maxProvided must be > 0; use Opt.none(int) for unlimited"
+  doAssert providerAddrTTL >= ZeroDuration, "providerAddrTTL must be >= 0"
   doAssert recordExpirationInterval > ZeroDuration,
     "recordExpirationInterval must be > 0"
   doAssert actualLimits.maxConcurrentRpcs > 0, "maxConcurrentRpcs must be > 0"
@@ -673,6 +678,7 @@ proc new*(
     store: store,
     republishProvidedKeysInterval: republishProvidedKeysInterval,
     providerExpirationInterval: providerExpirationInterval,
+    providerAddrTTL: providerAddrTTL,
     recordExpirationInterval: recordExpirationInterval,
     addressPolicy: addressPolicy,
     hideConnectionStatus: hideConnectionStatus,

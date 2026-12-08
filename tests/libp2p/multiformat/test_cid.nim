@@ -5,6 +5,7 @@
 
 import std/sets
 import ../../../libp2p/[cid, multihash, multicodec]
+import ../../../libp2p/utils/shortlog
 import ../../tools/[unittest]
 
 suite "Content identifier CID test suite":
@@ -29,6 +30,11 @@ suite "Content identifier CID test suite":
       cid1.contentType().tryGet() == multiCodec("raw")
       cid1.mhash().tryGet().mcodec == multiCodec("sha2-256")
       hex(cid1) == chex
+
+  test "CID collection logging stays short":
+    let cid = Cid.init("zb2rhhFAEMepUBbGyP1k8tGfz7BSciKXP6GHuUeUsJBaK6cqG").get()
+    check shortLog(@[cid]) == "[" & shortLog(cid) & "]"
+    check shortLog(cid).len < ($cid).len
 
   test "Comparison test":
     var msg = "Hello World!"
@@ -107,3 +113,16 @@ suite "Content identifier CID test suite":
       empty.mhash().error() == CidError.Incorrect
       empty.contentType().error() == CidError.Incorrect
       $empty == ""
+
+  test "codes that do not fit in a 32-bit int are rejected":
+    let
+      # content type 2^32 + 0x70, dag-pb in the low 32 bits
+      content =
+        @[byte 0x01, 0xF0, 0x80, 0x80, 0x80, 0x10, 0x12, 0x20] & newSeq[byte](32)
+      # dag-pb with hash code 2^32, identity in the low 32 bits
+      hash = @[byte 0x01, 0x70, 0x80, 0x80, 0x80, 0x80, 0x10, 0x01, 0x41]
+    check:
+      not Cid.validate(content)
+      Cid.init(content).error() == CidError.Incorrect
+      not Cid.validate(hash)
+      Cid.init(hash).error() == CidError.Incorrect

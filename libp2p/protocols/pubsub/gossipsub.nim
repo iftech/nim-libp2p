@@ -20,7 +20,7 @@ import
   ./rpc/[messages, message, protobuf],
   ../protocol,
   ../../stream/connection,
-  ../../peerinfo,
+  ../../local_peer_info,
   ../../peerid,
   ../../utils/[opt, shortlog, collections],
   ../../switch
@@ -92,7 +92,7 @@ when defined(libp2p_expensive_metrics):
     labels = ["id", "topic"],
   )
 
-proc gossipExtensionsSupported(proto: string): bool =
+proc gossipExtensionsSupported(proto: ProtoCodec): bool =
   return proto == GossipSubCodec_13
 
 proc init*(
@@ -315,7 +315,7 @@ proc usesExtensions(g: GossipSub): bool =
 
 proc sendExtensionsControl(g: GossipSub, peer: PubSubPeer) =
   # Called from StreamOpened where codec is always set from the negotiated connection.
-  doAssert peer.codec != "", "sendExtensionsControl requires codec to be negotiated"
+  doAssert peer.codec.isSet, "sendExtensionsControl requires codec to be negotiated"
 
   if not gossipExtensionsSupported(peer.codec):
     return
@@ -499,7 +499,8 @@ proc handleControl(g: GossipSub, peer: PubSubPeer, control: ControlMessage) =
   g.handlePrune(peer, control.prune)
 
   var respControl: ControlMessage
-  g.handleIDontWant(peer, control.idontwant)
+  let savedBytes = g.handleIDontWant(peer, control.idontwant)
+  libp2p_gossipsub_saved_bytes.inc(savedBytes.int64, labelValues = ["cancelled_relay"])
   let iwant = g.handleIHave(peer, control.ihave)
   if iwant.messageIDs.len > 0:
     respControl.iwant.add(iwant)
@@ -711,11 +712,12 @@ proc messageOverhead(
     do:
       0
 
-  result = msgSize - payloadSize - controlSize
+  var overhead = msgSize - payloadSize - controlSize
   if fromTopicStream:
     # The decoded topic comes from the stream header, not this frame's bytes.
     for message in msg.messages:
-      result += message.topic.len
+      overhead += message.topic.len
+  overhead
 
 proc recordOverheadMetrics(g: GossipSub, peer: PubSubPeer, overhead: int) =
   let now = Moment.now()
@@ -810,7 +812,7 @@ template processRPC(
       peer, size = rpcMsg.subscriptions.len, limit = g.topicsHigh
     peer.behaviourPenalty += SubscriptionFloodPenalty
 
-  # Gathered from the whole RPC, so that the queue is scanned at most once.
+  # Deduplicate cancellation lookups within this RPC.
   var duplicates: HashSet[SaltedId]
 
   for i in 0 ..< rpcMsg.messages.len(): # for every message
@@ -819,6 +821,12 @@ template processRPC(
 
     template topic(): string =
       msg.topic
+
+    # avoid processing messages we are not interested in
+    if topic notin g.topics:
+      trace "Dropping message of topic without subscription",
+        topic = shortLog(topic), peer
+      continue
 
     let msgIdResult = g.msgIdProvider(msg)
 
@@ -830,12 +838,6 @@ template processRPC(
     let
       msgId = msgIdResult.get
       msgIdSalted = g.salt(msgId)
-
-    # avoid processing messages we are not interested in
-    if topic notin g.topics:
-      trace "Dropping message of topic without subscription",
-        msgId = shortLog(msgId), peer
-      continue
 
     # release before validation, so a bad copy cannot block the retry
     g.requestedIWants.del(msgIdSalted)
@@ -890,15 +892,13 @@ template processRPC(
     await g.acquireValidationSlot(peer, msgIdSalted)
     g.pendingTasks.trackFut(g.validateAndRelay(msg, msgId, msgIdSalted, peer))
 
-  var sawIDontWant = false
   rpcMsg.control.ifValue(control):
-    sawIDontWant = control.idontwant.len > 0
     g.handleControl(peer, control)
 
-  # Runs after handleControl, so the scan sees the IDONTWANTs of this RPC.
-  if duplicates.len > 0 or sawIDontWant:
+  if duplicates.len > 0:
+    let savedBytes = peer.cancelQueuedRelays(duplicates)
     libp2p_gossipsub_saved_bytes.inc(
-      peer.cancelQueuedRelays(duplicates).int64, labelValues = ["cancelled_relay"]
+      savedBytes.int64, labelValues = ["cancelled_relay"]
     )
 
   # Now, check subscription to update the meshes if required
@@ -1026,7 +1026,7 @@ proc makePeersForPublishDefault(
       if g.parameters.bandwidthEstimatebps > 0:
         let
           bandwidth = (g.parameters.bandwidthEstimatebps) div 8 div 1000
-            # Divisions are to convert it to Bytes per ms TODO replace with bandwidth estimate
+            # Divisions are to convert it to Bytes per ms TODO #3582: use measured bandwidth
           msToTransmit = max(dataLen div bandwidth, 1)
         max(
           g.parameters.heartbeatInterval.milliseconds div msToTransmit,
@@ -1078,10 +1078,16 @@ method publish*(
 
   let msg =
     if g.anonymize:
-      Message.init(Opt.none(PeerInfo), data, topic, Opt.none(uint64), false)
+      Message.init(Opt.none(PeerInfo), data, topic, Opt.none(uint64))
     else:
       inc g.msgSeqno
-      Message.init(Opt.some(g.peerInfo), data, topic, Opt.some(g.msgSeqno), g.sign)
+      var message =
+        Message.init(g.localPeerInfo.peerId, data, topic, Opt.some(g.msgSeqno))
+      if g.sign:
+        message.signMessage(g.localPeerInfo.privateKey).isOkOr:
+          error "Failed to sign pubsub message", error = error
+          return 0
+      message
 
   # Application-published messages are never split - reject oversized messages
   # up front so the caller can handle the error before any dedup/cache side
@@ -1346,14 +1352,14 @@ method stop*(g: GossipSub): Future[void] {.async: (raw: true, raises: []).} =
 proc createTopicStreamProtocol(g: GossipSub): LPProtocol =
   let protocol = LPProtocol(codecs: @[TopicStreamsCodec])
   protocol.handler = proc(
-      stream: Stream, proto: string
+      stream: Stream, proto: ProtoCodec
   ) {.async: (raises: [CancelledError]).} =
     if not g.started or g.switch.isStopping:
       await stream.reset()
       return
     let peer = g.getOrCreatePeer(stream.peerId, @[GossipSubCodec_13])
     # An empty codec means control-stream protocol negotiation is still pending.
-    if peer.codec != "" and not gossipExtensionsSupported(peer.codec):
+    if peer.codec.isSet and not gossipExtensionsSupported(peer.codec):
       g.pendingTasks.trackFut(g.disconnectPeer(peer))
       await stream.reset()
       return
@@ -1363,7 +1369,9 @@ proc createTopicStreamProtocol(g: GossipSub): LPProtocol =
 method initPubSub*(g: GossipSub) {.raises: [InitializationError].} =
   procCall FloodSub(g).initPubSub()
 
-  proc handler(stream: Stream, proto: string) {.async: (raises: [CancelledError]).} =
+  proc handler(
+      stream: Stream, proto: ProtoCodec
+  ) {.async: (raises: [CancelledError]).} =
     try:
       await g.handleConn(stream, proto)
     except CancelledError as exc:
@@ -1410,8 +1418,8 @@ method initPubSub*(g: GossipSub) {.raises: [InitializationError].} =
 method getOrCreatePeer*(
     g: GossipSub,
     peerId: PeerId,
-    protosToDial: seq[string],
-    protoNegotiated: string = "",
+    protosToDial: seq[ProtoCodec],
+    protoNegotiated: ProtoCodec = UnsetProtoCodec,
 ): PubSubPeer =
   let peer = procCall PubSub(g).getOrCreatePeer(peerId, protosToDial, protoNegotiated)
   # a returning peer keeps its bucket, so a new stream is no way to refill it

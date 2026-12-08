@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # Copyright (c) Status Research & Development GmbH
 
+import ../protocodec
 import std/[sequtils, tables]
 import chronos, chronicles, results
-import ../utils/[heartbeat, future]
+import ../utils/[heartbeat, future, opt]
 import ../logging
 import ../[peerid, switch, multihash]
 import ./protocol
@@ -17,13 +18,14 @@ import
 import ./kademlia/[kademlia_metrics, memory_store, netsize, probe_backoff, rpc, store]
 
 export
-  chronicles, routing_table, peer_registry, protobuf, types, find, get, put, keyspace,
-  provider, ping, kademlia_metrics, netsize, probe_backoff, ip_diversity, store
+  chronicles, protocodec, routing_table, peer_registry, protobuf, types, find, get, put,
+  keyspace, provider, ping, kademlia_metrics, netsize, probe_backoff, ip_diversity,
+  store
 
 logScope:
   topics = "libp2p kademlia"
 
-const KadCodec* = "/ipfs/kad/1.0.0"
+const KadCodec* = ProtoCodec("/ipfs/kad/1.0.0") ## Protocol id of Kademlia.
 
 proc peersPastGracePeriod(
     rtable: RoutingTable, gracePeriod: Duration
@@ -281,11 +283,21 @@ proc waitBootstrap*(
     return done
   join(kad.bootstrapFut)
 
+proc updateStoreGauges*(kad: KadDHT) {.raises: [].} =
+  let stats = kad.store.stats().valueOr:
+    kad_store_errors.inc(labelValues = ["stats"])
+    debug "Failed to read store stats", err = error
+    return
+  kad_stored_value_records.set(stats.valueRecords.int64)
+  kad_stored_provider_records.set(stats.providerRecords.int64)
+  kad_provided_keys.set(stats.providedKeys.int64)
+
 proc maintainBuckets(kad: KadDHT) {.async: (raises: [CancelledError]).} =
   var timedOut = false
   var warnings: LogRateLimit
 
   heartbeat "Refreshing buckets", kad.config.bucketRefreshTime, sleepFirst = true:
+    kad.updateStoreGauges()
     let refresh = kad.refreshTable(kad.rtable, false)
     if not await refresh.withTimeout(kad.config.bucketRefreshTime):
       await noCancel refresh.cancelAndWait()
@@ -336,6 +348,7 @@ proc maintainMinPeers(kad: KadDHT) {.async.} =
 
   heartbeat "Checking routing table size",
     kad.config.fixLowPeersInterval, sleepFirst = true:
+    kad.updateStoreGauges()
     let peers = kad.rtable.peerCount()
     let lowPeers =
       not kad.config.disableBootstrapping and peers < kad.config.minRoutingTableSize
@@ -365,7 +378,7 @@ proc initKadBase*(
     config: KadDHTConfig,
     rng: Rng,
     isServer: bool,
-    codec: string,
+    codec: ProtoCodec,
     bootstrapNodes: seq[(PeerId, seq[MultiAddress])] = @[],
 ) {.raises: [].} =
   ## Set the shared fields and seed the table, so a constructor cannot miss one.
@@ -402,13 +415,13 @@ proc new*(
     config: KadDHTConfig = KadDHTConfig.new(),
     rng: Rng,
     isServer: bool = true,
-    codec: string = KadCodec,
+    codec: ProtoCodec = KadCodec,
 ): K {.raises: [].} =
   let kad = K()
   kad.initKadBase(switch, config, rng, isServer, codec, bootstrapNodes)
 
   kad.handler = proc(
-      stream: Stream, proto: string
+      stream: Stream, proto: ProtoCodec
   ) {.async: (raises: [CancelledError]).} =
     if kad.stopping or not kad.started or not kad.isServer:
       trace "Refusing inbound query while not serving", stream

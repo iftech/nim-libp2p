@@ -1,368 +1,171 @@
-{.used.}
-
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # Copyright (c) Status Research & Development GmbH
 
-import std/sequtils
-import chronos
-import
-  ../../libp2p/crypto/crypto,
-  ../../libp2p/multicodec,
-  ../../libp2p/peerinfo,
-  ../../libp2p/peerid,
-  ../../libp2p/routing_record
+{.used.}
+
+import ../../libp2p/[peerinfo, multicodec]
 import ../tools/[unittest, crypto, multiaddress]
 
-suite "PeerInfo":
-  test "Should init with private key":
-    let seckey = PrivateKey.random(ECDSA, rng()).get()
-    var peerInfo = PeerInfo.new(seckey)
-    var peerId = PeerId.init(seckey).get()
-
-    check peerId == peerInfo.peerId
-    check seckey.getPublicKey().get() == peerInfo.publicKey
-
-  test "tryNew returns the peer info without raising":
-    let seckey = PrivateKey.random(Ed25519, rng()).get()
-    let peerInfo = PeerInfo.tryNew(seckey, protocols = ["/test/1.0.0"]).get()
-
+suite "PeerInfo snapshot":
+  test "copy preserves values and isolates mutable fields":
+    let key = PrivateKey.random(Ed25519, rng()).get()
+    let original = PeerInfo
+      .newSignedPeerInfo(
+        key, [ma("/ip4/127.0.0.1/tcp/1234")], [ProtoCodec("/first")], "v1", "agent"
+      )
+      .get()
+    var copied = original.copy().get()
     check:
-      peerInfo.peerId == PeerId.init(seckey).get()
-      peerInfo.publicKey == seckey.getPublicKey().get()
-      peerInfo.protocols == @["/test/1.0.0"]
-
-  test "Signed peer record":
-    const
-      ExpectedDomain = $multiCodec("libp2p-peer-record")
-      ExpectedPayloadType = @[(byte) 0x03, (byte) 0x01]
-
-    let
-      seckey = PrivateKey.random(rng()).tryGet()
-      peerId = PeerId.init(seckey).get()
-      multiAddresses = @[ma("/ip4/0.0.0.0/tcp/24"), ma("/ip4/0.0.0.0/tcp/25")]
-      peerInfo = PeerInfo.new(seckey, multiAddresses)
-
-    waitFor(peerInfo.update())
-
-    let
-      env = peerInfo.signedPeerRecord.envelope
-      rec = PeerRecord.decode(env.payload()).tryGet()
-
-    # Check envelope fields
+      copied != original
+      copied.peerId == original.peerId
+      copied.addrs == original.addrs
+      copied.protocols == original.protocols
+      copied.protoVersion == original.protoVersion
+      copied.agentVersion == original.agentVersion
+      copied.signedPeerRecord.data == original.signedPeerRecord.data
+      copied.signedPeerRecord.envelope.payloadType ==
+        original.signedPeerRecord.envelope.payloadType
+      copied.signedPeerRecord.envelope.signature ==
+        original.signedPeerRecord.envelope.signature
+    copied.peerId.data[0] = copied.peerId.data[0] xor 1
+    copied.addrs[0] = ma("/ip4/127.0.0.1/tcp/5678")
+    copied.protocols[0] = ProtoCodec("/changed")
+    copied.protoVersion = "v2"
+    copied.agentVersion = "other"
+    copied.signedPeerRecord.data.peerId.data[0] =
+      copied.signedPeerRecord.data.peerId.data[0] xor 1
+    copied.signedPeerRecord.data.addresses[0].address = copied.addrs[0]
+    copied.signedPeerRecord.envelope.payloadType[0] = 0
+    copied.signedPeerRecord.envelope.signature.data[0] =
+      copied.signedPeerRecord.envelope.signature.data[0] xor 1
     check:
-      env.publicKey == peerInfo.publicKey
-      env.payloadType == ExpectedPayloadType
-      env.verify(ExpectedDomain)
+      original.peerId != copied.peerId
+      original.addrs == @[ma("/ip4/127.0.0.1/tcp/1234")]
+      original.protocols == @[ProtoCodec("/first")]
+      original.protoVersion == "v1"
+      original.agentVersion == "agent"
+      original.signedPeerRecord.data.peerId == original.peerId
+      original.signedPeerRecord.data.addresses[0].address == original.addrs[0]
+      original.signedPeerRecord.envelope.payloadType == PeerRecord.payloadType()
+      original.signedPeerRecord.envelope.verify($multiCodec("libp2p-peer-record"))
 
-    # Check payload (routing record)
+  test "copy of nil remains nil":
+    let original: PeerInfo = nil
+    check original.copy().get().isNil
+
+  test "constructs identity, metadata and unique protocols":
+    let key = PrivateKey.random(Ed25519, rng()).get()
+    var addresses = @[ma("/ip4/127.0.0.1/tcp/1234")]
+    var protocols = @[ProtoCodec("/first"), ProtoCodec("/second"), ProtoCodec("/first")]
+    let info = PeerInfo
+      .newSignedPeerInfo(
+        key, addresses, protocols, protoVersion = "v1", agentVersion = "agent"
+      )
+      .get()
+    addresses[0] = ma("/ip4/127.0.0.1/tcp/5678")
+    protocols[0] = ProtoCodec("/changed")
+    check info[] ==
+      PeerInfo(
+        peerId: PeerId.init(key).get(),
+        publicKey: key.getPublicKey().get(),
+        addrs: @[ma("/ip4/127.0.0.1/tcp/1234")],
+        protocols: @[ProtoCodec("/first"), ProtoCodec("/second")],
+        protoVersion: "v1",
+        agentVersion: "agent",
+        signedPeerRecord: info.signedPeerRecord,
+      )[]
+
+  test "signing utility signs the initial addresses":
+    let key = PrivateKey.random(ECDSA, rng()).get()
+    let addresses = @[ma("/ip4/1.2.3.4/tcp/24"), ma("/ip4/5.6.7.8/tcp/25")]
+    let peerId = PeerId.init(key).get()
+    let signed = signPeerRecord(key, peerId, addresses).get()
+    let envelope = signed.envelope
+    let record = PeerRecord.decode(envelope.payload()).get()
     check:
-      rec.peerId == peerId
-      rec.seqNo > 0
-      rec.addresses.len == 2
-      rec.addresses[0].address == multiAddresses[0]
-      rec.addresses[1].address == multiAddresses[1]
+      envelope.publicKey == key.getPublicKey().get()
+      envelope.payloadType == @[byte 0x03, byte 0x01]
+      envelope.verify($multiCodec("libp2p-peer-record"))
+      record.seqNo > 0
+      record ==
+        PeerRecord(
+          peerId: peerId,
+          seqNo: record.seqNo,
+          addresses:
+            @[AddressInfo(address: addresses[0]), AddressInfo(address: addresses[1])],
+        )
 
-  asyncTest "Public address mapping":
-    let
-      seckey = PrivateKey.random(ECDSA, rng()).get()
-      multiAddresses = @[ma("/ip4/0.0.0.0/tcp/24"), ma("/ip4/0.0.0.0/tcp/25")]
-      multiAddresses2 = @[ma("/ip4/8.8.8.8/tcp/33")]
+  test "signing advances the previous sequence number and detects exhaustion":
+    let key = PrivateKey.random(Ed25519, rng()).get()
+    let peerId = PeerId.init(key).get()
+    let signed = signPeerRecord(key, peerId, [], high(uint64) - 1).get()
+    check:
+      signed.data.seqNo == high(uint64)
+      signed.envelope.verify($multiCodec("libp2p-peer-record"))
+      signPeerRecord(key, peerId, [], high(uint64)).isOfError(
+        ErrSignedPeerRecordSeqNoExhausted
+      )
 
-    proc addressMapper(
-        input: seq[MultiAddress]
-    ): Future[seq[MultiAddress]] {.async: (raises: [CancelledError]).} =
-      check input == multiAddresses
-      return multiAddresses2
+  test "signing handles empty addresses and invalid keys":
+    let key = PrivateKey.random(Ed25519, rng()).get()
+    let peerId = PeerId.init(key).get()
+    let signed = signPeerRecord(key, peerId, []).get()
+    let record = PeerRecord.decode(signed.envelope.payload()).get()
+    check:
+      record == PeerRecord(peerId: peerId, seqNo: record.seqNo, addresses: @[])
+      signed.envelope.verify($multiCodec("libp2p-peer-record"))
+      signPeerRecord(PrivateKey(scheme: ECDSA), peerId, []).isOfError(
+        ErrSigningPeerRecordFailed
+      )
 
-    var peerInfo =
-      PeerInfo.new(seckey, multiAddresses, addressMappers = @[addressMapper])
-    await peerInfo.update()
-    check peerInfo.addrs == multiAddresses2
+  test "signing rejects malformed peer records":
+    let key = PrivateKey.random(Ed25519, rng()).get()
+    let peerId = PeerId.init(key).get()
+    let addresses = [ma("/ip4/127.0.0.1/tcp/1234"), MultiAddress()]
+    check:
+      signPeerRecord(key, PeerId(), []).isOfError(ErrPeerInfoInvalidPeerId)
+      signPeerRecord(key, peerId, addresses).isOfError("invalid address")
+      PeerInfo.newSignedPeerInfo(key, addresses).isOfError(
+        ErrPeerInfoSignedRecordInitFailed
+      )
 
-  asyncTest "Direct construction initializes the address-expansion lock":
-    let
-      privateKey = PrivateKey.random(ECDSA, rng()).get()
-      publicKey = privateKey.getPublicKey().get()
-      listenAddrs = @[ma("/ip4/0.0.0.0/tcp/24")]
-    var mapperCalls = 0
-
-    proc addressMapper(
-        input: seq[MultiAddress]
-    ): Future[seq[MultiAddress]] {.async: (raises: [CancelledError]).} =
-      inc mapperCalls
-      return input
-
-    let peerInfo = PeerInfo(
-      peerId: PeerId.init(publicKey).get(),
-      privateKey: privateKey,
-      publicKey: publicKey,
-      listenAddrs: listenAddrs,
-      addressMappers: @[addressMapper],
+  test "signing rejects a peer ID belonging to another key":
+    let key = PrivateKey.random(Ed25519, rng()).get()
+    let otherKey = PrivateKey.random(Ed25519, rng()).get()
+    check signPeerRecord(key, PeerId.init(otherKey).get(), []).isOfError(
+      ErrSigningPeerRecordFailed
     )
 
-    check (await peerInfo.expandAddrs()) == listenAddrs
-    await peerInfo.update()
+  test "empty addresses still produce a signed record":
+    let key = PrivateKey.random(Ed25519, rng()).get()
+    let info = PeerInfo.newSignedPeerInfo(key).get()
+    let record = PeerRecord.decode(info.signedPeerRecord.envelope.payload()).get()
     check:
-      mapperCalls == 2
-      peerInfo.addrs == listenAddrs
+      info.addrs.len == 0
+      info.protocols.len == 0
+      info.fullAddrs().get().len == 0
+      record == PeerRecord(peerId: info.peerId, seqNo: record.seqNo, addresses: @[])
+      info.signedPeerRecord.envelope.verify($multiCodec("libp2p-peer-record"))
 
-  asyncTest "Address mapper passes are serialized":
-    let
-      seckey = PrivateKey.random(ECDSA, rng()).get()
-      listenAddrs = @[ma("/ip4/0.0.0.0/tcp/24")]
-    var active, maxActive: int
+  test "invalid private key returns an error":
+    let key = PrivateKey(scheme: ECDSA)
+    check PeerInfo.newSignedPeerInfo(key).isOfError(ErrPeerInfoInvalidPrivateKey)
 
-    proc addressMapper(
-        input: seq[MultiAddress]
-    ): Future[seq[MultiAddress]] {.async: (raises: [CancelledError]).} =
-      inc active
-      maxActive = max(maxActive, active)
-      defer:
-        dec active
-      await sleepAsync(10.milliseconds)
-      return input
-
-    let peerInfo = PeerInfo.new(seckey, listenAddrs, addressMappers = @[addressMapper])
-    await allFutures(peerInfo.expandAddrs(), peerInfo.expandAddrs(listenAddrs))
-    check maxActive == 1
-
-  asyncTest "address mapper removals are handled by an in-flight pass":
-    let
-      seckey = PrivateKey.random(ECDSA, rng()).get()
-      listenAddrs = @[ma("/ip4/0.0.0.0/tcp/24")]
-      mappedAddrs = @[ma("/ip4/8.8.8.8/tcp/33")]
-
-    block removeEarlierMapper:
-      let gate = Future[void].Raising([CancelledError]).init("address mapper gate")
-      var beforeCalls, slowCalls, otherCalls = 0
-
-      let before: AddressMapper = proc(
-          input: seq[MultiAddress]
-      ): Future[seq[MultiAddress]] {.async: (raises: [CancelledError]).} =
-        inc beforeCalls
-        mappedAddrs
-      let slow: AddressMapper = proc(
-          input: seq[MultiAddress]
-      ): Future[seq[MultiAddress]] {.async: (raises: [CancelledError]).} =
-        inc slowCalls
-        await gate
-        input
-      let other: AddressMapper = proc(
-          input: seq[MultiAddress]
-      ): Future[seq[MultiAddress]] {.async: (raises: [CancelledError]).} =
-        inc otherCalls
-        input
-      let peerInfo =
-        PeerInfo.new(seckey, listenAddrs, addressMappers = @[before, slow, other])
-
-      let pass = peerInfo.expandAddrs()
+  test "full addresses round trip and preserve relay routes":
+    let key = PrivateKey.random(Ed25519, rng()).get()
+    var info = PeerInfo.newSignedPeerInfo(key).get()
+    let relay = PeerId.init(PrivateKey.random(Ed25519, rng()).get()).get()
+    let direct = ma("/ip4/127.0.0.1/tcp/1234")
+    let route = ma("/ip4/127.0.0.1/tcp/4321/p2p/" & $relay & "/p2p-circuit")
+    info.addrs = @[direct, route]
+    let full = info.fullAddrs().get()
+    check full.len == 2
+    for i, address in info.addrs:
       check:
-        beforeCalls == 1
-        slowCalls == 1
-        otherCalls == 0
-      peerInfo.addressMappers.keepItIf(it != before)
-      gate.complete()
-      let resolved = await pass
-
-      check:
-        beforeCalls == 1
-        slowCalls == 2
-        otherCalls == 1
-        resolved == listenAddrs
-
-    block removeLaterMapper:
-      let gate = Future[void].Raising([CancelledError]).init("address mapper gate")
-      var slowCalls, otherCalls = 0
-
-      let slow: AddressMapper = proc(
-          input: seq[MultiAddress]
-      ): Future[seq[MultiAddress]] {.async: (raises: [CancelledError]).} =
-        inc slowCalls
-        await gate
-        input
-      let other: AddressMapper = proc(
-          input: seq[MultiAddress]
-      ): Future[seq[MultiAddress]] {.async: (raises: [CancelledError]).} =
-        inc otherCalls
-        input
-      let peerInfo = PeerInfo.new(seckey, listenAddrs, addressMappers = @[slow, other])
-
-      let pass = peerInfo.expandAddrs()
-      check slowCalls == 1
-      peerInfo.addressMappers.keepItIf(it != other)
-      gate.complete()
-      discard await pass
-
-      check:
-        slowCalls == 1
-        otherCalls == 0
-
-    block removeInFlightMapper:
-      let gate = Future[void].Raising([CancelledError]).init("address mapper gate")
-      var mapperCalls = 0
-
-      let mapper: AddressMapper = proc(
-          input: seq[MultiAddress]
-      ): Future[seq[MultiAddress]] {.async: (raises: [CancelledError]).} =
-        inc mapperCalls
-        await gate
-        mappedAddrs
-      let peerInfo = PeerInfo.new(seckey, listenAddrs, addressMappers = @[mapper])
-
-      let pass = peerInfo.expandAddrs()
-      check mapperCalls == 1
-      peerInfo.addressMappers.keepItIf(it != mapper)
-      gate.complete()
-      let resolved = await pass
-
-      check:
-        mapperCalls == 1
-        resolved == listenAddrs
-
-  asyncTest "address mappers added in flight take effect on the next pass":
-    let
-      seckey = PrivateKey.random(ECDSA, rng()).get()
-      listenAddrs = @[ma("/ip4/0.0.0.0/tcp/24")]
-      mappedAddrs = @[ma("/ip4/8.8.8.8/tcp/33")]
-      gate = Future[void].Raising([CancelledError]).init("address mapper gate")
-    var slowCalls, addedCalls = 0
-
-    let slow: AddressMapper = proc(
-        input: seq[MultiAddress]
-    ): Future[seq[MultiAddress]] {.async: (raises: [CancelledError]).} =
-      inc slowCalls
-      await gate
-      input
-    let added: AddressMapper = proc(
-        input: seq[MultiAddress]
-    ): Future[seq[MultiAddress]] {.async: (raises: [CancelledError]).} =
-      inc addedCalls
-      mappedAddrs
-    let peerInfo = PeerInfo.new(seckey, listenAddrs, addressMappers = @[slow])
-
-    let pass = peerInfo.update()
-    check slowCalls == 1
-    peerInfo.addressMappers.add(added)
-    gate.complete()
-    await pass
+        full[i] == toFullAddress(info.peerId, address).get()
+        parseFullAddress(full[i]).get() == (info.peerId, address)
+        parseFullAddress($full[i]).get() == (info.peerId, address)
 
     check:
-      peerInfo.addrs == listenAddrs
-      slowCalls == 1
-      addedCalls == 0
-
-    await peerInfo.update()
-    check:
-      peerInfo.addrs == mappedAddrs
-      slowCalls == 2
-      addedCalls == 1
-
-  test "Announced addresses win over the mapper chain":
-    let
-      seckey = PrivateKey.random(ECDSA, rng()).get()
-      listenAddrs = @[ma("/ip4/0.0.0.0/tcp/24")]
-      mapperAddrs = @[ma("/ip4/8.8.8.8/tcp/33")]
-      announcedAddrs =
-        @[ma("/ip4/203.0.113.7/tcp/9000"), ma("/ip4/203.0.113.7/udp/9000/quic-v1")]
-
-    var mapperCalled = false
-    proc addressMapper(
-        input: seq[MultiAddress]
-    ): Future[seq[MultiAddress]] {.async: (raises: [CancelledError]).} =
-      mapperCalled = true
-      return mapperAddrs
-
-    let peerInfo = PeerInfo.new(
-      seckey,
-      listenAddrs,
-      addressMappers = @[addressMapper],
-      announcedAddrs = announcedAddrs,
-    )
-    waitFor peerInfo.update()
-
-    # announcedAddrs win, and the mapper chain still runs on the listen addrs
-    check:
-      peerInfo.addrs == announcedAddrs
-      mapperCalled == true
-
-  test "addressPolicy still filters announced addresses":
-    let
-      seckey = PrivateKey.random(ECDSA, rng()).get()
-      publicAddr = ma("/ip4/203.0.113.7/tcp/9000")
-      privateAddr = ma("/ip4/192.168.1.42/tcp/9000")
-      announcedAddrs = @[publicAddr, privateAddr]
-
-    proc onlyPublic(maddr: MultiAddress): bool {.gcsafe, raises: [].} =
-      maddr == publicAddr
-
-    let peerInfo = PeerInfo.new(
-      seckey, [], addressPolicy = onlyPublic, announcedAddrs = announcedAddrs
-    )
-    waitFor peerInfo.update()
-
-    check peerInfo.addrs == @[publicAddr]
-
-  test "Observers fire on notifyObservers":
-    let
-      seckey = PrivateKey.random(ECDSA, rng()).get()
-      multiAddresses = @[ma("/ip4/0.0.0.0/tcp/24")]
-      peerInfo = PeerInfo.new(seckey, multiAddresses)
-
-    var
-      callsA = 0
-      callsB = 0
-
-    proc obsA(p: PeerInfo) {.gcsafe, raises: [].} =
-      inc callsA
-
-    proc obsB(p: PeerInfo) {.gcsafe, raises: [].} =
-      inc callsB
-
-    peerInfo.addObserver(obsA)
-    peerInfo.addObserver(obsB)
-    peerInfo.addObserver(nil) # nil guard: must be no-op
-
-    peerInfo.notifyObservers()
-    check:
-      callsA == 1
-      callsB == 1
-
-    peerInfo.notifyObservers()
-    check:
-      callsA == 2
-      callsB == 2
-
-    # removed observer is not triggered
-    peerInfo.removeObserver(obsA)
-    peerInfo.notifyObservers()
-    check:
-      callsA == 2
-      callsB == 3
-
-  test "Observers fire on update":
-    let
-      seckey = PrivateKey.random(ECDSA, rng()).get()
-      multiAddresses = @[ma("/ip4/0.0.0.0/tcp/24")]
-      peerInfo = PeerInfo.new(seckey, multiAddresses)
-
-    var
-      calls: int
-      seenAddrs: seq[MultiAddress]
-
-    proc obs(p: PeerInfo) {.gcsafe, raises: [].} =
-      inc calls
-      seenAddrs = p.addrs
-
-    peerInfo.addObserver(obs)
-
-    # updated triggers observers initially
-    # (PeerInfo.new does not set up `.addrs` property initially)
-    waitFor peerInfo.update()
-    check:
-      calls == 1
-      seenAddrs == peerInfo.addrs
-
-    # update won't trigger observers since `.addrs` was not changed
-    waitFor peerInfo.update()
-    check:
-      calls == 1
+      parseFullAddress(direct).isOfError(ErrPeerInfoMissingPeerId)
+      parseFullAddress("not a multiaddress").isErr

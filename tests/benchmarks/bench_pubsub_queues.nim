@@ -9,7 +9,7 @@ import std/strformat
 from std/times import cpuTime
 import chronos
 import ../../libp2p/protocols/pubsub/pubsubpeer
-import ../../libp2p/peerid
+import ../../libp2p/[peerid, protocodec]
 import ../tools/crypto
 
 const
@@ -47,10 +47,10 @@ proc handler(
 
 proc bench(stalled: bool) {.async.} =
   let peer = PubSubPeer.new(
-    PeerId.random(rng()).expect("peer id"),
+    PeerId.random(),
     getStream,
     nil,
-    "/meshsub/1.2.0",
+    ProtoCodec("/meshsub/1.2.0"),
     maxMessageSize = 65536,
     handler = handler,
   )
@@ -77,15 +77,17 @@ proc bench(stalled: bool) {.async.} =
   GC_fullCollect()
   let retained = getOccupiedMem() - before
   let drops = int(peer.slowPeerPenalty)
-  echo &"stalled={stalled} budget={queueBenchBytes} messages={queueBenchMessages} " &
+  let summary =
+    &"stalled={stalled} budget={queueBenchBytes} messages={queueBenchMessages} " &
     &"ns/send={elapsed * 1e9 / float(queueBenchMessages):.1f} " &
     &"heap_delta={retained} drops={drops}"
+  echo summary #nolint
   when declared(queuedBytes):
-    echo &"accounted_medium_bytes={peer.queuedBytes(Medium)}"
+    echo &"accounted_medium_bytes={peer.queuedBytes(Medium)}" #nolint
   await peer.stopTasks()
   await stream.close()
   GC_fullCollect()
-  echo &"heap_delta_after_cleanup={getOccupiedMem() - before}"
+  echo &"heap_delta_after_cleanup={getOccupiedMem() - before}" #nolint
 
 waitFor bench(false)
 waitFor bench(true)

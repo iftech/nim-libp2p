@@ -64,8 +64,13 @@ template newMdnsTestSender*(callback: DatagramCallback): DatagramTransport =
       return
     sender
 
-template requireMdnsMulticastRoute*(callback: DatagramCallback) =
+template requireMdnsMulticastRoute*() =
   when defined(macosx):
     block:
-      let probe = newMdnsTestSender(callback)
+      proc ignoreDatagramCb(
+          transport: DatagramTransport, remote: TransportAddress
+      ) {.async: (raises: []).} =
+        discard
+
+      let probe = newMdnsTestSender(ignoreDatagramCb)
       await noCancel probe.closeWait()

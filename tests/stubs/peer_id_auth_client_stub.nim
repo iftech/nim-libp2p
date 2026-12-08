@@ -35,7 +35,7 @@ proc new*(T: typedesc[PeerIDAuthClientStub]): PeerIDAuthClientStub =
   PeerIDAuthClientStub(
     session: HttpSessionRef.new(),
     rng: rng(),
-    serverKey: PrivateKey.random(PKScheme.Ed25519, rng()).get(),
+    serverKey: PrivateKey.random(),
     status: 200,
     token: "somebearer",
     expires: Opt.none(DateTime),

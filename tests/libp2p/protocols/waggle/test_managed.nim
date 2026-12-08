@@ -391,6 +391,20 @@ suite "Waggle managed dissemination":
     check p.setTopicConfig(@[byte 2], config).isOk
     await p.stop()
 
+  test "setTopicConfig on a topic that holds a configuration needs no room in maxTopics":
+    const otherTopic = @[byte 2]
+    let initialConfig = TopicConfig(publishFanout: 1, forwardFanout: 1, gossipFanout: 1)
+    let updatedConfig = TopicConfig(publishFanout: 2, forwardFanout: 2, gossipFanout: 2)
+    let waggle = Waggle.new(config = WaggleConfig(maxTopics: 1), rng = rng())
+    check:
+      # topic's configuration fills maxTopics
+      waggle.setTopicConfig(topic, initialConfig).isOk
+      # otherTopic holds no configuration, so the limit refuses it
+      waggle.setTopicConfig(otherTopic, initialConfig).error ==
+        "Waggle topic configuration limit reached"
+      # topic already holds a configuration, so replacing it adds no configuration and returns no error
+      waggle.setTopicConfig(topic, updatedConfig).isOk
+
   test "subscribe enforces topic size and maxTopics, but allows repeating an existing topic":
     const otherTopic = @[byte 2]
     let oversizedTopic = newSeq[byte](topic.len + 1)
@@ -663,7 +677,7 @@ suite "Waggle managed dissemination":
     let handle = b.protocol.handler
     var corrupted = false
     proc corruptOnce(
-        stream: Stream, proto: string
+        stream: Stream, proto: ProtoCodec
     ) {.async: (raises: [CancelledError]).} =
       if not corrupted:
         corrupted = true
@@ -936,7 +950,7 @@ suite "Waggle managed dissemination":
       let a = await newNode()
       let b = await newNode()
       proc corrupt(
-          stream: Stream, proto: string
+          stream: Stream, proto: ProtoCodec
       ) {.async: (raises: [CancelledError]).} =
         try:
           try:

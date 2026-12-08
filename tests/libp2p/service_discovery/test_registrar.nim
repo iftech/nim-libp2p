@@ -34,7 +34,7 @@ func inFloatSecs(d: Duration): float64 =
 
 proc makeAdvertisementWithServices(
     services: seq[ServiceInfo],
-    privateKey: PrivateKey = PrivateKey.random(rng()).get(),
+    privateKey: PrivateKey = PrivateKey.random(),
     addrs: seq[MultiAddress] = @[],
     seqNo: uint64 = UnixTimestamp.now().uint64,
 ): Advertisement =
@@ -461,7 +461,7 @@ suite "Service Discovery Registrar - request handlers":
     let disco = setupServiceDiscoveryNode(discoConfig = conf)
     let serviceName = "service"
     let serviceId = serviceName.hashServiceId()
-    let advertiserKey = PrivateKey.random(rng()).get()
+    let advertiserKey = PrivateKey.random()
     let advertiserId = PeerId.init(advertiserKey).get()
     let adBytes = makeAdvertisement(serviceName, advertiserKey).encode().get()
 
@@ -495,7 +495,7 @@ suite "Service Discovery Registrar - request handlers":
     let disco = setupServiceDiscoveryNode(discoConfig = conf)
     let serviceName = "service"
     let serviceId = serviceName.hashServiceId()
-    let advertiserKey = PrivateKey.random(rng()).get()
+    let advertiserKey = PrivateKey.random()
     let advertiserId = PeerId.init(advertiserKey).get()
     let adBytes = makeAdvertisement(serviceName, advertiserKey).encode().get()
 
@@ -509,7 +509,7 @@ suite "Service Discovery Registrar - request handlers":
       tWaitFor: advertExpiry,
       signature: Opt.none(seq[byte]),
     )
-    check retryTicket.sign(disco.switch.peerInfo.privateKey).isOk()
+    check retryTicket.sign(disco.switch.localPeerInfo.privateKey).isOk()
 
     let inMsg = kadprotobuf.Message(
       msgType: kadprotobuf.MessageType.register,
@@ -566,7 +566,7 @@ suite "Service Discovery Registrar - request handlers":
     let disco = setupServiceDiscoveryNode(discoConfig = conf)
     let serviceName = "service"
     let serviceId = serviceName.hashServiceId()
-    let advertiserKey = PrivateKey.random(rng()).get()
+    let advertiserKey = PrivateKey.random()
     let advertiserId = PeerId.init(advertiserKey).get()
     let adBytes = makeAdvertisement(serviceName, advertiserKey).encode().get()
 
@@ -580,7 +580,7 @@ suite "Service Discovery Registrar - request handlers":
       tWaitFor: advertExpiry,
       signature: Opt.none(seq[byte]),
     )
-    check retryTicket.sign(disco.switch.peerInfo.privateKey).isOk()
+    check retryTicket.sign(disco.switch.localPeerInfo.privateKey).isOk()
 
     let inMsg = kadprotobuf.Message(
       msgType: kadprotobuf.MessageType.register,
@@ -725,7 +725,7 @@ suite "Service Discovery Registrar - request handlers":
       tWaitFor: 0.secs,
       signature: Opt.none(seq[byte]),
     )
-    check ticket.sign(disco.switch.peerInfo.privateKey).isOk()
+    check ticket.sign(disco.switch.localPeerInfo.privateKey).isOk()
 
     let regMsg = kadprotobuf.RegisterMessage(
       advertisement: adBuf,
@@ -753,7 +753,7 @@ suite "Service Discovery Registrar - request handlers":
       tWaitFor: 0.secs,
       signature: Opt.none(seq[byte]),
     )
-    check ticket.sign(disco.switch.peerInfo.privateKey).isOk()
+    check ticket.sign(disco.switch.localPeerInfo.privateKey).isOk()
 
     let inMsg = kadprotobuf.Message(
       msgType: kadprotobuf.MessageType.register,
@@ -786,7 +786,7 @@ suite "Service Discovery Registrar - request handlers":
       tWaitFor: 0.secs,
       signature: Opt.none(seq[byte]),
     )
-    check ticket.sign(otherDisco.switch.peerInfo.privateKey).isOk()
+    check ticket.sign(otherDisco.switch.localPeerInfo.privateKey).isOk()
 
     let inMsg = kadprotobuf.Message(
       msgType: kadprotobuf.MessageType.register,
@@ -813,7 +813,7 @@ suite "Service Discovery Registrar - request handlers":
     )
     let serviceName = "service"
     let serviceId = serviceName.hashServiceId()
-    let privateKey = PrivateKey.random(rng()).get()
+    let privateKey = PrivateKey.random()
     let ad1 = makeAdvertisement(
       serviceName,
       privateKey = privateKey,
@@ -855,7 +855,7 @@ suite "Service Discovery Registrar - request handlers":
     )
     let serviceName = "service"
     let serviceId = serviceName.hashServiceId()
-    let privateKey = PrivateKey.random(rng()).get()
+    let privateKey = PrivateKey.random()
     let newerAd = makeAdvertisement(serviceName, privateKey = privateKey, seqNo = 10)
     let olderAd = makeAdvertisement(serviceName, privateKey = privateKey, seqNo = 5)
 
@@ -915,7 +915,7 @@ suite "Service Discovery Registrar - request handlers":
       serviceId2 in disco.registrar.timestampService
 
     let ticket = reply.ticket.get()
-    let registrarPubKey = disco.switch.peerInfo.privateKey.getPublicKey().get()
+    let registrarPubKey = disco.switch.localPeerInfo.privateKey.getPublicKey().get()
     check:
       ticket.advertisement == adBytes
       ticket.tWaitFor.isSome
@@ -964,7 +964,7 @@ suite "Service Discovery Registrar - request handlers":
     let disco = setupServiceDiscoveryNode(discoConfig = conf)
     let serviceName = "service"
     let serviceId = serviceName.hashServiceId()
-    let advertiserKey = PrivateKey.random(rng()).get()
+    let advertiserKey = PrivateKey.random()
     let advertiserId = PeerId.init(advertiserKey).get()
     let maddr = makeMultiAddress("10.0.0.1")
     let adBytes =
@@ -980,7 +980,7 @@ suite "Service Discovery Registrar - request handlers":
       tWaitFor: 1.secs,
       signature: Opt.none(seq[byte]),
     )
-    check ticket.sign(disco.switch.peerInfo.privateKey).isOk()
+    check ticket.sign(disco.switch.localPeerInfo.privateKey).isOk()
 
     let inMsg = kadprotobuf.Message(
       msgType: kadprotobuf.MessageType.register,
@@ -1437,7 +1437,7 @@ suite "Service Discovery Registrar - AdvertisementCache":
     let ads = AdvertisementCache.new()
     let serviceName = "service"
     let serviceId = serviceName.hashServiceId()
-    let privateKey = PrivateKey.random(rng()).get()
+    let privateKey = PrivateKey.random()
     let oldAd = makeAdvertisement(serviceName, privateKey = privateKey, seqNo = 1)
     let newAd = makeAdvertisement(serviceName, privateKey = privateKey, seqNo = 2)
     let staleAd = makeAdvertisement(serviceName, privateKey = privateKey, seqNo = 0)
@@ -1456,7 +1456,7 @@ suite "Service Discovery Registrar - AdvertisementCache":
     let ads = AdvertisementCache.new()
     let serviceName = "service"
     let serviceId = serviceName.hashServiceId()
-    let privateKey = PrivateKey.random(rng()).get()
+    let privateKey = PrivateKey.random()
     let ad = makeAdvertisement(serviceName, privateKey = privateKey, seqNo = 10)
 
     ads.putAd(serviceId, ad, initMoment(1000))
@@ -1538,7 +1538,7 @@ suite "Service Discovery Registrar - AdvertisementCache":
   test "replace does not increase len at capacity":
     let ads = AdvertisementCache.new(2)
     let ad1 = makeAdvertisement(addrs = @[makeMultiAddress("10.0.0.1")])
-    let privateKey = PrivateKey.random(rng()).get()
+    let privateKey = PrivateKey.random()
     let serviceName = "s"
     let sid = serviceName.hashServiceId()
     let first = makeAdvertisement(serviceName, privateKey = privateKey, seqNo = 1)
@@ -1840,7 +1840,7 @@ suite "Service Discovery Registrar - acceptAdvertisement":
       setupServiceDiscoveryNode(discoConfig = ServiceDiscoveryConfig.new(fReturn = 3))
     let serviceName = "service"
     let serviceId = serviceName.hashServiceId()
-    let privateKey = PrivateKey.random(rng()).get()
+    let privateKey = PrivateKey.random()
     let now = Moment.now()
 
     let oldAd = makeAdvertisement(serviceName, privateKey = privateKey, seqNo = 1)
@@ -1858,7 +1858,7 @@ suite "Service Discovery Registrar - acceptAdvertisement":
       setupServiceDiscoveryNode(discoConfig = ServiceDiscoveryConfig.new(fReturn = 3))
     let serviceName = "service"
     let serviceId = serviceName.hashServiceId()
-    let privateKey = PrivateKey.random(rng()).get()
+    let privateKey = PrivateKey.random()
     let now = Moment.now()
 
     let newerAd = makeAdvertisement(serviceName, privateKey = privateKey, seqNo = 10)
@@ -1878,7 +1878,7 @@ suite "Service Discovery Registrar - acceptAdvertisement":
       setupServiceDiscoveryNode(discoConfig = ServiceDiscoveryConfig.new(fReturn = 3))
     let serviceName = "service"
     let serviceId = serviceName.hashServiceId()
-    let privateKey = PrivateKey.random(rng()).get()
+    let privateKey = PrivateKey.random()
     let relay = PeerId.random()
     let now = Moment.now()
 
@@ -1896,7 +1896,7 @@ suite "Service Discovery Registrar - acceptAdvertisement":
       setupServiceDiscoveryNode(discoConfig = ServiceDiscoveryConfig.new(fReturn = 3))
     let serviceName = "service"
     let serviceId = serviceName.hashServiceId()
-    let privateKey = PrivateKey.random(rng()).get()
+    let privateKey = PrivateKey.random()
     let relay = PeerId.random()
     let now = Moment.now()
 
@@ -1932,7 +1932,7 @@ suite "Service Discovery Registrar - acceptAdvertisement":
       setupServiceDiscoveryNode(discoConfig = ServiceDiscoveryConfig.new(fReturn = 3))
     let serviceName = "service"
     let serviceId = serviceName.hashServiceId()
-    let privateKey = PrivateKey.random(rng()).get()
+    let privateKey = PrivateKey.random()
     let now = Moment.now()
 
     let oldAd = makeAdvertisement(
@@ -1992,7 +1992,7 @@ suite "Service Discovery Registrar - connection IPs":
     let disco = setupServiceDiscoveryNode()
     let selfId = disco.switch.peerInfo.peerId
     let listenAddr = makeMultiAddress("127.0.0.1")
-    disco.switch.peerInfo.addrs = @[listenAddr]
+    disco.switch.publishTestAddresses(@[listenAddr])
     # Clear peerstore entry so self listen path is used.
     disco.switch.peerStore[AddressBook][selfId] = @[]
     check disco.advertiserIps(selfId) == @[parseIpAddress("127.0.0.1")]

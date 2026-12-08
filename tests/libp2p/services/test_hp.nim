@@ -125,6 +125,7 @@ suite "Hole Punching":
         forceDial = false,
         reuseConnection = true,
         dir = Direction.Out,
+        bypassBackoff = false,
     ): Future[void] {.async: (raises: [DialFailedError, CancelledError]).} =
       calls.add(addrs)
       forcedOrReused.add(forceDial or reuseConnection)
@@ -185,9 +186,11 @@ suite "Hole Punching":
       await hpservice.stop(privatePeerSwitch)
       await hpservice.start(privatePeerSwitch)
 
-    publicPeerSwitch.peerInfo.addrs.add(
-      [ma("/dns4/localhost/") & publicPeerSwitch.peerInfo.addrs[0][1].tryGet()]
+    publicPeerSwitch.addressManager.setAnnouncedAddrs(
+      publicPeerSwitch.peerInfo.addrs &
+        @[ma("/dns4/localhost/") & publicPeerSwitch.peerInfo.addrs[0][1].tryGet()]
     )
+    await publicPeerSwitch.refreshAddresses()
 
     await privatePeerSwitch.connect(switchRelay)
     await privatePeerSwitch.connect(peerSwitch) # for autonat
@@ -244,9 +247,11 @@ suite "Hole Punching":
       publicPeerSwitch.start(),
       peerSwitch.start(),
     )
-    publicPeerSwitch.peerInfo.addrs.add(
-      [ma("/dns4/localhost/") & publicPeerSwitch.peerInfo.addrs[0][1].tryGet()]
+    publicPeerSwitch.addressManager.setAnnouncedAddrs(
+      publicPeerSwitch.peerInfo.addrs &
+        @[ma("/dns4/localhost/") & publicPeerSwitch.peerInfo.addrs[0][1].tryGet()]
     )
+    await publicPeerSwitch.refreshAddresses()
 
     await privatePeerSwitch.connect(switchRelay)
     await privatePeerSwitch.connect(peerSwitch) # for autonat
@@ -363,6 +368,7 @@ suite "Hole Punching":
         forceDial = false,
         reuseConnection = true,
         dir = Direction.Out,
+        bypassBackoff = false,
     ): Future[void] {.async: (raises: [DialFailedError, CancelledError]).} =
       self.connectStub = nil # this stub should be called only once
       raise newException(DialFailedError, "error")

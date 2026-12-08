@@ -3,7 +3,7 @@
 
 {.used.}
 
-import std/[sequtils, strutils]
+import std/[sequtils, strutils, tables]
 import chronos
 import chronos/transports/osnet
 import ../../../libp2p/[switch, peerinfo, peerstore, utils/future]
@@ -77,6 +77,19 @@ template requireStarted(service, node: untyped) =
       checkpoint "mDNS startup failed: " & $started.error
     require started.isOk
 
+proc makeMdnsSwitch(addrs: seq[MultiAddress] = @[]): Switch =
+  let manager = AddressManager.new()
+  manager.setBoundAddrs(addrs)
+  let key = PrivateKey.random()
+  let snapshot = PeerInfo.newSignedPeerInfo(key, addrs).expect("create peer snapshot")
+  let localPeerInfo = LocalPeerInfo.new(key, snapshot).expect("create local peer info")
+  Switch(
+    localPeerInfo: localPeerInfo,
+    addressManager: manager,
+    peerStore: PeerStore.new(nil),
+    rng: rng(),
+  )
+
 suite "mDNS discovery":
   teardown:
     checkTrackers()
@@ -97,13 +110,85 @@ suite "mDNS discovery":
     check limits.acquire(false, now + MdnsResponseInterval)
     check limits.acquire(true, now + MdnsResponseInterval)
 
+  test "multicast response limits are independent per interface":
+    for ipv6 in [false, true]:
+      let
+        limits = newInterfaceLimits()
+        now = Moment.now()
+        first = limits.get(1)
+        second = limits.get(2)
+
+      check first[].acquire(ipv6, now)
+      check not limits.get(1)[].acquire(ipv6, now)
+      check second[].acquire(ipv6, now)
+      first[].finish(ipv6, true, now, MdnsResponseInterval)
+      second[].finish(ipv6, true, now, MdnsResponseInterval)
+      check not first[].acquire(ipv6, now)
+      check not second[].acquire(ipv6, now)
+      check first[].acquire(ipv6, now + MdnsResponseInterval)
+      check second[].acquire(ipv6, now + MdnsResponseInterval)
+
+  test "removed interface limits survive pending replies and retain the throttle":
+    for ipv6 in [false, true]:
+      let
+        limits = newInterfaceLimits()
+        now = Moment.now()
+        original = limits.get(1)
+      check original[].acquire(ipv6, now)
+      limits.prune([], now)
+      let refreshed = limits.get(1)
+      check refreshed == original
+      check not refreshed[].acquire(ipv6, now + MdnsResponseInterval)
+      original[].finish(ipv6, true, now, MdnsResponseInterval)
+      limits.prune([1'u32], now)
+      check limits.get(1) == original
+      check not limits.get(1)[].acquire(ipv6, now)
+      check limits.get(1)[].acquire(ipv6, now + MdnsResponseInterval)
+
+  test "removed interface limits are pruned once idle and cooldowns expire":
+    let
+      limits = newInterfaceLimits()
+      now = Moment.now()
+      old = limits.get(1)
+      retained = limits.get(2)
+    check old[].acquire(false, now)
+    check old[].acquire(true, now)
+    old[].finish(false, true, now, MdnsResponseInterval)
+    limits.prune([2'u32], now)
+    check limits.get(1) == old
+    old[].finish(true, false, now, MdnsResponseInterval)
+    limits.prune([2'u32], now)
+    check limits.get(1) == old
+    limits.prune([2'u32], now + MdnsResponseInterval)
+    let replacement = limits.get(1)
+    check replacement != old
+    check replacement[].acquire(false, now)
+    check limits.get(2) == retained
+
+  test "removed interface cooldowns survive refresh failures for either family":
+    for ipv6 in [false, true]:
+      let
+        limits = newInterfaceLimits()
+        now = Moment.now()
+        original = limits.get(1)
+      check original[].acquire(ipv6, now)
+      original[].finish(ipv6, true, now, MdnsResponseInterval)
+      limits.prune([], now)
+      limits.prune([], now + MdnsResponseInterval - 1.milliseconds)
+      let recovered = limits.get(1)
+      check recovered == original
+      check not recovered[].acquire(ipv6, now + MdnsResponseInterval - 1.milliseconds)
+      limits.prune([1'u32], now + MdnsResponseInterval)
+      check limits.get(1) == original
+      check recovered[].acquire(ipv6, now + MdnsResponseInterval)
+
   test "DNS-SD records round trip and group peer addresses":
     let
       service = MdnsService.new()
       id = PeerId.random()
       local = PeerId.random()
       addresses = @[ma(FixtureAddress), ma(PrivateQuic6Address)]
-      peer = PeerInfo(peerId: id, listenAddrs: addresses)
+      peer = PeerInfo(peerId: id, addrs: addresses)
       message = parseMessage(encodeMessage(service.announcement(peer, FixtureInstance)))
       found = service.peers(message, local)
     check:
@@ -126,11 +211,43 @@ suite "mDNS discovery":
 
   test "announcement matches fixed DNS-SD wire bytes":
     let
-      peer = PeerInfo(
-        peerId: PeerId.init(FixturePeerId).get(), listenAddrs: @[ma(FixtureAddress)]
-      )
+      peer =
+        PeerInfo(peerId: PeerId.init(FixturePeerId).get(), addrs: @[ma(FixtureAddress)])
       announcement = MdnsService.new().announcement(peer, FixtureInstance)
     check encodeMessage(announcement) == packet(AnnouncementHex)
+
+  test "rust-libp2p TXT name must match a live service PTR":
+    let
+      service = MdnsService.new()
+      id = PeerId.init(FixturePeerId).get()
+      local = PeerId.random()
+    var message = DnsMessage(
+      response: true,
+      answers: @[
+        DnsRecord(name: @ServiceLabels, kind: PTR, ttl: 120, target: @[FixtureInstance])
+      ],
+      additionals: @[
+        DnsRecord(
+          name: @[FixtureInstance.toUpperAscii()],
+          kind: TXT,
+          ttl: 120,
+          strings: @[DnsAddressPrefix & FixtureAddress & PeerIdSuffix & $id],
+        )
+      ],
+    )
+
+    check service.peers(parseMessage(encodeMessage(message)), local) ==
+      @[MdnsPeer(peerId: id, addrs: @[ma(FixtureAddress)])]
+    message.answers[0].target = @[PeerInstance]
+    check service.peers(message, local).len == 0
+    message.answers[0].target = @[FixtureInstance]
+    message.answers[0].ttl = 0
+    check service.peers(message, local).len == 0
+    message.answers[0].ttl = 120
+    message.answers[0].name = @["_other", "_udp", "local"]
+    check service.peers(message, local).len == 0
+    message.answers.setLen(0)
+    check service.peers(message, local).len == 0
 
   test "ignore unrelated services, queries, expired and invalid TXT entries":
     let
@@ -197,7 +314,7 @@ suite "mDNS discovery":
 
     # Wildcard binds expand to host interfaces before filtering.
     let concrete = rejected.filterIt(it != WildcardAddress) & accepted
-    let peer = PeerInfo(peerId: id, listenAddrs: concrete.mapIt(ma(it)))
+    let peer = PeerInfo(peerId: id, addrs: concrete.mapIt(ma(it)))
     let announcement = service.announcement(peer, PeerInstance)
     let txt = announcement.additionals.filterIt(it.kind == TXT)
     check:
@@ -208,7 +325,7 @@ suite "mDNS discovery":
       announcement.additionals.filterIt(it.kind == A or it.kind == AAAA).len ==
         accepted.len
 
-    peer.listenAddrs = @[ma(WildcardAddress), ma(Wildcard6Address)]
+    peer.addrs = @[ma(WildcardAddress), ma(Wildcard6Address)]
     let wildcard = service.announcement(peer, PeerInstance)
     for record in wildcard.additionals:
       check record.address notin [LoopbackIp4, LoopbackIp6]
@@ -226,7 +343,7 @@ suite "mDNS discovery":
 
     let
       service = MdnsService.new(networkInterfaceProvider = interfaces)
-      peer = PeerInfo(peerId: PeerId.random(), listenAddrs: @[ma(WildcardAddress)])
+      peer = PeerInfo(peerId: PeerId.random(), addrs: @[ma(WildcardAddress)])
       message = service.announcement(peer, PeerInstance)
     check service.peers(message, PeerId.random()) ==
       @[MdnsPeer(peerId: peer.peerId, addrs: @[ma(AnnouncementAddress)])]
@@ -234,18 +351,18 @@ suite "mDNS discovery":
   test "custom service names and case insensitive DNS names":
     let
       service = MdnsService.new(serviceName = "_example._udp")
-      peer = PeerInfo(peerId: PeerId.random(), listenAddrs: @[ma(PrivateAddress)])
+      peer = PeerInfo(peerId: PeerId.random(), addrs: @[ma(PrivateAddress)])
     var message = service.announcement(peer, PeerInstance)
     message.additionals[^1].name = @[PeerInstance, "_EXAMPLE", "_UDP", "LOCAL"]
     check service.peers(message, PeerId.random()) ==
-      @[MdnsPeer(peerId: peer.peerId, addrs: peer.listenAddrs)]
+      @[MdnsPeer(peerId: peer.peerId, addrs: peer.addrs)]
     check MdnsService.new().peers(message, PeerId.random()).len == 0
 
   test "filter browser transports and relay addresses":
     let
       service = MdnsService.new()
       peer = PeerInfo(
-        peerId: PeerId.random(), listenAddrs: @[ma(WebSocketAddress), ma(RelayAddress)]
+        peerId: PeerId.random(), addrs: @[ma(WebSocketAddress), ma(RelayAddress)]
       )
     check service.announcement(peer, PeerInstance).answers.len == 0
 
@@ -256,14 +373,14 @@ suite "mDNS discovery":
       bound = ma(FixtureTcpPrefix & $BoundPort)
       peer = PeerInfo(
         peerId: PeerId.random(),
-        listenAddrs: @[
+        addrs: @[
           ma(EphemeralWildcardAddress),
           ma(UnboundPrivate4Address),
           ma(UnboundQuic6Address),
         ],
       )
     check service.announcement(peer, PeerInstance).answers.len == 0
-    peer.listenAddrs.add(bound)
+    peer.addrs.add(bound)
     let message = service.announcement(peer, PeerInstance)
     let found = service.peers(message, PeerId.random())
     check:
@@ -286,8 +403,9 @@ suite "mDNS discovery":
       discard MdnsService.new(queryInterval = MdnsMaxQueryInterval + 1.milliseconds)
 
   test "record TTL covers two query intervals":
-    let peer = PeerInfo(peerId: PeerId.random(), listenAddrs: @[ma(PrivateAddress)])
+    let peer = PeerInfo(peerId: PeerId.random(), addrs: @[ma(PrivateAddress)])
     for (interval, ttl) in [
+      (10.seconds, 120'u32),
       (MdnsDefaultQueryInterval, 120'u32),
       (5.minutes, 600'u32),
       (5.minutes + 1.milliseconds, 602'u32),
@@ -304,11 +422,7 @@ suite "mDNS discovery":
   asyncTest "legacy query responses are cached and not rate limited":
     let
       address = ma(PrivateAddress)
-      local = Switch(
-        peerInfo: PeerInfo(peerId: PeerId.random(), listenAddrs: @[address]),
-        peerStore: PeerStore.new(nil),
-        rng: rng(),
-      )
+      local = makeMdnsSwitch(@[address])
       service = MdnsService.new()
       query =
         DnsMessage(id: 42, questions: @[DnsQuestion(name: @ServiceLabels, kind: PTR)])
@@ -328,7 +442,7 @@ suite "mDNS discovery":
       await sender.closeWait()
 
     requireStarted(service, local)
-    local.peerInfo.listenAddrs = @[ma(AlternatePrivateAddress)]
+    local.addressManager.setBoundAddrs(@[ma(AlternatePrivateAddress)])
     const sendCount = 5
     for i in 0 ..< sendCount:
       await sender.sendMulticast(query)
@@ -342,17 +456,14 @@ suite "mDNS discovery":
       service.peers(responses[0], PeerId.random()) ==
         @[MdnsPeer(peerId: local.peerInfo.peerId, addrs: @[address])]
 
-  asyncTest "multicast query responses are rate limited":
+  asyncTest "multicast query responses are rate limited independently per interface":
     let
-      local = Switch(
-        peerInfo: PeerInfo(peerId: PeerId.random(), listenAddrs: @[ma(PrivateAddress)]),
-        peerStore: PeerStore.new(nil),
-        rng: rng(),
-      )
+      local = makeMdnsSwitch(@[ma(PrivateAddress)])
       service = MdnsService.new()
       listener = MdnsNetwork.new()
       query = DnsMessage(questions: @[DnsQuestion(name: @ServiceLabels, kind: PTR)])
-    var responses = 0
+    var responses: Table[uint32, int]
+
     var unicastResponses = 0
     proc received(
         packet: seq[byte], context: MdnsReplyContext
@@ -363,7 +474,7 @@ suite "mDNS discovery":
             service.peers(message, PeerId.random()).anyIt(
               it.peerId == local.peerInfo.peerId
             ):
-          inc responses
+          responses.mgetOrPut(context.interfaceIndex, 0).inc
       except ValueError:
         raiseAssert "Unexpected error: " & getCurrentExceptionMsg()
 
@@ -377,7 +488,7 @@ suite "mDNS discovery":
         raiseAssert "Unexpected error: " & getCurrentExceptionMsg()
 
     # Bind explicitly so Chronos receives the unicast replies on this socket.
-    let sender = newMulticastSender(receivedUnicast)
+    let sender = newMdnsTestSender(receivedUnicast)
     defer:
       await sender.closeWait()
       await listener.close()
@@ -385,26 +496,40 @@ suite "mDNS discovery":
     requireStarted(service, local)
     let opened = await listener.open(received)
     require opened.isOk
-    # Let the initial announcement finish before counting query responses.
+
+    let configured = listener.ipv4InterfaceIndices()
+    if configured.len == 0 or not listener.ipv4IngressPinned():
+      checkpoint "No IPv4 multicast interface is configured or ingress cannot be pinned"
+      skip()
+      return
+
+    # Allow the initial multicast announcement to arrive before clearing the
+    # counters; network delivery is not bounded by an event-loop step.
     await sleepAsync(200.milliseconds)
-    responses = 0
+    responses.clear()
     for i in 0 ..< 5:
       check await listener.multicast(encodeMessage(query))
     checkUntilTimeout:
-      responses > 0
+      configured.allIt(it in responses)
     for i in 0 ..< 2:
       await sender.sendMulticast(query)
     checkUntilTimeout:
       unicastResponses >= 2
-    # Wait out MdnsResponseInterval so the rate limiter accepts the next query.
+    # A response sent on another interface on the same LAN can also arrive
+    # here, so each ingress may see one copy per sending interface.
+    # The actual response interval must elapse before the next query.
     await sleepAsync(MdnsResponseInterval)
-    check responses == 1
+    for index in configured:
+      check index in responses
+    for count in responses.values:
+      check count <= configured.len
+    let previousTotal = responses.values.toSeq.foldl(a + b, 0)
     check await listener.multicast(encodeMessage(query))
     checkUntilTimeout:
-      responses >= 2
+      responses.values.toSeq.foldl(a + b, 0) > previousTotal
 
   asyncTest "advertise after ephemeral transport addresses are bound":
-    requireMdnsMulticastRoute(ignoreDatagram)
+    requireMdnsMulticastRoute()
     proc interfaces(
         family: AddressFamily
     ): seq[InterfaceAddress] {.gcsafe, raises: [].} =
@@ -443,11 +568,7 @@ suite "mDNS discovery":
 
   asyncTest "start, receive a DNS-SD TXT response, stop and restart":
     let
-      local = Switch(
-        peerInfo: PeerInfo(peerId: PeerId.random()),
-        peerStore: PeerStore.new(nil),
-        rng: rng(),
-      )
+      local = makeMdnsSwitch()
       remoteId = PeerId.init(FixturePeerId).get()
       found = newFuture[MdnsPeer]()
       service = MdnsService.new(
@@ -482,11 +603,7 @@ suite "mDNS discovery":
 
   asyncTest "store discoveries without a callback":
     let
-      local = Switch(
-        peerInfo: PeerInfo(peerId: PeerId.random()),
-        peerStore: PeerStore.new(nil),
-        rng: rng(),
-      )
+      local = makeMdnsSwitch()
       remoteId = PeerId.init(FixturePeerId).get()
       service = MdnsService.new()
       sender = newMulticastSender()
@@ -500,11 +617,7 @@ suite "mDNS discovery":
 
   asyncTest "apply address policy and merge repeated discoveries":
     let
-      local = Switch(
-        peerInfo: PeerInfo(peerId: PeerId.random()),
-        peerStore: PeerStore.new(nil),
-        rng: rng(),
-      )
+      local = makeMdnsSwitch()
       remoteId = PeerId.init(FixturePeerId).get()
       sender = newMulticastSender()
       found = newAsyncEvent()
@@ -543,7 +656,7 @@ suite "mDNS discovery":
       known.add(ma(FixtureTcpPrefix & $port))
     book.extend(remoteId, known, AddressConfidence.High)
     expectedAddress = ma(FixtureTcpPrefix & $discoveryCount)
-    let mixed = PeerInfo(peerId: remoteId, listenAddrs: @[known[0], expectedAddress])
+    let mixed = PeerInfo(peerId: remoteId, addrs: @[known[0], expectedAddress])
     await sender.sendMulticast(service.announcement(mixed, FixtureInstance))
     await processed
     check book.entries(remoteId).len == discoveryCount
@@ -555,7 +668,7 @@ suite "mDNS discovery":
     for port in 1 .. discoveryCount + 2:
       expectedAddress = ma(FixtureTcpPrefix & $port)
       processed = Future[void].Raising([CancelledError]).init("test_mdns.processed")
-      let peer = PeerInfo(peerId: remoteId, listenAddrs: @[expectedAddress])
+      let peer = PeerInfo(peerId: remoteId, addrs: @[expectedAddress])
       await sender.sendMulticast(service.announcement(peer, FixtureInstance))
       await processed
     check local.peerStore[AddressBook].entries(remoteId).len == discoveryCount + 2
@@ -590,7 +703,7 @@ suite "mDNS discovery":
       checkUntilTimeout:
         started == i
 
-    let overflowPeer = PeerInfo(peerId: overflowId, listenAddrs: @[overflowAddress])
+    let overflowPeer = PeerInfo(peerId: overflowId, addrs: @[overflowAddress])
     let overflowPacket =
       encodeMessage(service.announcement(overflowPeer, FixtureInstance))
     await sender.sendMulticast(overflowPacket)
@@ -654,12 +767,8 @@ suite "mDNS discovery":
 
     var foundCount = 0
     let
-      local = Switch(
-        peerInfo: PeerInfo(peerId: PeerId.random()),
-        peerStore: PeerStore.new(nil),
-        rng: rng(),
-      )
-      remote = PeerInfo(peerId: PeerId.random(), listenAddrs: @[ma(PrivateIpv6Address)])
+      local = makeMdnsSwitch()
+      remote = PeerInfo(peerId: PeerId.random(), addrs: @[ma(PrivateIpv6Address)])
       found = newFuture[MdnsPeer]()
       service = MdnsService.new(
         proc(switch: Switch, peer: MdnsPeer) {.async: (raises: [CancelledError]).} =
@@ -685,26 +794,18 @@ suite "mDNS discovery":
           skip()
           return
       raise e
-    check (await found) == MdnsPeer(peerId: remote.peerId, addrs: remote.listenAddrs)
+    check (await found) == MdnsPeer(peerId: remote.peerId, addrs: remote.addrs)
     # Observe a full response interval for a duplicate peer notification;
     # an event-loop step alone cannot rule out later network delivery.
     await sleepAsync(MdnsResponseInterval)
     check foundCount == 1
 
   asyncTest "two services discover each other over multicast":
-    requireMdnsMulticastRoute(ignoreDatagram)
+    requireMdnsMulticastRoute()
     let
       address = ma(PrivateAddress)
-      first = Switch(
-        peerInfo: PeerInfo(peerId: PeerId.random(), listenAddrs: @[address]),
-        peerStore: PeerStore.new(nil),
-        rng: rng(),
-      )
-      second = Switch(
-        peerInfo: PeerInfo(peerId: PeerId.random(), listenAddrs: @[address]),
-        peerStore: PeerStore.new(nil),
-        rng: rng(),
-      )
+      first = makeMdnsSwitch(@[address])
+      second = makeMdnsSwitch(@[address])
       firstFound = newFuture[void]()
       secondFound = newFuture[void]()
       firstService = MdnsService.new(

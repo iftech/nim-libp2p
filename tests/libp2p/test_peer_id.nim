@@ -278,13 +278,20 @@ suite "Peer testing suite":
       not MultiHash.validate(padded)
       PeerId.init(padded).isErr()
 
-  test "Test PeerId.random() proc":
-    var randomPeer1 = PeerId.random(rng())
-    check:
-      randomPeer1.isOk()
-      randomPeer1.get().validate()
+  test "Test PeerId.random(rng) proc":
+    # Exercise the public RNG-taking API, not the test helpers.
+    let randomPeer1 = PeerId.random(rng()) #nolint
+    require randomPeer1.isOk()
+    check randomPeer1.get().validate()
 
-    # generate a random peer with a new random seed
-    var randomPeer2 = PeerId.random(rng())
+    let randomPeer2 = PeerId.random(rng()) #nolint
+    require randomPeer2.isOk()
+    check randomPeer2.get().validate()
+
+  test "PeerId with a multihash code that does not fit in a 32-bit int is rejected":
+    # code 2^32, identity in the low 32 bits
+    let data = @[byte 0x80, 0x80, 0x80, 0x80, 0x10, 0x01, 0x41]
+    var pid: PeerId
     check:
-      randomPeer2.isErr() != true
+      not pid.init(data)
+      PeerId.init(data).isErr()

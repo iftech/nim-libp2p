@@ -3,7 +3,7 @@
 
 {.used.}
 
-import std/tables
+import std/[tables, importutils]
 import chronos, stew/byteutils, protobuf_serialization
 import
   ../../../libp2p/[
@@ -15,13 +15,16 @@ import
     peerinfo,
     crypto/crypto,
     protocols/protocol,
+    muxers/yamux/yamux,
+    muxers/mplex/mplex,
     protocols/secure/noise,
     protocols/secure/plaintext,
     protocols/secure/secure,
   ]
-import ../../tools/[unittest, crypto, futures, multiaddress, switch_builder]
+import
+  ../../tools/[bufferstream, unittest, crypto, futures, multiaddress, switch_builder]
 
-const TestCodec = "/test/proto/1.0.0"
+const TestCodec = ProtoCodec("/test/proto/1.0.0")
 
 type TestProto = ref object of LPProtocol
 
@@ -29,7 +32,7 @@ type TestProto = ref object of LPProtocol
 
 proc new(T: typedesc[TestProto]): T =
   let p = T()
-  proc handle(stream: Stream, proto: string) {.async: (raises: [CancelledError]).} =
+  proc handle(stream: Stream, proto: ProtoCodec) {.async: (raises: [CancelledError]).} =
     try:
       let msg = string.fromBytes(await stream.readLp(1024))
       check "Hello!" == msg
@@ -51,8 +54,96 @@ proc makeSwitch(ma: MultiAddress, outgoing: bool, plaintext: bool = false): Swit
     if plaintext:
       @[Secure(PlainText.new())]
     else:
-      @[Secure(Noise.new(rng(), switch.peerInfo.privateKey, outgoing = outgoing))]
+      @[Secure(Noise.new(rng(), switch.localPeerInfo.privateKey, outgoing = outgoing))]
   switch
+
+proc sentOneCompleteHandshakeFrame(data: openArray[byte]): bool =
+  if data.len < 2:
+    return false
+  let frameLen = (int(data[0]) shl 8) or int(data[1])
+  data.len == 2 + frameLen
+
+proc rejectedHandshake(
+    wrongPeerId = false, invalidSignature = false, truncatedPayloadLen = -1
+): Future[tuple[rejected: bool, sentOneFrame: bool]] {.async.} =
+  const MessageBPrefixLen = 32 + 32 + 16 # e, encrypted s
+
+  var
+    clientWrites: seq[byte]
+    serverWritePart = 0
+    clientConn, serverConn: TestBufferStream
+
+  clientConn = TestBufferStream.new(
+    proc(
+        data: sink seq[byte]
+    ): Future[void] {.async: (raises: [CancelledError, LPStreamError]).} =
+      clientWrites.add(data)
+      await serverConn.pushData(move(data))
+  )
+  serverConn = TestBufferStream.new(
+    proc(
+        data: sink seq[byte]
+    ): Future[void] {.async: (raises: [CancelledError, LPStreamError]).} =
+      if truncatedPayloadLen < 0:
+        await clientConn.pushData(move(data))
+      else:
+        # Depends on sendHSMessage writing header, e, encrypted s, and payload separately.
+        case serverWritePart
+        of 0:
+          let frameLen = MessageBPrefixLen + truncatedPayloadLen
+          await clientConn.pushData(@[byte(frameLen shr 8), byte(frameLen)])
+        of 1, 2:
+          await clientConn.pushData(move(data))
+        of 3:
+          if truncatedPayloadLen > 0:
+            await clientConn.pushData(data[0 ..< truncatedPayloadLen])
+        else:
+          raiseAssert "Unexpected responder handshake write"
+      inc serverWritePart
+  )
+  clientConn.dir = Direction.Out
+  serverConn.dir = Direction.In
+
+  let
+    serverKey = PrivateKey.random()
+    serverInfo = PeerInfo.new(serverKey, @[])
+    expectedKey = PrivateKey.random()
+    clientKey = PrivateKey.random()
+    serverNoise = Noise.new(rng(), serverKey, outgoing = false)
+    clientNoise = Noise.new(rng(), clientKey, outgoing = true)
+    expectedPeerId =
+      if wrongPeerId:
+        PeerInfo.new(expectedKey, @[]).peerId
+      else:
+        serverInfo.peerId
+
+  if invalidSignature:
+    privateAccess(Noise)
+    # Sign with a different key while advertising the original identity key.
+    serverNoise.localPrivateKey = expectedKey
+
+  let serverHandshake = serverNoise.secure(serverConn, Opt.none(PeerId))
+  var rejected = false
+  try:
+    try:
+      let secured = await clientNoise.secure(clientConn, Opt.some(expectedPeerId))
+      await secured.close()
+    except NoiseDecryptTagError:
+      rejected = truncatedPayloadLen >= 0
+    except NoiseHandshakeError as exc:
+      rejected =
+        if invalidSignature:
+          exc.msg == "Noise handshake signature verify failed."
+        else:
+          wrongPeerId
+  finally:
+    await serverHandshake.cancelAndWait()
+    if serverHandshake.completed():
+      let secured = await serverHandshake
+      await secured.close()
+    await clientConn.close()
+    await serverConn.close()
+  (rejected, sentOneCompleteHandshakeFrame(clientWrites))
 
 suite "Noise":
   teardown:
@@ -62,17 +153,37 @@ suite "Noise":
 
   test "stream muxers use the registered Noise extension field":
     let
-      muxer = "/yamux/1.0.0"
+      muxer = YamuxCodec
       encoded = Protobuf.encode(NoiseExtensionsMsg(streamMuxers: @[muxer]))
-      expected = @[0x12'u8, 0x0C'u8] & muxer.toBytes()
+      expected = @[0x12'u8, 0x0C'u8] & ($muxer).toBytes()
 
     check encoded == expected
     check Protobuf.decode(expected, NoiseExtensionsMsg).streamMuxers == @[muxer]
 
+  asyncTest "initiator authenticates responder before sending message C":
+    let res = await rejectedHandshake(wrongPeerId = true)
+    check res.rejected
+    check res.sentOneFrame
+
+  asyncTest "initiator verifies responder signature before sending message C":
+    let res = await rejectedHandshake(invalidSignature = true)
+    check res.rejected
+    check res.sentOneFrame
+
+  asyncTest "initiator rejects empty responder payload before message C":
+    let res = await rejectedHandshake(truncatedPayloadLen = 0)
+    check res.rejected
+    check res.sentOneFrame
+
+  asyncTest "initiator rejects responder payload with invalid 16-byte tag":
+    let res = await rejectedHandshake(truncatedPayloadLen = 16)
+    check res.rejected
+    check res.sentOneFrame
+
   asyncTest "e2e: handle write + noise":
     let
       server = @[maddr]
-      serverPrivKey = PrivateKey.random(ECDSA, rng()).get()
+      serverPrivKey = PrivateKey.random()
       serverInfo = PeerInfo.new(serverPrivKey, server)
       serverNoise = Noise.new(rng(), serverPrivKey, outgoing = false)
 
@@ -91,7 +202,7 @@ suite "Noise":
     let
       acceptFut = acceptHandler()
       transport2: TcpTransport = TcpTransport.new(upgrade = Upgrade())
-      clientPrivKey = PrivateKey.random(ECDSA, rng()).get()
+      clientPrivKey = PrivateKey.random()
       clientNoise = Noise.new(rng(), clientPrivKey, outgoing = true)
       conn = await transport2.dial(transport1.addrs[0])
 
@@ -111,7 +222,7 @@ suite "Noise":
   asyncTest "e2e: handle write + noise (wrong prologue)":
     let
       server = @[maddr]
-      serverPrivKey = PrivateKey.random(ECDSA, rng()).get()
+      serverPrivKey = PrivateKey.random()
       serverNoise = Noise.new(rng(), serverPrivKey, outgoing = false)
 
     let transport1: TcpTransport = TcpTransport.new(upgrade = Upgrade())
@@ -128,7 +239,7 @@ suite "Noise":
     let
       handlerWait = acceptHandler()
       transport2: TcpTransport = TcpTransport.new(upgrade = Upgrade())
-      clientPrivKey = PrivateKey.random(ECDSA, rng()).get()
+      clientPrivKey = PrivateKey.random()
       clientNoise = Noise.new(
         rng(), clientPrivKey, outgoing = true, commonPrologue = @[1'u8, 2'u8, 3'u8]
       )
@@ -146,7 +257,7 @@ suite "Noise":
   asyncTest "e2e: handle read + noise":
     let
       server = @[maddr]
-      serverPrivKey = PrivateKey.random(ECDSA, rng()).get()
+      serverPrivKey = PrivateKey.random()
       serverInfo = PeerInfo.new(serverPrivKey, server)
       serverNoise = Noise.new(rng(), serverPrivKey, outgoing = false)
 
@@ -167,7 +278,7 @@ suite "Noise":
     let
       acceptFut = acceptHandler()
       transport2: TcpTransport = TcpTransport.new(upgrade = Upgrade())
-      clientPrivKey = PrivateKey.random(ECDSA, rng()).get()
+      clientPrivKey = PrivateKey.random()
       clientNoise = Noise.new(rng(), clientPrivKey, outgoing = true)
       conn = await transport2.dial(transport1.addrs[0])
     let sconn = await clientNoise.secure(conn, Opt.some(serverInfo.peerId))
@@ -182,7 +293,7 @@ suite "Noise":
   asyncTest "e2e: handle read + noise fragmented":
     let
       server = @[maddr]
-      serverPrivKey = PrivateKey.random(ECDSA, rng()).get()
+      serverPrivKey = PrivateKey.random()
       serverInfo = PeerInfo.new(serverPrivKey, server)
       serverNoise = Noise.new(rng(), serverPrivKey, outgoing = false)
       readTask = newFuture[void]()
@@ -206,7 +317,7 @@ suite "Noise":
     let
       acceptFut = acceptHandler()
       transport2: TcpTransport = TcpTransport.new(upgrade = Upgrade())
-      clientPrivKey = PrivateKey.random(ECDSA, rng()).get()
+      clientPrivKey = PrivateKey.random()
       clientNoise = Noise.new(rng(), clientPrivKey, outgoing = true)
       conn = await transport2.dial(transport1.addrs[0])
     let sconn = await clientNoise.secure(conn, Opt.some(serverInfo.peerId))
@@ -264,8 +375,8 @@ suite "Noise":
     let
       initiatorMuxer = switch2.connManager.getConnections()[switch1.peerInfo.peerId][0]
       responderMuxer = switch1.connManager.getConnections()[switch2.peerInfo.peerId][0]
-    check SecureConn(initiatorMuxer.connection).earlyMuxer == "/yamux/1.0.0"
-    check SecureConn(responderMuxer.connection).earlyMuxer == "/yamux/1.0.0"
+    check SecureConn(initiatorMuxer.connection).earlyMuxer == YamuxCodec
+    check SecureConn(responderMuxer.connection).earlyMuxer == YamuxCodec
 
     await allFuturesRaising(switch1.stop(), switch2.stop())
 
@@ -285,7 +396,7 @@ suite "Noise":
     check "Hello!" == msg
     await conn.close()
     let muxer = switch2.connManager.getConnections()[switch1.peerInfo.peerId][0]
-    check SecureConn(muxer.connection).earlyMuxer == "/mplex/6.7.0"
+    check SecureConn(muxer.connection).earlyMuxer == MplexCodec
 
     await allFuturesRaising(switch1.stop(), switch2.stop())
 
@@ -307,8 +418,8 @@ suite "Noise":
     let
       initiatorMuxer = switch2.connManager.getConnections()[switch1.peerInfo.peerId][0]
       responderMuxer = switch1.connManager.getConnections()[switch2.peerInfo.peerId][0]
-    check SecureConn(initiatorMuxer.connection).earlyMuxer.len == 0
-    check SecureConn(responderMuxer.connection).earlyMuxer.len == 0
+    check not SecureConn(initiatorMuxer.connection).earlyMuxer.isSet
+    check not SecureConn(responderMuxer.connection).earlyMuxer.isSet
 
     await allFuturesRaising(switch1.stop(), switch2.stop())
 

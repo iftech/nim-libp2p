@@ -44,8 +44,9 @@ proc republishAddresses(
 
 proc republishOnAddressChange(disco: ServiceDiscovery): PeerInfoObserver =
   ## Without this, a moved address stays stale in the DHT for a `bucketRefreshTime`.
-  proc(p: PeerInfo) {.gcsafe, raises: [].} =
-    disco.addressRepublish = disco.republishAddresses(disco.addressRepublish)
+  proc(p: PeerInfo, kind: PeerInfoChangeKind) {.gcsafe, raises: [].} =
+    if kind == PeerInfoChangeKind.AddressesChanged:
+      disco.addressRepublish = disco.republishAddresses(disco.addressRepublish)
 
 proc maintainRegistrar(disco: ServiceDiscovery) {.async: (raises: [CancelledError]).} =
   heartbeat "prune expired advertisements",
@@ -77,7 +78,7 @@ proc new*(
     config: KadDHTConfig = KadDHTConfig.new(),
     rng: Rng,
     client: bool = false,
-    codec: string = ExtendedServiceDiscoveryCodec,
+    codec: ProtoCodec = ExtendedServiceDiscoveryCodec,
     services: seq[ServiceInfo] = @[],
     discoConfig: ServiceDiscoveryConfig = ServiceDiscoveryConfig.new(),
     xprPublishing: bool = true,
@@ -120,7 +121,7 @@ proc new*(
     disco.serviceBootstrapFuts.del(serviceId)
 
   disco.handler = proc(
-      stream: Stream, proto: string
+      stream: Stream, proto: ProtoCodec
   ) {.async: (raises: [CancelledError]).} =
     if disco.stopping or not disco.started or not disco.isServer:
       trace "Refusing inbound query while not serving", stream
@@ -182,7 +183,7 @@ method start*(disco: ServiceDiscovery) {.async: (raises: [CancelledError]).} =
   reportBackgroundFailure(disco.xprPublishLoop, "service discovery XPR publishing")
 
   disco.addressObserver = disco.republishOnAddressChange()
-  disco.switch.peerInfo.addObserver(disco.addressObserver)
+  disco.switch.localPeerInfo.addObserver(disco.addressObserver)
 
   disco.pruneExpiredAdsLoop = disco.maintainRegistrar()
   disco.refreshServiceTablesLoop = disco.maintainServiceTables()
@@ -201,7 +202,7 @@ method stop*(disco: ServiceDiscovery) {.async: (raises: []).} =
 
   # every loop that schedules advertiser tasks stops before the drain below
   if not disco.addressObserver.isNil():
-    disco.switch.peerInfo.removeObserver(disco.addressObserver)
+    disco.switch.localPeerInfo.removeObserver(disco.addressObserver)
     disco.addressObserver = nil
 
   if not disco.addressRepublish.isNil():
@@ -233,6 +234,8 @@ method stop*(disco: ServiceDiscovery) {.async: (raises: []).} =
   if not disco.localRegistrationLoop.isNil:
     await disco.localRegistrationLoop.cancelAndWait()
     disco.localRegistrationLoop = nil
+
+  await noCancel allFutures(move disco.cleanups)
 
   await procCall stop(KadDHT(disco))
 

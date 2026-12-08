@@ -21,7 +21,7 @@ import
   ../nameresolving/nameresolver,
   ../nameresolving/dnsresolver,
   ../switch,
-  ../peerinfo,
+  ../local_peer_info,
   ../transports/transport,
   ../transports/tcptransport,
   ../transports/tls/certificate,
@@ -96,7 +96,7 @@ type AutotlsService* = ref object of Service
   running*: AsyncEvent
   config*: AutotlsConfig
   managerFut: Future[void]
-  peerInfo: PeerInfo
+  localPeerInfo: LocalPeerInfo
   rng*: Rng
   publicIpWarnings: LogRateLimit
   storage*: AutotlsStorage
@@ -234,7 +234,7 @@ proc isRunning*(self: AutotlsService): bool =
 proc newStorageKey(self: AutotlsService): LPResult[AutotlsStorageKey] =
   ok(
     AutotlsStorageKey(
-      peerLabel: ?encodePeerId(self.peerInfo.peerId),
+      peerLabel: ?encodePeerId(self.localPeerInfo.peerId),
       acmeDirectoryURL: self.config.acmeDirectoryURL,
       domainSuffix: self.config.domainSuffix,
     )
@@ -373,7 +373,7 @@ proc publishChallenge(
   # validation: it either registers the challenge or raises on failure
   let dnsSet =
     try:
-      await self.broker.sendChallenge(self.peerInfo, addrs, keyAuth)
+      await self.broker.sendChallenge(self.localPeerInfo, addrs, keyAuth)
       await checkDNSRecords(
         self.config.nameResolver,
         self.config.ipAddress.get(),
@@ -439,12 +439,17 @@ proc boundAddrs(switch: Switch): seq[MultiAddress] =
       boundAddrs &= transport.addrs
   return boundAddrs
 
+proc checkIssuanceShutdown(switch: Switch) {.raises: [CancelledError].} =
+  if switch.isStopping() or switch.addressManager.shuttingDown:
+    raise newException(CancelledError, "AutoTLS certificate issuance stopped")
+
 proc brokerAddrs(
     self: AutotlsService, switch: Switch
 ): Future[seq[MultiAddress]] {.async: (raises: [CancelledError]).} =
   ## Wait for a TCP listener to bind, then use its concrete addresses instead
-  ## of Switch.peerInfo.listenAddrs, which is populated only after every
+  ## of the final manager bound addresses, which are populated only after every
   ## transport has started.
+  switch.checkIssuanceShutdown()
   let tcpTransports = switch.transports.filterIt(it of TcpTransport)
   if tcpTransports.len == 0:
     return @[]
@@ -460,6 +465,7 @@ proc brokerAddrs(
       false
 
     while true:
+      switch.checkIssuanceShutdown()
       var started: seq[Transport]
       for transport in tcpTransports:
         if transport.running:
@@ -471,11 +477,20 @@ proc brokerAddrs(
         # them withdraw mappings and candidates belonging to other transports.
         let boundAddrs = switch.boundAddrs()
         if boundAddrs.len > 0:
-          let addrs = await self.peerInfo.expandAddrs(boundAddrs)
+          switch.addressManager.setBoundAddrs(boundAddrs)
+          let resolution = await switch.addressManager.resolve()
+          switch.checkIssuanceShutdown()
+          if resolution.stale:
+            # Inputs changed mid-resolution (e.g. Switch's background refresh
+            # committed a newer revision). Back off so the competing resolver
+            # can finish instead of immediately re-acquiring the lock.
+            await sleepAsync(pollInterval)
+            continue
+          let addrs = resolution.addrs
           # Explicit announcements are an operator-selected broker payload and
           # historically were forwarded as a whole, even when they include a
           # non-TCP address.
-          if self.peerInfo.announcedAddrs.len > 0 and addrs.len > 0:
+          if switch.addressManager.announcedAddrs.len > 0 and addrs.len > 0:
             return addrs
           let tcpAddrs = addrs.filterIt(isTcpAddress(it))
           if tcpAddrs.len > 0:
@@ -513,6 +528,7 @@ proc brokerAddrs(
   try:
     return await discoverAddrsFut.wait(self.config.initialAddrTimeout)
   except AsyncTimeoutError:
+    switch.checkIssuanceShutdown()
     warn "TCP address discovery timed out",
       timeout = self.config.initialAddrTimeout,
       hint =
@@ -525,9 +541,10 @@ proc issueCertificate(
     self: AutotlsService, switch: Switch
 ): Future[Result[void, LPResultError]] {.async: (raises: [CancelledError]).} =
   trace "Issuing certificate"
+  switch.checkIssuanceShutdown()
 
-  if self.peerInfo.isNil():
-    return err("Cannot issue new certificate: peerInfo not set")
+  if self.localPeerInfo.isNil():
+    return err("Cannot issue new certificate: localPeerInfo not set")
 
   if self.config.ipAddress.isNone():
     let ip = getPublicIPAddress().valueOr:
@@ -541,11 +558,12 @@ proc issueCertificate(
     self.config.ipAddress = Opt.some(ip)
 
   let addrs = await self.brokerAddrs(switch)
+  switch.checkIssuanceShutdown()
   if addrs.len == 0:
     return
       err("No dialable TCP address available before the address discovery deadline")
 
-  let peerLabel = ?encodePeerId(self.peerInfo.peerId)
+  let peerLabel = ?encodePeerId(self.localPeerInfo.peerId)
   let baseDomain = api.Domain(peerLabel & "." & self.config.domainSuffix)
 
   let certKeyPair = RsaPrivateKey.random(self.rng).valueOr:
@@ -583,16 +601,19 @@ proc tryIssueCertificate(
   for attempt in 0 .. self.config.issueRetries:
     if attempt > 0:
       await sleepAsync(self.config.issueRetryTime)
+    switch.checkIssuanceShutdown()
     attempts.inc()
     let issued = await self.issueCertificate(switch)
     if issued.isOk():
       outcome = "issued"
       return
+    switch.checkIssuanceShutdown()
 
     outcome = "failed"
     lastError = issued.error
     trace "Certificate issuance failed", err = lastError, attempt = attempt + 1
 
+  switch.checkIssuanceShutdown()
   error "Failed to issue certificate",
     err = lastError,
     operation,
@@ -615,7 +636,7 @@ method start*(
     self: AutotlsService, switch: Switch
 ) {.async: (raises: [CancelledError, LPError]).} =
   self.running.fire()
-  self.peerInfo = switch.peerInfo
+  self.localPeerInfo = switch.localPeerInfo
 
   let restored = await self.restoreState()
   if restored.isErr:

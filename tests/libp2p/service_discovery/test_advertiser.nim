@@ -15,7 +15,7 @@ import
     protocols/service_discovery/advertiser,
     stream/connection,
   ]
-import ../../tools/[fault_stream, lifecycle, multiaddress, protobuf, unittest]
+import ../../tools/[crypto, fault_stream, lifecycle, multiaddress, protobuf, unittest]
 import ./utils
 
 proc holdUntil(gate: AsyncEvent) {.async: (raises: [CancelledError]).} =
@@ -44,9 +44,9 @@ suite "Advertiser - republish on address change":
     disco.addressRepublish = held
     let loopBefore = disco.xprPublishLoop
 
-    disco.switch.peerInfo.notifyObservers()
+    disco.switch.publishTestAddresses(@[makeMultiAddress("10.0.0.2")])
     let first = disco.addressRepublish
-    disco.switch.peerInfo.notifyObservers()
+    disco.switch.publishTestAddresses(@[makeMultiAddress("10.0.0.3")])
     let second = disco.addressRepublish
 
     check:
@@ -71,7 +71,7 @@ suite "Advertiser - republish on address change":
 
     let gate = newAsyncEvent()
     disco.addressRepublish = holdUntil(gate)
-    disco.switch.peerInfo.notifyObservers()
+    disco.switch.publishTestAddresses(@[makeMultiAddress("10.0.0.2")])
     let pending = disco.addressRepublish
 
     let stopping = disco.stop()
@@ -88,7 +88,7 @@ suite "Advertiser - republish on address change":
       disco.addressObserver.isNil()
       disco.advertiser.providedAdverts.len == 0
 
-    disco.switch.peerInfo.notifyObservers()
+    disco.switch.publishTestAddresses(@[makeMultiAddress("10.0.0.3")])
     check disco.addressRepublish.isNil()
 
 suite "Advertiser - addProvidedService":
@@ -119,7 +119,7 @@ suite "Advertiser - addProvidedService":
       ad.data.peerId == disco.switch.peerInfo.peerId
       ad.advertisesService(serviceId)
 
-    disco.switch.peerInfo.addrs = @[makeMultiAddress("10.0.0.2")]
+    disco.switch.publishTestAddresses(@[makeMultiAddress("10.0.0.2")])
     check disco.record().get().encode() != cached
     check disco.advertiser.providedAdverts[serviceId].bytes == cached
 
@@ -131,7 +131,7 @@ suite "Advertiser - addProvidedService":
     check disco.addProvidedService(service).isOk()
 
     let moved = makeMultiAddress("10.0.0.2")
-    disco.switch.peerInfo.addrs = @[moved]
+    disco.switch.publishTestAddresses(@[moved])
     await disco.republishProvidedAdverts()
 
     let ad =
@@ -148,7 +148,7 @@ suite "Advertiser - addProvidedService":
 
     check disco.addProvidedService(service, Opt.some(advert)).isOk()
 
-    disco.switch.peerInfo.addrs = @[makeMultiAddress("10.0.0.2")]
+    disco.switch.publishTestAddresses(@[makeMultiAddress("10.0.0.2")])
     await disco.republishProvidedAdverts()
 
     check disco.advertiser.providedAdverts[serviceId].bytes == advert
@@ -225,13 +225,13 @@ suite "Advertiser - addProvidedService":
     var addrs: seq[MultiAddress]
     for _ in 1 .. 200: # enough that the record no longer fits MaxXPRSize
       addrs.add(makeMultiAddress("10.0.0.1"))
-    disco.switch.peerInfo.addrs = addrs
+    disco.switch.publishTestAddresses(addrs)
     check disco.record().isErr()
 
     check disco.addProvidedService(service).isErr()
     check not disco.rtManager.hasService(serviceId)
 
-    disco.switch.peerInfo.addrs = @[makeMultiAddress("10.0.0.1")]
+    disco.switch.publishTestAddresses(@[makeMultiAddress("10.0.0.1")])
     check disco.addProvidedService(service).isOk()
 
   test "multiple distinct services each get their own routing table":
@@ -374,7 +374,7 @@ suite "Advertiser - caller-supplied advertisement":
     check disco.advertiser.providedAdverts[service.id.hashServiceId()].bytes == advert
 
   test "an advertisement signed with this node's key replaces the own XPR":
-    let key = PrivateKey.random(rng()).get()
+    let key = PrivateKey.random()
     let disco = setupServiceDiscoveryNode(privateKey = Opt.some(key))
     let service = makeServiceInfo()
     let advert = makeAdvertisement(service.id, key).encode()
@@ -592,7 +592,7 @@ suite "Advertiser - record creation":
 
     for _ in 1 .. 10_000:
       addrs.add(baseAddr)
-      discoBig.switch.peerInfo.addrs = addrs
+      discoBig.switch.publishTestAddresses(addrs)
       let rec = discoBig.record()
       if rec.isErr():
         foundOversized = true
@@ -617,7 +617,7 @@ suite "Advertiser - record creation":
     let disco = setupServiceDiscoveryNode(
       services = @[makeServiceInfo("service")], kadConfig = policyConf
     )
-    disco.switch.peerInfo.addrs = mixed
+    disco.switch.publishTestAddresses(mixed)
 
     let rec = disco.record()
     check rec.isOk()
@@ -628,7 +628,7 @@ suite "Advertiser - record creation":
 
     # default policy (no filtering) keeps all addresses
     let discoDef = setupServiceDiscoveryNode(services = @[makeServiceInfo("service")])
-    discoDef.switch.peerInfo.addrs = mixed
+    discoDef.switch.publishTestAddresses(mixed)
     let recDef = discoDef.record()
     check recDef.isOk()
     check recDef.get().data.addresses.len == 2
@@ -636,8 +636,9 @@ suite "Advertiser - record creation":
   test "record creation drops an undialable address by default":
     let disco = setupServiceDiscoveryNode(services = @[makeServiceInfo("service")])
     let routable = makeMultiAddress("10.0.0.1")
-    disco.switch.peerInfo.addrs =
+    disco.switch.publishTestAddresses(
       @[ma("/ip4/0.0.0.0/tcp/60000"), ma("/ip4/127.0.0.1/tcp/0"), routable]
+    )
 
     let rec = disco.record()
     check rec.isOk()
@@ -649,10 +650,10 @@ suite "Advertiser - record creation":
   test "record creation fails while nothing dialable is announced":
     let disco = setupServiceDiscoveryNode(services = @[makeServiceInfo("service")])
 
-    disco.switch.peerInfo.addrs = @[ma("/ip4/0.0.0.0/tcp/60000")]
+    disco.switch.publishTestAddresses(@[ma("/ip4/0.0.0.0/tcp/60000")])
     check disco.record().isErr()
 
-    disco.switch.peerInfo.addrs = @[]
+    disco.switch.publishTestAddresses(@[])
     check disco.record().isErr()
 
   test "record creation keeps an undialable address for a local test network":
@@ -660,7 +661,7 @@ suite "Advertiser - record creation":
     disco.switch.peerStore.allowUndialableAddrs = true
 
     let wildcard = ma("/ip4/0.0.0.0/tcp/60000")
-    disco.switch.peerInfo.addrs = @[wildcard]
+    disco.switch.publishTestAddresses(@[wildcard])
 
     let rec = disco.record()
     check rec.isOk()

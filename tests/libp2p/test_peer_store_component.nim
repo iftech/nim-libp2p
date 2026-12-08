@@ -97,8 +97,8 @@ suite "PeerStore Address TTL - Component":
     # The listener announces an extra address.
     # Its IdentifyPusher pushes the updated PeerInfo to the dialer at Medium.
     let extra = ma("/ip4/127.0.0.1/tcp/4099")
-    listener.peerInfo.listenAddrs.add(extra)
-    await listener.peerInfo.update()
+    listener.addressManager.setBoundAddrs(listener.addressManager.boundAddrs & @[extra])
+    await listener.refreshAddresses()
 
     # The extra address is stored at Medium.
     # The already dialed address stays High.

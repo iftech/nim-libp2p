@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # Copyright (c) Status Research & Development GmbH
 
+import ../../protocodec
 import std/[math, sequtils, sets, tables, hashes, net]
 import chronicles, chronos, results, stew/byteutils
 import nimcrypto/sha2
@@ -20,7 +21,11 @@ export types
 const
   DefaultSelfSPRRereshTime* = 10.minutes
 
-  ExtendedServiceDiscoveryCodec* = "/logos/service-discovery/1.0.0"
+  ExtendedServiceDiscoveryCodec* = ProtoCodec("/logos/service-discovery/1.0.0")
+    ## Protocol id of extended service discovery.
+
+  StreamRetireTimeout* = 5.seconds
+    ## How long a finished client stream waits for the remote's EOF before a reset.
 
   Default_K_register* = 3
   Default_K_lookup* = 5
@@ -157,6 +162,7 @@ type
     addressRepublish*: Future[void]
     addressObserver*: PeerInfoObserver
     dialFailures*: Table[PeerId, ProbeFailure]
+    cleanups*: seq[Future[void]] ## Client streams being retired: `stop` waits for them.
 
 proc new*(
     T: typedesc[ServiceDiscoveryConfig],
@@ -320,7 +326,7 @@ proc record*(disco: ServiceDiscovery): LPResult[SignedExtendedPeerRecord] =
     services = disco.services.toSeq(),
   )
 
-  SignedExtendedPeerRecord.build(peerInfo.privateKey, peerRecord)
+  SignedExtendedPeerRecord.build(disco.switch.localPeerInfo.privateKey, peerRecord)
 
 proc toPeerInfos*(peers: seq[Peer]): seq[PeerInfo] =
   var peerInfos: seq[PeerInfo]

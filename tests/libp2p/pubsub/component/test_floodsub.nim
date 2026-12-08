@@ -327,7 +327,7 @@ suite "FloodSub Component", timeout = 120.seconds:
     waitSubscribeStar(nodes, topic)
 
     # Fires when bigNode re-opens its send stream to smallNode.
-    let smallPeer = bigNode.peers[smallNode.peerInfo.peerId]
+    let smallPeer = bigNode.peers[smallNode.switch.peerInfo.peerId]
     let reopened = newAsyncEvent()
     let onEvent = smallPeer.onEvent
     smallPeer.onEvent = proc(
@@ -488,6 +488,8 @@ suite "FloodSub Component", timeout = 120.seconds:
       node = generateNodes(1).toFloodSub()[0]
       peer = node.addRateLimitedPeer(TokenBucket.new(budget, 1.hours))
 
+    # a message on a topic without subscription is dropped before its id is computed
+    node.subscribe(topic, voidTopicHandler)
     node.msgIdProvider = failingMsgIdProvider
 
     let msg = Message.init(peer.peerId, "bar".toBytes(), topic, Opt.some(1'u64))
@@ -503,6 +505,7 @@ suite "FloodSub Component", timeout = 120.seconds:
       node = generateNodes(1).toFloodSub()[0]
       peer = node.addRateLimitedPeer(TokenBucket.new(1, 1.millis))
 
+    node.subscribe(topic, voidTopicHandler)
     node.msgIdProvider = failingMsgIdProvider
     node.disconnectPeerAboveRateLimit = true
 

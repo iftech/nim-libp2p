@@ -24,6 +24,7 @@ proc isProvided(kad: KadDHT, key: Key): bool =
   let provided = ProvidedKey.fromBytes(key.toBytes()).valueOr:
     return false
   kad.store.hasProvided(provided).valueOr:
+    kad_store_errors.inc(labelValues = ["hasProvided"])
     debug "Failed to read provided key", key, err = error
     false
 
@@ -282,26 +283,29 @@ proc addProvider*(kad: KadDHT, cid: Cid) {.async: (raises: [CancelledError]), gc
 
 proc startProviding*(kad: KadDHT, c: Cid) {.async: (raises: [CancelledError]).} =
   let provided = ProvidedKey.init(c).valueOr:
-    debug "Invalid cid, skipping advertisement", cid = c, err = error
+    debug "Invalid cid, skipping advertisement", cid = c.shortLog(), err = error
     return
   let stored = kad.store.addProvided(provided).valueOr:
-    debug "Failed to store provided key", cid = c, err = error
+    kad_store_errors.inc(labelValues = ["addProvided"])
+    debug "Failed to store provided key", cid = c.shortLog(), err = error
     false
   if not stored:
-    debug "Provided key not recorded, skipping advertisement", cid = c
+    debug "Provided key not recorded, skipping advertisement", cid = c.shortLog()
     return
 
   await kad.addProvider(provided.toKey())
 
 proc stopProviding*(kad: KadDHT, c: Cid) {.raises: [].} =
   let provided = ProvidedKey.init(c).valueOr:
-    debug "Invalid cid, nothing to stop providing", cid = c, err = error
+    debug "Invalid cid, nothing to stop providing", cid = c.shortLog(), err = error
     return
   kad.store.delProvided(provided).isOkOr:
-    debug "Failed to delete provided key", cid = c, err = error
+    kad_store_errors.inc(labelValues = ["delProvided"])
+    debug "Failed to delete provided key", cid = c.shortLog(), err = error
 
 proc listProvidedKeys(kad: KadDHT): seq[Key] =
   let provided = kad.store.listProvided(Opt.none(ProvidedKey), high(int)).valueOr:
+    kad_store_errors.inc(labelValues = ["listProvided"])
     debug "Failed to list provided keys", err = error
     return @[]
   var keys = newSeqOfCap[Key](provided.len)
@@ -396,7 +400,6 @@ proc sendAddProviderResponse(
 
 func capAddrs(peer: Peer): Peer =
   var capped = peer
-  capped.addrs = peer.addrs.filterIt(it.bytes().len <= MaxProviderAddrLen)
   if capped.addrs.len > MaxProviderAddrs:
     capped.addrs.setLen(MaxProviderAddrs)
   capped
@@ -430,11 +433,14 @@ method handleAddProvider*(
   let now = UnixTimestamp.now()
   var atCap = false
   for peer in validPeers:
+    let expiresAt = UnixTimestamp.after(kad.config.providerExpirationInterval)
     let stored = StoredProvider(
       provider: peer,
-      expiresAt: UnixTimestamp.after(kad.config.providerExpirationInterval),
+      expiresAt: expiresAt,
+      addrsExpireAt: min(expiresAt, UnixTimestamp.after(kad.config.providerAddrTTL)),
     )
     let outcome = kad.store.addProvider(msgKey, stored, now, maxPerKey).valueOr:
+      kad_store_errors.inc(labelValues = ["addProvider"])
       debug "Failed to store provider record", key = msgKey, err = error
       atCap = true
       continue
@@ -491,6 +497,8 @@ proc getProviders*(
       if PeerId.init(idraw).isErr:
         trace "Invalid peer id received", peerId = provider.id
         continue
+      if provider.addrs.len > 0:
+        allProviders.excl(provider)
       allProviders.incl(provider)
 
   let enoughProviders = proc(state: LookupState): bool {.gcsafe.} =
@@ -500,6 +508,13 @@ proc getProviders*(
 
   return allProviders
 
+func servedProvider(p: StoredProvider, now: UnixTimestamp): Peer =
+  var peer = p.provider
+  let addrsExpireAt = if p.addrsExpireAt == 0: p.expiresAt else: p.addrsExpireAt
+  if addrsExpireAt <= now:
+    peer.addrs = @[]
+  peer
+
 method handleGetProviders*(
     kad: KadDHT, stream: Stream, msg: Message
 ) {.base, async: (raises: [CancelledError]).} =
@@ -508,10 +523,12 @@ method handleGetProviders*(
       reason = "missingKey", messageType = "getProviders", stream
     return
 
-  let stored = kad.store.getProviders(msgKey, UnixTimestamp.now(), high(int)).valueOr:
+  let now = UnixTimestamp.now()
+  let stored = kad.store.getProviders(msgKey, now, high(int)).valueOr:
+    kad_store_errors.inc(labelValues = ["getProviders"])
     debug "Failed to read provider records", key = msgKey, err = error
     @[]
-  var providers = stored.mapIt(it.provider).toHashSet()
+  var providers = stored.mapIt(it.servedProvider(now)).toHashSet()
 
   # check if we are providing the key as well
   if kad.isProvided(msgKey):

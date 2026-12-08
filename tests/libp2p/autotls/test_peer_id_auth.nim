@@ -6,10 +6,20 @@
 
 import chronos, chronos/apps/http/httpclient, uri, base64, times
 import
-  ../../../libp2p/
-    [stream/connection, upgrademngrs/upgrade, peeridauth/client, wire, crypto/crypto]
+  ../../../libp2p/[
+    stream/connection,
+    upgrademngrs/upgrade,
+    peeridauth/client,
+    wire,
+    crypto/crypto,
+    local_peer_info,
+  ]
 import ../../tools/[unittest, crypto]
 import ../../stubs/peer_id_auth_client_stub
+
+proc makeLocalPeerInfo(key: PrivateKey): LocalPeerInfo =
+  let snapshot = PeerInfo.newSignedPeerInfo(key).expect("create peer snapshot")
+  LocalPeerInfo.new(key, snapshot).expect("create local peer info")
 
 suite "PeerID Auth Client":
   const ExampleURL = "https://example.com/some/uri"
@@ -27,12 +37,7 @@ suite "PeerID Auth Client":
       )
       .get()
 
-  # RSA generation dominates the runtime of every test here, so one key for all.
-  let peerInfo =
-    try:
-      PeerInfo.new(PrivateKey.random(PKScheme.RSA, rng()).get())
-    except LPError as exc:
-      raiseAssert "could not build the client PeerInfo: " & exc.msg
+  let localPeerInfo = makeLocalPeerInfo(PrivateKey.random())
 
   var client {.threadvar.}: PeerIDAuthClientStub
 
@@ -53,7 +58,7 @@ suite "PeerID Auth Client":
         "\""
     )
     await client.requestAuthorization(
-      peerInfo,
+      localPeerInfo,
       parseUri(ExampleURL),
       "some-challenge-client",
       "some-challenge-server",
@@ -88,15 +93,15 @@ suite "PeerID Auth Client":
     let uri = parseUri(ExampleURL)
     let serverPubkey = specServerKey.getPublicKey().get()
     let authorizationResponse = await client.requestAuthorization(
-      peerInfo, uri, "some-challenge-client", "some-challenge-server", serverPubkey,
-      "some-opaque", "some-payload",
+      localPeerInfo, uri, "some-challenge-client", "some-challenge-server",
+      serverPubkey, "some-opaque", "some-payload",
     )
     check authorizationResponse.bearer == bearer
     check authorizationResponse.sig == sig
 
   asyncTest "client signature matches the peer-id-auth spec vector":
     discard await client.requestAuthorization(
-      PeerInfo.new(specClientKey),
+      makeLocalPeerInfo(specClientKey),
       parseUri(ExampleURL),
       "ERERERERERERERERERERERERERERERERERERERERERE=",
       "MzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMz",
@@ -111,8 +116,8 @@ suite "PeerID Auth Client":
 
   asyncTest "each handshake draws a fresh challenge-server":
     let uri = parseUri(ExampleURL)
-    discard await client.send(uri, peerInfo, "somepayload")
-    discard await client.send(uri, peerInfo, "somepayload")
+    discard await client.send(uri, localPeerInfo, "somepayload")
+    discard await client.send(uri, localPeerInfo, "somepayload")
 
     check client.authField(0, "challenge-server") !=
       client.authField(1, "challenge-server")
@@ -121,7 +126,7 @@ suite "PeerID Auth Client":
     client.challengeServer = Opt.some("someotherchallenge")
 
     expect PeerIDAuthError:
-      discard await client.send(parseUri(ExampleURL), peerInfo, "somepayload")
+      discard await client.send(parseUri(ExampleURL), localPeerInfo, "somepayload")
 
   asyncTest "bearer expiry is parsed in UTC":
     let expires =
@@ -175,7 +180,7 @@ suite "PeerID Auth Client":
     let expired = BearerToken(token: "somebearer", expires: Opt.some(now() - 1.hours))
 
     let sent = await client.trySend(
-      parseUri(ExampleURL), peerInfo, "somepayload", Opt.some(expired)
+      parseUri(ExampleURL), localPeerInfo, "somepayload", Opt.some(expired)
     )
 
     check sent.isOfError(BearerExpiredCause)
@@ -193,7 +198,7 @@ suite "PeerID Auth Client":
       PeerIDAuthPrefix & " other-sig=\"wrong\", sig=\"right\", bearer=\"somebearer\""
     )
     let response = await client.requestAuthorization(
-      peerInfo,
+      localPeerInfo,
       parseUri(ExampleURL),
       "challenge",
       "challenge",

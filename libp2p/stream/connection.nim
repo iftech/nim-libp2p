@@ -6,9 +6,9 @@
 import std/[hashes, oids, strformat]
 import results
 import chronicles, chronos, metrics
-import lpstream, ../multiaddress, ../peerinfo, ../errors
+import lpstream, ../multiaddress, ../peerinfo, ../errors, ../protocodec
 
-export lpstream, peerinfo, errors, results
+export lpstream, peerinfo, errors, results, protocodec
 
 logScope:
   topics = "libp2p connection"
@@ -28,7 +28,7 @@ type
     peerId*: PeerId
     observedAddr*: Opt[MultiAddress]
     localAddr*: Opt[MultiAddress]
-    protocol*: string # protocol used by the connection, used as metrics tag
+    protocol*: ProtoCodec # protocol used by the connection, used as metrics tag
     transportDir*: Direction # underlying transport (usually socket) direction
     openedAt*: Moment # initialization time of this layer; unwrap for transport age
     when defined(libp2p_agents_metrics):
@@ -148,12 +148,13 @@ method getWrapped*(s: Connection): Connection {.base, gcsafe.} =
 
 proc getUnderlying*(s: Connection): Connection =
   ## Returns the innermost connection, stopping at a nil or self wrapper.
-  result = s
-  while result != nil:
-    let wrapped = result.getWrapped()
-    if wrapped == nil or wrapped == result:
+  var conn = s
+  while conn != nil:
+    let wrapped = conn.getWrapped()
+    if wrapped == nil or wrapped == conn:
       break
-    result = wrapped
+    conn = wrapped
+  conn
 
 when defined(libp2p_agents_metrics):
   proc setShortAgent*(s: Connection, shortAgent: string) =

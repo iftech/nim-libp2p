@@ -5,6 +5,7 @@
 
 {.push raises: [], gcsafe.}
 
+import ../protocodec
 import std/[sequtils, tables, sets, hashes]
 import chronos, chronicles
 import ./protocol, ./waggle/[messages, shard, state]
@@ -22,7 +23,7 @@ logScope:
   topics = "libp2p waggle"
 
 const
-  WaggleCodec* = "/waggle/1.0"
+  WaggleCodec* = ProtoCodec("/waggle/1.0") ## Protocol id of Waggle.
   WaggleInvalidDataCause* = "Invalid Waggle data"
 
 type
@@ -295,7 +296,7 @@ proc new*(
     maxStreams: config.maxStreams,
     maxStreamsPerPeer: config.maxStreamsPerPeer,
   )
-  proc handle(stream: Stream, proto: string) {.async: (raises: [CancelledError]).} =
+  proc handle(stream: Stream, proto: ProtoCodec) {.async: (raises: [CancelledError]).} =
     var session: TopicSession
     try:
       session = p.admit(stream, receiving = false).valueOr:
@@ -743,6 +744,7 @@ proc subscribe*(p: Waggle, topicId: TopicId): Result[SubscriptionAttempt, string
   let added = topicId notin p.topics
   if added and p.topics.len >= p.maxTopics:
     return err("Waggle topic subscription limit reached")
+  ?p.state.reserveTopic(topicId)
   p.topics.incl(topicId)
   let links = p.links
   var attempt = SubscriptionAttempt(added: added)
@@ -845,4 +847,6 @@ method stop*(p: Waggle) {.async: (raises: []).} =
   let tasks = move p.tasks
   await tasks.cancelAndWait()
   p.state = WaggleState.new(p.maxCachedObjects, p.maxTopics, p.objectLifetime)
+  for topic in p.topics:
+    p.state.reserveTopic(topic).expect("registered topics fit within maxTopics")
   await procCall LPProtocol(p).stop()

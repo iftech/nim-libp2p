@@ -9,7 +9,7 @@ import chronos/apps/http/httpcommon
 import
   ../crypto/crypto,
   ../multiaddress,
-  ../peerinfo,
+  ../local_peer_info,
   ../peeridauth/client,
   ./acme/client,
   ./utils
@@ -44,7 +44,7 @@ proc new*(
 
 proc sendChallenge*(
     self: AutotlsBroker,
-    peerInfo: PeerInfo,
+    localPeerInfo: LocalPeerInfo,
     addrs: seq[MultiAddress],
     keyAuth: KeyAuthorization,
 ): Future[void] {.async: (raises: [AutoTLSError, PeerIDAuthError, CancelledError]).} =
@@ -68,7 +68,7 @@ proc sendChallenge*(
 
   trace "Sending challenge to AutoTLS broker", registrationURL = $self.registrationURL
   var (bearer, response) = await self.peerIdAuthClient.send(
-    self.registrationURL, peerInfo, payload, self.bearer
+    self.registrationURL, localPeerInfo, payload, self.bearer
   )
 
   # If broker returns 401, it is a signal that bearer is no loger accepted.
@@ -80,7 +80,7 @@ proc sendChallenge*(
     # Do not retry a 401 from that fresh handshake.
     self.bearer = Opt.none(BearerToken)
     (bearer, response) =
-      await self.peerIdAuthClient.send(self.registrationURL, peerInfo, payload)
+      await self.peerIdAuthClient.send(self.registrationURL, localPeerInfo, payload)
 
   # remember the latest bearer in case the broker rotated it
   self.bearer =
