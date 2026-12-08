@@ -4,13 +4,13 @@
 import lint
 import lint/checks
 
-import tools/chronicles_linter
-import tools/log_payload_linter
-import tools/check_until_timeout_linter
-import tools/completed_cancel_linter
-import tools/peer_id_random_linter
-import tools/todo_linter
-import tools/code_style_linter
+import tools/linters/chronicles_linter
+import tools/linters/log_payload_linter
+import tools/linters/check_until_timeout_linter
+import tools/linters/completed_cancel_linter
+import tools/linters/peer_id_random_linter
+import tools/linters/todo_linter
+import tools/linters/code_style_linter
 
 runLint:
   sources = ["."]
