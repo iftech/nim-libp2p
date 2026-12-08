@@ -1159,6 +1159,12 @@ proc send*(
 func maxControlSize*(p: PubSubPeer): int =
   min(MaxControlBytesPerRpc, p.maxMessageSize)
 
+proc wireSize(msg: RPCMsg, anonymize: bool): int {.raises: [].} =
+  if anonymize and msg.messages.len > 0:
+    msg.anonymize(true).encodedSize()
+  else:
+    msg.encodedSize()
+
 proc sendResponse*(
     p: PubSubPeer,
     msg: RPCMsg,
@@ -1170,18 +1176,9 @@ proc sendResponse*(
   ## Bounds subscriptions and control to the outbound control budget, then
   ## batches messages to `maxMessageSize`. Indivisible oversized entries are
   ## dropped. Splitting precedes routing to either legacy or topic streams.
-  template wireSize(toSizeMsg: RPCMsg): int =
-    if anonymize and toSizeMsg.messages.len > 0:
-      toSizeMsg.anonymize(true).encodedSize()
-    else:
-      toSizeMsg.encodedSize()
-
-  var msgSize = -1
   if msg.control.isSome or msg.subscriptions.len > 0:
-    msgSize = wireSize(msg)
     let limit = p.maxControlSize()
-    # The whole RPC fitting proves its control fits, without a second traversal.
-    if msgSize > limit and msg.controlSize() > limit:
+    if msg.controlSize() > limit:
       for part in msg.splitControl(limit):
         p.sendResponse(part, anonymize, priority, useCustomStream, relayedSaltedId)
       return
@@ -1195,8 +1192,7 @@ proc sendResponse*(
       peerId = p.peerId, messageType = "rpc", messageSize = encoded.len
     p.trackSend(p.sendEncoded(move(encoded), priority, useCustomStream, saltedId))
 
-  if msgSize < 0:
-    msgSize = wireSize(msg)
+  let msgSize = wireSize(msg, anonymize)
   if msgSize <= p.maxMessageSize:
     # A cancel drops the whole RPC, so tag it only when it carries that one message.
     let saltedId =
@@ -1219,13 +1215,13 @@ proc sendResponse*(
   # first batch only, so they are neither lost nor duplicated.
   var batch = msg
   batch.messages.setLen(0)
-  let firstBatchSize = wireSize(batch)
+  let firstBatchSize = wireSize(batch, anonymize)
   var isFirstBatch = true
 
   for m in msg.messages:
     batch.messages.add(m)
 
-    if wireSize(batch) <= p.maxMessageSize:
+    if wireSize(batch, anonymize) <= p.maxMessageSize:
       continue
 
     # The last message caused an overflow, send the batch without it.
@@ -1245,7 +1241,7 @@ proc sendResponse*(
     isFirstBatch = false
     batch.messages.add(m)
 
-    let messageSize = wireSize(batch)
+    let messageSize = wireSize(batch, anonymize)
     if messageSize > p.maxMessageSize:
       # The message alone exceeds `maxMessageSize`.
       discard batch.messages.pop()

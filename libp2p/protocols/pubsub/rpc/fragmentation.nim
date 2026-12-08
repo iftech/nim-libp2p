@@ -6,6 +6,9 @@
 import chronicles, protobuf_serialization, protobuf_serialization/codec
 import ./messages
 
+logScope:
+  topics = "libp2p pubsub"
+
 const MaxControlBytesPerRpc* = 128 * 1024
   ## Outbound subscription and control budget, including protobuf framing.
   ## Matches the control limit used by Lighthouse and Grandine.
