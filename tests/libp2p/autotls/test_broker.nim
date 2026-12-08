@@ -13,7 +13,7 @@ import
     crypto/crypto,
     multiaddress,
     peeridauth/client,
-    peerinfo,
+    local_peer_info,
   ]
 import ../../tools/[unittest, crypto, multiaddress]
 import ../../stubs/peer_id_auth_client_stub
@@ -26,7 +26,7 @@ suite "AutoTLS broker":
 
   var client {.threadvar.}: PeerIDAuthClientStub
   var broker {.threadvar.}: AutotlsBroker
-  var peerInfo {.threadvar.}: PeerInfo
+  var localPeerInfo {.threadvar.}: LocalPeerInfo
   var addrs {.threadvar.}: seq[MultiAddress]
 
   asyncTeardown:
@@ -36,24 +36,26 @@ suite "AutoTLS broker":
   asyncSetup:
     client = PeerIDAuthClientStub.new()
     broker = AutotlsBroker.new(rng(), parseUri(RegistrationURL), client)
-    peerInfo = PeerInfo.new(PrivateKey.random(PKScheme.Ed25519, rng()).get())
+    let key = PrivateKey.random()
+    let snapshot = PeerInfo.newSignedPeerInfo(key).expect("create peer snapshot")
+    localPeerInfo = LocalPeerInfo.new(key, snapshot).expect("create local peer info")
     addrs = Addresses.mapIt(ma(it))
 
   asyncTest "an empty address set is refused before the broker is contacted":
     expect(AutoTLSError):
-      await broker.sendChallenge(peerInfo, @[], KeyAuth)
+      await broker.sendChallenge(localPeerInfo, @[], KeyAuth)
 
     check client.requestedUris.len == 0
 
   asyncTest "the payload carries the key authorization and every address in order":
-    await broker.sendChallenge(peerInfo, addrs, KeyAuth)
+    await broker.sendChallenge(localPeerInfo, addrs, KeyAuth)
 
     check:
       client.payloads.len == 1
       parseJson(client.payloads[0]) == %*{"value": KeyAuth, "addresses": Addresses}
 
   asyncTest "the challenge is sent to the registration URL as given":
-    await broker.sendChallenge(peerInfo, addrs, KeyAuth)
+    await broker.sendChallenge(localPeerInfo, addrs, KeyAuth)
 
     check client.requestedUris.mapIt($it) == @[RegistrationURL, RegistrationURL]
 
@@ -62,13 +64,13 @@ suite "AutoTLS broker":
     client.body = "peer not authorized".toBytes()
 
     expect(AutoTLSError):
-      await broker.sendChallenge(peerInfo, addrs, KeyAuth)
+      await broker.sendChallenge(localPeerInfo, addrs, KeyAuth)
 
   asyncTest "a live bearer authenticates the next registration without a handshake":
     client.expires = Opt.some(now() + initDuration(hours = 1))
 
-    await broker.sendChallenge(peerInfo, addrs, KeyAuth)
-    await broker.sendChallenge(peerInfo, addrs, KeyAuth)
+    await broker.sendChallenge(localPeerInfo, addrs, KeyAuth)
+    await broker.sendChallenge(localPeerInfo, addrs, KeyAuth)
 
     check:
       client.requestedUris.len == 3
@@ -78,8 +80,8 @@ suite "AutoTLS broker":
   asyncTest "an expired bearer is dropped and the handshake runs again":
     client.expires = Opt.some(now() - initDuration(hours = 1))
 
-    await broker.sendChallenge(peerInfo, addrs, KeyAuth)
-    await broker.sendChallenge(peerInfo, addrs, KeyAuth)
+    await broker.sendChallenge(localPeerInfo, addrs, KeyAuth)
+    await broker.sendChallenge(localPeerInfo, addrs, KeyAuth)
 
     check:
       client.requestedUris.len == 4
@@ -87,8 +89,8 @@ suite "AutoTLS broker":
       client.authHeaders[1].startsWith(PeerIDAuthPrefix & " public-key=")
 
   asyncTest "a bearer without an expiry is reused, not dropped":
-    await broker.sendChallenge(peerInfo, addrs, KeyAuth)
-    await broker.sendChallenge(peerInfo, addrs, KeyAuth)
+    await broker.sendChallenge(localPeerInfo, addrs, KeyAuth)
+    await broker.sendChallenge(localPeerInfo, addrs, KeyAuth)
 
     check:
       client.requestedUris.len == 3
@@ -100,8 +102,8 @@ suite "AutoTLS broker":
     # the retried request after the mutual-auth handshake.
     client.statuses = @[200, 401, 200]
 
-    await broker.sendChallenge(peerInfo, addrs, KeyAuth)
-    await broker.sendChallenge(peerInfo, addrs, KeyAuth)
+    await broker.sendChallenge(localPeerInfo, addrs, KeyAuth)
+    await broker.sendChallenge(localPeerInfo, addrs, KeyAuth)
 
     check:
       client.requestedUris.len == 5
@@ -113,9 +115,9 @@ suite "AutoTLS broker":
     client.status = 500
 
     expect AutoTLSError:
-      await broker.sendChallenge(peerInfo, addrs, KeyAuth)
+      await broker.sendChallenge(localPeerInfo, addrs, KeyAuth)
     expect AutoTLSError:
-      await broker.sendChallenge(peerInfo, addrs, KeyAuth)
+      await broker.sendChallenge(localPeerInfo, addrs, KeyAuth)
 
     check client.authHeaders[1] == PeerIDAuthPrefix & " bearer=\"" & client.token & "\""
 
@@ -123,9 +125,9 @@ suite "AutoTLS broker":
     client.status = 401
 
     expect AutoTLSError:
-      await broker.sendChallenge(peerInfo, addrs, KeyAuth)
+      await broker.sendChallenge(localPeerInfo, addrs, KeyAuth)
     expect AutoTLSError:
-      await broker.sendChallenge(peerInfo, addrs, KeyAuth)
+      await broker.sendChallenge(localPeerInfo, addrs, KeyAuth)
 
     check:
       client.requestedUris.len == 4

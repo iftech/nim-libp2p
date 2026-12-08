@@ -90,7 +90,7 @@ proc newNoiseMplexUpgrade(): MuxedUpgrade =
   proc newMuxer(conn: RawConn): Muxer =
     Mplex.new(conn)
 
-  let key = PrivateKey.random(ECDSA, rng()).get()
+  let key = PrivateKey.random()
   MuxedUpgrade.new(
     @[MuxerProvider.new(newMuxer, MplexCodec)],
     [Secure(Noise.new(rng(), key))],
@@ -104,8 +104,9 @@ proc stallUpgrade(
   case stage
   of SecurityHandshake:
     # Reads the first Noise frame header and never replies, so the dialer waits for handshake message 2.
-    check (await MultistreamSelect.tryHandle(remote, @[NoiseCodec])).get("") ==
-      NoiseCodec
+    check (await MultistreamSelect.tryHandle(remote, @[NoiseCodec])).get(
+      UnsetProtoCodec
+    ) == NoiseCodec
     var frameLen: array[2, byte]
     await remote.readExactly(addr frameLen[0], frameLen.len)
     remote

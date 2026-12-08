@@ -44,7 +44,7 @@ suite "Service Discovery Component - Lookup Get Ads":
     let serviceName = "cached-service"
     let serviceId = serviceName.hashServiceId()
     let adBytes = makeAdvertisement(
-        serviceName, advertiserNode.switch.peerInfo.privateKey
+        serviceName, advertiserNode.switch.localPeerInfo.privateKey
       )
       .encode()
       .get()
@@ -74,7 +74,7 @@ suite "Service Discovery Component - Lookup Get Ads":
 
     let serviceId = serviceName.hashServiceId()
     let adBytes = makeAdvertisement(
-        serviceName, advertiserNode.switch.peerInfo.privateKey
+        serviceName, advertiserNode.switch.localPeerInfo.privateKey
       )
       .encode()
       .get()
@@ -173,7 +173,7 @@ suite "Service Discovery Component - Lookup Get Ads":
     queriedFirst.registrar.seedAds(serviceId, firstBucketAds)
 
     # The other should never be queried, so should not appear in the result.
-    let otherKey = randomKey()
+    let otherKey = PrivateKey.random()
     let otherAd = makeAdvertisement(serviceName, privateKey = otherKey)
     let otherPeerId = PeerId.init(otherKey).get()
     queriedSecond.registrar.seedAd(serviceId, otherAd)
@@ -216,7 +216,7 @@ suite "Service Discovery Component - Lookup Get Ads":
     await connect(discovererNode, queriedFirst)
     await connect(discovererNode, queriedSecond)
 
-    let firstBucketKey = randomKey()
+    let firstBucketKey = PrivateKey.random()
     let firstBucketAd = makeAdvertisement(serviceName, privateKey = firstBucketKey)
     let secondBucketAd = makeAdvertisement(serviceName)
     queriedFirst.registrar.seedAd(serviceId, firstBucketAd)
@@ -298,7 +298,7 @@ suite "Service Discovery Component - Lookup Get Ads":
     let discovererNode = setupServiceDiscoveryNode()
     let serviceName = "junk-service"
     let adBytes = makeAdvertisement(
-        serviceName, discovererNode.switch.peerInfo.privateKey
+        serviceName, discovererNode.switch.localPeerInfo.privateKey
       )
       .encode()
       .get()

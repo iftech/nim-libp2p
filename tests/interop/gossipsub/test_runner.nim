@@ -282,11 +282,11 @@ suite "GossipSub Interop - Script runner - Component":
       await sender.switch.stop()
 
     await sender.switch.connect(
-      receiver.node.peerInfo.peerId, @[receiver.node.getAddr()]
+      receiver.node.switch.peerInfo.peerId, @[receiver.node.getAddr()]
     )
 
     checkUntilTimeout:
-      receiver.node.peerInfo.peerId in sender.peers
+      receiver.node.switch.peerInfo.peerId in sender.peers
 
     const topic = "foobar"
     await receiver.executeInstruction(
@@ -297,7 +297,7 @@ suite "GossipSub Interop - Script runner - Component":
     data[0 ..< sizeof(uint64)] = toBytesBE(123'u64)
 
     let duplicateRpc = RPCMsg.withMessages(Message(topic: topic, data: data))
-    let peer = sender.peers[receiver.node.peerInfo.peerId]
+    let peer = sender.peers[receiver.node.switch.peerInfo.peerId]
 
     sender.broadcast(@[peer], duplicateRpc, MessagePriority.High)
     sender.broadcast(@[peer], duplicateRpc, MessagePriority.High)

@@ -19,7 +19,7 @@ import ../../tools/[unittest, crypto]
 suite "AutoTLS stored state validation":
   let accountKey = RsaPrivateKey.random(rng()).get()
   let accountBytes = accountKey.getBytes().get()
-  let keyPair = KeyPair.random(PKScheme.RSA, rng()).get()
+  let keyPair = KeyPair.random()
   let pem = generateX509(keyPair, encodingFormat = EncodingFormat.PEM)
   let certificate = string.fromBytes(pem.certificate)
   let privateKey = string.fromBytes(pem.privateKey)

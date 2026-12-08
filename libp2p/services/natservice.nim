@@ -585,8 +585,7 @@ method start*(
 proc stopPortMapping(
     self: NATService, switch: Switch
 ) {.async: (raises: [CancelledError]).} =
-  ## Deliberately never call peerInfo.update() during shutdown: user-set
-  ## announcedAddrs must survive and observers must not broadcast mid-teardown.
+  ## Release mappings even while Switch suppresses address publication.
   self.config.portMapping.ifValue(pm):
     case pm.mode
     of ExplicitIp:

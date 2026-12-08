@@ -337,7 +337,7 @@ suite "Mplex":
 
       let push = pushes()
       await chann.reset()
-      check await allFutures(push).withTimeout(100.millis)
+      await allFutures(push)
       await conn.close()
 
     asyncTest "reset should complete both read and push":
@@ -348,7 +348,7 @@ suite "Mplex":
       var data = newSeq[byte](1)
       let futs = [chann.readExactly(addr data[0], 1), chann.pushData(@[0'u8])]
       await chann.reset()
-      check await allFutures(futs).withTimeout(100.millis)
+      await allFutures(futs)
       await conn.close()
 
     asyncTest "reset should complete both read and pushes":
@@ -372,7 +372,7 @@ suite "Mplex":
         await chann.pushData(@[0'u8])
 
       await chann.reset()
-      check await allFutures(read, pushes()).withTimeout(100.millis)
+      await allFutures(read, pushes())
       await conn.close()
 
     asyncTest "reset should complete both read and push with cancel":
@@ -385,7 +385,7 @@ suite "Mplex":
       rfut.cancelSoon()
       let xfut = chann.reset()
 
-      check await allFutures(rfut, xfut).withTimeout(100.millis)
+      await allFutures(rfut, xfut)
       await conn.close()
 
     asyncTest "should complete both read and push after reset":
@@ -402,7 +402,7 @@ suite "Mplex":
       let wfut = chann.pushData(@[0'u8])
       let wfut2 = chann.pushData(@[0'u8])
       await chann.reset()
-      check await allFutures(rfut, rfut2, wfut, wfut2).withTimeout(100.millis)
+      await allFutures(rfut, rfut2, wfut, wfut2)
       await conn.close()
 
     asyncTest "reset should complete ongoing push without reader":
@@ -413,7 +413,7 @@ suite "Mplex":
       await chann.pushData(@[0'u8])
       let push1 = chann.pushData(@[0'u8])
       await chann.reset()
-      check await allFutures(push1).withTimeout(100.millis)
+      await allFutures(push1)
       await conn.close()
 
     asyncTest "reset should complete ongoing read without a push":
@@ -424,7 +424,7 @@ suite "Mplex":
       var data = newSeq[byte](1)
       let rfut = chann.readExactly(addr data[0], 1)
       await chann.reset()
-      check await allFutures(rfut).withTimeout(100.millis)
+      await allFutures(rfut)
       await conn.close()
 
     asyncTest "reset should allow all reads and pushes to complete":
@@ -447,11 +447,8 @@ suite "Mplex":
       let writerFut = writer()
 
       await chann.close()
-      check await chann.reset()
-      # this would hang
-        .withTimeout(100.millis)
-
-      check await allFuturesRaising(readerFut, writerFut).withTimeout(100.millis)
+      await chann.reset()
+      await allFutures(readerFut, writerFut)
 
       await conn.close()
 
@@ -488,7 +485,7 @@ suite "Mplex":
         conn = TestBufferStream.new(noopWriteHandler)
         chann = LPChannel.init(1, conn, true, timeout = 100.millis)
 
-      check await chann.join().withTimeout(1.minutes)
+      await chann.join()
       await conn.close()
 
   suite "mplex limits":
@@ -554,10 +551,10 @@ suite "Mplex":
 
       let handleFut = mplex.handle()
       await conn.pushData(encodeMessage(0, MessageType.New, @[]))
-      check await handlerDone.withTimeout(1.seconds)
+      await handlerDone
       await stream.handlerFut
       check mplex.getStreams().len == 1
-      stream.protocol = "/test/1.0.0"
+      stream.protocol = ProtoCodec("/test/1.0.0")
       await conn.pushData(encodeMessage(0, MessageType.MsgOut, newSeq[byte](1024)))
 
       await resetSent
@@ -675,7 +672,7 @@ suite "Mplex":
         mplex.getStreams().len == 1
 
       let stream = LPChannel(mplex.getStreams()[0])
-      stream.protocol = "/test/1.0.0"
+      stream.protocol = ProtoCodec("/test/1.0.0")
       await conn.pushData(encodeMessage(0, MessageType.MsgOut, @[0'u8, 1, 2, 3, 4]))
 
       checkUntilTimeoutCustom(1.seconds, 10.millis):
@@ -1351,10 +1348,8 @@ suite "Mplex":
             try:
               let msg = await stream.readLp(MsgSize)
               check msg.len == MsgSize
-            except CancelledError as e:
-              echo e.msg
-            except LPStreamError as e:
-              echo e.msg
+            except CancelledError, LPStreamError:
+              raiseAssert "stream handler failed: " & getCurrentExceptionMsg()
             await stream.close()
             complete.complete()
 

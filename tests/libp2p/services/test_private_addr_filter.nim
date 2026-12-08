@@ -238,7 +238,7 @@ suite "SwitchBuilder withPrivateAddressFilter outbound":
     ): Future[seq[MultiAddress]] {.async: (raises: [CancelledError]).} =
       return input & @[publicAddr]
 
-    switch.peerInfo.addressMappers.add(stubMapper)
+    switch.addressManager.addMapper(stubMapper, AddrSource.PortMapped)
 
     await switch.start()
     # Filter removes loopback but keeps the mapper-injected public address.

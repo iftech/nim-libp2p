@@ -24,7 +24,7 @@ import
 import ../../tools/[switch_builder, multiaddress]
 import ../../tools/crypto as testcrypto
 
-export protobuf, registrar, routing_table_manager, types, testcrypto
+export protobuf, registrar, routing_table_manager, types, testcrypto, switch
 
 converter toOptKey*(key: Key): Opt[Key] =
   Opt.some(key)
@@ -43,9 +43,6 @@ converter toOptMessageType*(a: MessageType): Opt[MessageType] =
 
 converter toOptSeqByte*(a: seq[byte]): Opt[seq[byte]] =
   Opt.some(a)
-
-proc randomKey*(): PrivateKey =
-  PrivateKey.random(rng()).get()
 
 proc makePeerInfo*(
     peerId: PeerId = PeerId.random(), addrs: seq[MultiAddress] = @[]
@@ -80,7 +77,7 @@ proc makeMultiAddress*(ip: string): MultiAddress =
 
 proc makeAdvertisement*(
     serviceId: string = $1,
-    privateKey: PrivateKey = PrivateKey.random(rng()).get(),
+    privateKey: PrivateKey = PrivateKey.random(),
     addrs: seq[MultiAddress] = @[],
     seqNo: uint64 = UnixTimestamp.now().uint64,
 ): Advertisement =
@@ -94,7 +91,7 @@ proc makeAdvertisement*(
   SignedExtendedPeerRecord.init(privateKey, extRecord).get()
 
 proc makeOversizedAdvertisement*(
-    serviceId: string, privateKey: PrivateKey = PrivateKey.random(rng()).get()
+    serviceId: string, privateKey: PrivateKey = PrivateKey.random()
 ): Advertisement =
   ## Decodes cleanly but fails `isValid`: its service data exceeds `MaxServiceDataSize`.
   let extRecord = ExtendedPeerRecord(
@@ -121,6 +118,14 @@ proc testKadDHTConfig(): KadDHTConfig =
     disableBootstrapping = true, # component tests wire up their own topology explicitly
   )
 
+proc publishTestAddresses*(switch: Switch, addrs: seq[MultiAddress]) =
+  ## Use the current revision so the switch's address manager can still publish.
+  discard switch.localPeerInfo
+    .publishAddresses(
+      AddressResolution(revision: switch.localPeerInfo.addressRevision, addrs: addrs)
+    )
+    .expect("failed to publish test addresses")
+
 proc setupServiceDiscoveryNode*(
     discoConfig: ServiceDiscoveryConfig = ServiceDiscoveryConfig.new(),
     bootstrapNodes: seq[(PeerId, seq[MultiAddress])] = @[],
@@ -134,7 +139,7 @@ proc setupServiceDiscoveryNode*(
 ): ServiceDiscovery =
   let switch = createSwitch(privateKey, addresses)
   # `addrs` stays empty until `switch.start()`, and `record()` refuses empty `addrs`.
-  switch.peerInfo.addrs = @[makeMultiAddress("127.0.0.1")]
+  switch.publishTestAddresses(@[makeMultiAddress("127.0.0.1")])
 
   let node = ServiceDiscovery.new(
     switch,

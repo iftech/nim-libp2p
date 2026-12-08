@@ -26,17 +26,20 @@ proc newTopicStreamsSwitch*(rng: Rng): Switch =
   # Keep optional protocols out of the standalone interop build.
   let
     key = PrivateKey.random(rng).get()
-    peerInfo =
-      PeerInfo.new(key, @[MultiAddress.init("/ip4/127.0.0.1/udp/0/quic-v1").get()])
+    peerInfo = PeerInfo.new(key)
+    localPeerInfo = LocalPeerInfo.new(key, peerInfo).expect("create local peer info")
     addressManager = AddressManager.new()
-    identify = Identify.new(peerInfo, addressManager = addressManager)
+    identify = Identify.new(localPeerInfo, addressManager = addressManager)
     peerStore = PeerStore.new(identify)
     connManager = ConnManager.new()
     ms = MultistreamSelect.new()
     transports = @[Transport(QuicTransport.new(Upgrade(ms: ms), key, rng, connManager))]
+  addressManager.setListenAddrs(
+    @[MultiAddress.init("/ip4/127.0.0.1/udp/0/quic-v1").get()]
+  )
   connManager.peerStore = peerStore
   let switch = Switch(
-    peerInfo: peerInfo,
+    localPeerInfo: localPeerInfo,
     peerStore: peerStore,
     connManager: connManager,
     ms: ms,

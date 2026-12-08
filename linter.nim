@@ -2,18 +2,20 @@
 # Copyright (c) Status Research & Development GmbH
 
 import lint
+import lint/checks
+
 import tools/chronicles_linter
 import tools/log_payload_linter
 import tools/check_until_timeout_linter
 import tools/completed_cancel_linter
 import tools/peer_id_random_linter
-import tools/license_linter
 import tools/todo_linter
 import tools/code_style_linter
 
 runLint:
   sources = ["."]
-  ignoredPatterns = ["**/nimbledeps/**", "**/nimcache*/**", "./build/**/*"]
+  ignoredPatterns =
+    ["**/nimbledeps/**/*", "**/nimcache*/**", "./build/**/*", "./nim_runtime/**/*"]
 
   step "Check chronicles messages":
     check messageEndsWithPunctuation:
@@ -50,13 +52,14 @@ runLint:
       severity = hint
 
   step "Check license headers":
-    ignoredPatterns = ["./examples/**/*", "./.nim_runtime/**/*"]
-    check licenseHeader:
+    ignoredPatterns = ["./examples/**/*"]
+    check header:
       severity = error
       settings:
-        license = """# SPDX-License-Identifier: Apache-2.0 OR MIT
+        header = """# SPDX-License-Identifier: Apache-2.0 OR MIT
 # Copyright (c) Status Research & Development GmbH
 """
+        findingMsg = "missing or incorrect license header"
 
   step "Check TODO issue references":
     check todoWithIssue:
@@ -67,12 +70,48 @@ runLint:
     check implicitResult:
       severity = hint
 
-  step "Semantic checks":
-    ignoredPatterns = ["./**/*"]
+  step "Unbounded log payloads":
     semCheck boundedLogPayloads:
       severity = error
       settings:
         ignoredTypes =
           @["Duration", "MultiAddress", "IpAddress", "GroupId", "RateLimit"]
+
+  step "PeerId.random usage":
+    ignoredPatterns = ["./libp2p/**/*"]
     semCheck peerIdRandom:
       severity = error
+
+  step "Forbidden patterns across project":
+    check patterns:
+      severity = hint
+      settings:
+        forbidden = [r"\bsleepAsync\s+\S+\b", r"\bsleepAsync\(\S+\)"]
+        findingMsg = "Avoid using `sleepAsync`, especially as a way to solve races"
+
+  step "Forbidden patterns across project":
+    ignoredPatterns = ["./examples/**/*", "./tools/**/*"]
+    check patterns:
+      severity = hint
+      settings:
+        forbidden = [r"\becho\s+\S+\b", r"\becho\(\S+\)"]
+
+  step "Forbidden patterns in tests":
+    ignoredPatterns =
+      ["./libp2p/**/*", "./examples/**/*", "./tools/**/*", "./linter.nim"]
+    check patterns:
+      severity = error
+      settings:
+        forbidden = [r"\bcheck\s+false\b", r"\bcheck\(false\)"]
+        findingMsg = "Use `raiseAssert \"msg\"` instead of $forbiddenMatch"
+    check patterns:
+      severity = hint
+      settings:
+        forbidden = [
+          r"\bwait\s+\d+\.\w+\b", r"\bwait\(\s*\d+\.\w+\s*\)",
+          r"\bwait\(\s*\w+\s*,\s*\d+\.\w+\s*\)",
+        ]
+    check patterns:
+      severity = hint
+      settings:
+        forbidden = [r"\bwithTimeout\s+\S+\b", r"\bwithTimeout\(\S+\)"]

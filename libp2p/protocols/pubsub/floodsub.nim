@@ -3,6 +3,7 @@
 
 {.push raises: [].}
 
+import ../../protocodec
 import std/[sets, hashes, tables, sequtils]
 import chronos, chronicles, metrics
 import
@@ -16,7 +17,7 @@ import
   ../../crypto/crypto,
   ../../stream/connection,
   ../../peerid,
-  ../../peerinfo,
+  ../../local_peer_info,
   ../../utils/opt
 
 ## Simple flood-based publishing.
@@ -25,7 +26,7 @@ logScope:
   topics = "libp2p floodsub"
 
 const
-  FloodSubCodec* = "/floodsub/1.0.0"
+  FloodSubCodec* = ProtoCodec("/floodsub/1.0.0") ## Protocol id of FloodSub.
   FloodSubSeenMaxSize* = 1_000_000 # ~112 bytes per entry, so a ~120 MB ceiling
 
 type FloodSub* = ref object of PubSub
@@ -222,10 +223,16 @@ method publish*(
 
   let msg =
     if f.anonymize:
-      Message.init(Opt.none(PeerInfo), data, topic, Opt.none(uint64), false)
+      Message.init(Opt.none(PeerInfo), data, topic, Opt.none(uint64))
     else:
       inc f.msgSeqno
-      Message.init(Opt.some(f.peerInfo), data, topic, Opt.some(f.msgSeqno), f.sign)
+      var message =
+        Message.init(f.localPeerInfo.peerId, data, topic, Opt.some(f.msgSeqno))
+      if f.sign:
+        message.signMessage(f.localPeerInfo.privateKey).isOkOr:
+          error "Failed to sign pubsub message", error = error
+          return 0
+      message
 
   # Application-published messages are never split - reject oversized messages
   # up front so the caller can handle the error before any dedup side effects
@@ -288,7 +295,10 @@ func validateOverheadRateLimit(f: FloodSub): Result[void, cstring] =
   ok()
 
 method getOrCreatePeer*(
-    f: FloodSub, peerId: PeerId, protosToDial: seq[string], protoNegotiated: string = ""
+    f: FloodSub,
+    peerId: PeerId,
+    protosToDial: seq[ProtoCodec],
+    protoNegotiated: ProtoCodec = UnsetProtoCodec,
 ): PubSubPeer =
   let peer = procCall PubSub(f).getOrCreatePeer(peerId, protosToDial, protoNegotiated)
   # a returning peer keeps its bucket, so a new stream is no way to refill it
@@ -305,7 +315,9 @@ method initPubSub*(f: FloodSub) {.raises: [InitializationError].} =
   f.seen = TimedCache[SaltedId].init(2.minutes, maxSize = FloodSubSeenMaxSize)
   f.rng.generate(f.seenSalt)
 
-  proc handler(stream: Stream, proto: string) {.async: (raises: [CancelledError]).} =
+  proc handler(
+      stream: Stream, proto: ProtoCodec
+  ) {.async: (raises: [CancelledError]).} =
     try:
       await f.handleConn(stream, proto)
     except CancelledError as exc:

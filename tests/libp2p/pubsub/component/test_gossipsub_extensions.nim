@@ -104,8 +104,8 @@ suite "GossipSub Component - Extensions":
         .toGossipSub()
 
     # Observe the first outgoing message from each node to the other.
-    let receiverPeerId = nodes[0].peerInfo.peerId
-    let dialerPeerId = nodes[1].peerInfo.peerId
+    let receiverPeerId = nodes[0].switch.peerInfo.peerId
+    let dialerPeerId = nodes[1].switch.peerInfo.peerId
 
     nodes[1].addObserver(
       PubSubObserver(
@@ -162,8 +162,8 @@ suite "GossipSub Component - Extensions":
         .toGossipSub()
 
     let
-      peerId0 = nodes[0].peerInfo.peerId
-      peerId1 = nodes[1].peerInfo.peerId
+      peerId0 = nodes[0].switch.peerInfo.peerId
+      peerId1 = nodes[1].switch.peerInfo.peerId
 
     # Track all outgoing messages per (sender, receiver) pair in send order.
     let
@@ -244,7 +244,7 @@ suite "GossipSub Component - Extensions":
 
     let nodes = generateNodes(2, gossip = true).toGossipSub()
 
-    let remotePeerId = nodes[0].peerInfo.peerId
+    let remotePeerId = nodes[0].switch.peerInfo.peerId
     nodes[1].addObserver(
       PubSubObserver(
         onSend: proc(peer: PubSubPeer, msg: var RPCMsg) {.gcsafe, raises: [].} =
@@ -284,7 +284,7 @@ suite "GossipSub Component - Extensions":
       )
       .toGossipSub()
 
-    let remotePeerId = nodes[0].peerInfo.peerId
+    let remotePeerId = nodes[0].switch.peerInfo.peerId
     nodes[1].addObserver(
       PubSubObserver(
         onSend: proc(peer: PubSubPeer, msg: var RPCMsg) {.gcsafe, raises: [].} =
@@ -363,11 +363,11 @@ suite "GossipSub Component - Extensions":
     checkUntilTimeout:
       # to get messages received by node 0, we need to 
       # get messages that are sent by node 1.
-      incomingRPC.getOrDefault(nodes[1].peerInfo.peerId, @[]).len == 1
+      incomingRPC.getOrDefault(nodes[1].switch.peerInfo.peerId, @[]).len == 1
 
     # assert that node 0 received exactly what node 1 sent
     check:
-      incomingRPC[nodes[1].peerInfo.peerId][0] ==
+      incomingRPC[nodes[1].switch.peerInfo.peerId][0] ==
         PartialMessageExtensionRPC(
           topicID: topic,
           groupID: groupId,
@@ -383,11 +383,11 @@ suite "GossipSub Component - Extensions":
 
     # wait for node 1 to receive partial message
     checkUntilTimeout:
-      incomingRPC.getOrDefault(nodes[0].peerInfo.peerId, @[]).len == 1
+      incomingRPC.getOrDefault(nodes[0].switch.peerInfo.peerId, @[]).len == 1
 
     # assert that node 1 received exactly what node 0 sent
     check:
-      incomingRPC[nodes[0].peerInfo.peerId][0] ==
+      incomingRPC[nodes[0].switch.peerInfo.peerId][0] ==
         PartialMessageExtensionRPC(
           topicID: topic,
           groupID: groupId,
@@ -455,7 +455,7 @@ suite "GossipSub Component - Extensions":
     # on this first publish.
     let (fromPeer, rpc) = await incomingRPC.get
     check:
-      fromPeer == nodes[0].peerInfo.peerId
+      fromPeer == nodes[0].switch.peerInfo.peerId
       rpc ==
         PartialMessageExtensionRPC(
           topicID: topic,
@@ -492,7 +492,7 @@ suite "GossipSub Component - Extensions":
 
     # send ping from nodes[0] to nodes[1]
     nodes[0].sendResponse(
-      nodes[0].peers[nodes[1].peerInfo.peerId],
+      nodes[0].peers[nodes[1].switch.peerInfo.peerId],
       RPCMsg.withPing(pingBytes),
       MessagePriority.High,
     )

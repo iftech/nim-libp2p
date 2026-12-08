@@ -31,7 +31,7 @@ proc new*(
     maxDialableAddrs = 8,
 ): T =
   proc handleStream(
-      stream: Stream, proto: string
+      stream: Stream, proto: ProtoCodec
   ) {.async: (raises: [CancelledError]).} =
     var peerDialableAddrs: seq[MultiAddress]
     # Hole punching upgrades a relayed-only peer; elsewhere a Connect would only
@@ -56,7 +56,9 @@ proc new*(
           if switch.peerInfo.addrs.len > 0:
             switch.peerInfo.addrs
           else:
-            switch.peerInfo.listenAddrs.mapIt(switch.addressManager.externalAddrFor(it))
+            switch.addressManager.boundAddrs.mapIt(
+              switch.addressManager.externalAddrFor(it)
+            )
       let ourDialableAddrs =
         getHolePunchableAddrs(ourAddrs).filterIt(not DNS.matchPartial(it))
       if ourDialableAddrs.len == 0:

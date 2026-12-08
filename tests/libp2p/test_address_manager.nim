@@ -31,17 +31,24 @@ proc makeManager(
   manager.verifier = verifier
   manager
 
-proc makePeerInfo(
+proc makeLocalPeerInfo(
+    manager: AddressManager,
     listenAddrs: seq[MultiAddress] = @[],
     announcedAddrs: seq[MultiAddress] = @[],
     addressPolicy: PeerAddressPolicy = defaultAddressPolicy,
-): PeerInfo {.raises: [LPError].} =
-  PeerInfo.new(
-    PrivateKey.random(PKScheme.Ed25519, rng()).get(),
-    listenAddrs,
-    announcedAddrs = announcedAddrs,
-    addressPolicy = addressPolicy,
-  )
+): LocalPeerInfo {.raises: [LPError].} =
+  manager.setListenAddrs(listenAddrs)
+  manager.setAnnouncedAddrs(announcedAddrs)
+  manager.setAddressPolicy(addressPolicy)
+  let key = PrivateKey.random()
+  LocalPeerInfo.new(key, PeerInfo.new(key)).expect("create local peer info")
+
+proc resolveAndPublish(
+    manager: AddressManager, localPeerInfo: LocalPeerInfo
+) {.async: (raises: [CancelledError]).} =
+  let resolution = await manager.resolve()
+  check not resolution.stale
+  discard localPeerInfo.publishAddresses(resolution).get()
 
 proc constantMapper(addrs: seq[MultiAddress]): AddressMapper =
   proc(
@@ -103,6 +110,48 @@ proc interfaceProvider(hosts: seq[string]): NetworkInterfaceProvider =
       if address.host.family == addrFamily:
         res.add(address)
     res
+
+suite "AddressManager setters":
+  test "setters invalidate only when their inputs change":
+    let manager = makeManager()
+    let address = ma("/ip4/127.0.0.1/tcp/1")
+    let initialRevision = manager.revision
+
+    manager.setListenAddrs(@[address])
+    check manager.revision == initialRevision + 1
+    manager.setListenAddrs(@[address])
+    check manager.revision == initialRevision + 1
+
+    manager.setAnnouncedAddrs(@[address])
+    check manager.revision == initialRevision + 2
+    manager.setAnnouncedAddrs(@[address])
+    check manager.revision == initialRevision + 2
+
+    manager.setAddressPolicy(publicRoutableAddressPolicy)
+    check manager.revision == initialRevision + 3
+    manager.setAddressPolicy(publicRoutableAddressPolicy)
+    check manager.revision == initialRevision + 3
+    manager.setAddressPolicy(defaultAddressPolicy)
+    check manager.revision == initialRevision + 4
+
+  test "unchanged bound addresses do not invalidate and remain explicitly bound":
+    let manager = makeManager()
+    let address = ma("/ip4/127.0.0.1/tcp/1")
+    let other = ma("/ip4/127.0.0.1/tcp/2")
+    manager.setListenAddrs(@[address])
+    let initialRevision = manager.revision
+
+    manager.setBoundAddrs(@[address])
+    check manager.revision == initialRevision
+    manager.setListenAddrs(@[other])
+    check manager.boundAddrs == @[address]
+
+    let revision = manager.revision
+    manager.setBoundAddrs(@[address])
+    check manager.revision == revision
+    manager.setBoundAddrs(@[other])
+    check manager.boundAddrs == @[other]
+    check manager.revision == revision + 1
 
 suite "AddressManager observations":
   var observerAddress: ObserverAddress
@@ -287,11 +336,11 @@ suite "AddressManager observations":
     let
       listenAddr = ma("/ip4/192.168.0.2/tcp/1")
       mappedAddr = ma("/ip4/1.2.3.4/tcp/1")
-      peerInfo = makePeerInfo(@[listenAddr])
       manager = makeManager(minCount = 2)
+      peerInfo = makeLocalPeerInfo(manager, @[listenAddr])
       leaving = PeerId.random()
 
-    startAndDeferStop(manager, peerInfo)
+    startAndDeferStop(manager)
     let mapper: AddressMapper = proc(
         listenAddrs: seq[MultiAddress]
     ): Future[seq[MultiAddress]] {.async: (raises: [CancelledError]).} =
@@ -303,13 +352,14 @@ suite "AddressManager observations":
       manager.addObservation(
         PeerId.random(), mappedAddr, observerAddress.observerAddr()
       )
-    await peerInfo.update()
-    check mappedAddr in peerInfo.addrs
+    await resolveAndPublish(manager, peerInfo)
+    check mappedAddr in peerInfo.current.addrs
 
     await manager.forgetObserver(leaving)
+    await resolveAndPublish(manager, peerInfo)
     check:
-      mappedAddr notin peerInfo.addrs
-      listenAddr in peerInfo.addrs
+      mappedAddr notin peerInfo.current.addrs
+      listenAddr in peerInfo.current.addrs
 
   asyncTest "the last report of a peer replaces its previous one":
     let
@@ -326,6 +376,59 @@ suite "AddressManager observations":
 
       manager.addObservation(observer, last, observerAddress.observerAddr())
       manager.mostObservedProtosAndPorts().len == 0
+
+  asyncTest "observations invalidate only when derived addresses change":
+    let
+      manager = makeManager(maxSize = 2, minCount = 2)
+      first = PeerId.random()
+      second = PeerId.random()
+      third = PeerId.random()
+      observed = ma("/ip4/1.2.3.4/tcp/1")
+      otherObserved = ma("/ip4/5.6.7.8/tcp/1")
+      observerAddr = ma("/ip4/203.0.113.1/tcp/4001")
+      sameGroupAddr = ma("/ip4/203.0.113.1/tcp/4002")
+      otherGroupAddr = ma("/ip4/203.0.113.2/tcp/4001")
+      thirdGroupAddr = ma("/ip4/203.0.113.3/tcp/4001")
+    startAndDeferStop(manager)
+    var notifications = 0
+    manager.onAddressChange = proc() =
+      inc notifications
+    let initialRevision = manager.revision
+    check manager.addObservation(first, observed, observerAddr)
+    check manager.revision == initialRevision
+    check manager.addObservation(first, observed, sameGroupAddr)
+    check manager.addObservation(second, observed, otherGroupAddr)
+    check manager.revision == initialRevision + 1
+    check notifications == 1
+    check manager.addObservation(first, observed, sameGroupAddr)
+    check manager.revision == initialRevision + 1
+    check manager.addObservation(third, otherObserved, thirdGroupAddr)
+    check manager.revision == initialRevision + 2
+    check notifications == 2
+    await manager.forgetObserver(second) # second was evicted
+    await manager.forgetObserver(third) # no derived address remains
+    check manager.revision == initialRevision + 2
+
+  asyncTest "IP-only vote changes invalidate on addition and removal":
+    let
+      manager = makeManager(minCount = 2)
+      first = PeerId.random()
+      second = PeerId.random()
+      firstAddr = ma("/ip4/1.2.3.4/tcp/1")
+      secondAddr = ma("/ip4/1.2.3.4/tcp/2")
+      listenAddr = ma("/ip4/127.0.0.1/tcp/3")
+    startAndDeferStop(manager)
+    let initialRevision = manager.revision
+    check manager.addObservation(first, firstAddr, ma("/ip4/203.0.113.1/tcp/1"))
+    check manager.addObservation(second, secondAddr, ma("/ip4/203.0.113.2/tcp/1"))
+    check:
+      manager.revision == initialRevision + 1
+      manager.mostObservedProtosAndPorts().len == 0
+      manager.externalAddrFor(listenAddr) == ma("/ip4/1.2.3.4/tcp/3")
+    await manager.forgetObserver(first)
+    check:
+      manager.revision == initialRevision + 2
+      manager.externalAddrFor(listenAddr) == listenAddr
 
   asyncTest "a peer holds one slot of the window, whatever it reports":
     let
@@ -833,9 +936,9 @@ suite "AddressManager verification":
       publicAddr = ma("/ip4/8.8.8.8/tcp/1")
       verifier = makeStubVerifier()
       manager = makeManager(verifyInterval = VerifyInterval, verifier = verifier)
-      peerInfo = makePeerInfo(addressPolicy = publicRoutableAddressPolicy)
 
-    startAndDeferStop(manager, peerInfo)
+    manager.setAddressPolicy(publicRoutableAddressPolicy)
+    startAndDeferStop(manager)
     manager.add(privateAddr, AddrSource.Listen)
     manager.add(publicAddr, AddrSource.Listen)
 
@@ -850,10 +953,9 @@ suite "AddressManager verification":
       verifier = makeStubVerifier(@[verdict(observed, AddrState.Unreachable)])
       manager =
         makeManager(minCount = 1, verifyInterval = VerifyInterval, verifier = verifier)
-      peerInfo = makePeerInfo()
 
     manager.deriveIdentifyCandidates = true
-    startAndDeferStop(manager, peerInfo)
+    startAndDeferStop(manager)
     manager.add(directAddr, AddrSource.Listen)
     check manager.addObservation(
       PeerId.random(), observed, observerAddress.observerAddr()
@@ -872,11 +974,11 @@ suite "AddressManager verification":
       verifier = makeStubVerifier(@[verdict(observed, AddrState.Unreachable)])
       manager =
         makeManager(minCount = 1, verifyInterval = VerifyInterval, verifier = verifier)
-      peerInfo = makePeerInfo(addressPolicy = publicRoutableAddressPolicy)
 
     # with no listen address the guess is the only candidate a dial-back reaches
+    manager.setAddressPolicy(publicRoutableAddressPolicy)
     manager.deriveIdentifyCandidates = true
-    startAndDeferStop(manager, peerInfo)
+    startAndDeferStop(manager)
     check manager.addObservation(
       PeerId.random(), observed, observerAddress.observerAddr()
     )
@@ -899,10 +1001,9 @@ suite "AddressManager verification":
       manager = makeManager(
         maxSize = 2, minCount = 1, verifyInterval = VerifyInterval, verifier = verifier
       )
-      peerInfo = makePeerInfo()
 
     manager.deriveIdentifyCandidates = true
-    startAndDeferStop(manager, peerInfo)
+    startAndDeferStop(manager)
 
     check manager.addObservation(
       PeerId.random(), firstIp4, observerAddress.observerAddr()
@@ -934,10 +1035,10 @@ suite "AddressManager verification":
       verifier = makeStubVerifier()
       manager =
         makeManager(minCount = 3, verifyInterval = VerifyInterval, verifier = verifier)
-      peerInfo = makePeerInfo(@[listenAddr])
 
+    manager.setListenAddrs(@[listenAddr])
     manager.deriveIdentifyCandidates = true
-    startAndDeferStop(manager, peerInfo)
+    startAndDeferStop(manager)
 
     for _ in 0 ..< 3:
       check manager.addObservation(
@@ -956,49 +1057,48 @@ suite "AddressManager address mapper":
   teardown:
     checkTrackers()
 
-  asyncTest "the manager is the only mapper the PeerInfo runs":
-    let
-      peerInfo = makePeerInfo(@[ma("/ip4/1.2.3.4/tcp/1")])
-      manager = makeManager()
+  asyncTest "the manager owns mapper registration independently of PeerInfo":
+    let manager = makeManager()
 
-    check peerInfo.addressMappers.len == 0
+    manager.addMapper(constantMapper(@[ma("/ip4/1.2.3.4/tcp/1")]), AddrSource.Upnp)
+    check manager.mapperSources() == @[AddrSource.Upnp]
 
-    manager.setPeerInfo(peerInfo)
-    manager.start()
-    check peerInfo.addressMappers.len == 1
+    startAndDeferStop(manager)
+    check manager.mapperSources() == @[AddrSource.Upnp]
 
     manager.stop()
-    check peerInfo.addressMappers.len == 0
+    check manager.mapperSources().len == 0
 
   asyncTest "the manager expands the wildcard addresses":
     let
-      peerInfo = makePeerInfo(@[ma("/ip4/0.0.0.0/tcp/1")])
       manager = makeManager()
+      peerInfo = makeLocalPeerInfo(manager, @[ma("/ip4/0.0.0.0/tcp/1")])
 
     manager.networkInterfaceProvider = interfaceProvider(@["127.0.0.1:0", "10.0.0.1:0"])
-    startAndDeferStop(manager, peerInfo)
-    await peerInfo.update()
+    startAndDeferStop(manager)
+    await resolveAndPublish(manager, peerInfo)
 
-    check peerInfo.addrs == @[ma("/ip4/127.0.0.1/tcp/1"), ma("/ip4/10.0.0.1/tcp/1")]
+    check peerInfo.current.addrs ==
+      @[ma("/ip4/127.0.0.1/tcp/1"), ma("/ip4/10.0.0.1/tcp/1")]
 
     manager.networkInterfaceProvider = nil
-    await peerInfo.update()
+    await resolveAndPublish(manager, peerInfo)
 
-    check peerInfo.addrs == @[ma("/ip4/0.0.0.0/tcp/1")]
+    check peerInfo.current.addrs == @[ma("/ip4/0.0.0.0/tcp/1")]
 
   asyncTest "a mapper tags the addresses it adds with its own source":
     let
       listenAddr = ma("/ip4/192.168.0.2/tcp/1")
       relayAddr = ma("/ip4/1.2.3.4/tcp/1/p2p-circuit")
-      peerInfo = makePeerInfo(@[listenAddr])
       manager = makeManager()
+      peerInfo = makeLocalPeerInfo(manager, @[listenAddr])
 
-    startAndDeferStop(manager, peerInfo)
+    startAndDeferStop(manager)
     manager.addMapper(constantMapper(@[listenAddr, relayAddr]), AddrSource.Circuit)
-    await peerInfo.update()
+    await resolveAndPublish(manager, peerInfo)
 
     check:
-      peerInfo.addrs == @[listenAddr, relayAddr]
+      peerInfo.current.addrs == @[listenAddr, relayAddr]
       manager.candidates().len == 2
 
     for candidate in manager.candidates():
@@ -1011,30 +1111,94 @@ suite "AddressManager address mapper":
     let
       listenAddr = ma("/ip4/192.168.0.2/tcp/1")
       mappedAddr = ma("/ip4/1.2.3.4/tcp/1")
-      peerInfo = makePeerInfo(@[listenAddr])
       manager = makeManager()
+      peerInfo = makeLocalPeerInfo(manager, @[listenAddr])
       mapper = constantMapper(@[mappedAddr])
 
-    startAndDeferStop(manager, peerInfo)
+    startAndDeferStop(manager)
     manager.addMapper(mapper, AddrSource.Upnp)
-    await peerInfo.update()
+    await resolveAndPublish(manager, peerInfo)
 
     check:
-      peerInfo.addrs == @[mappedAddr]
+      peerInfo.current.addrs == @[mappedAddr]
       manager.candidates().len == 1
 
     manager.removeMapper(mapper)
-    await peerInfo.update()
+    await resolveAndPublish(manager, peerInfo)
 
     check:
-      peerInfo.addrs == @[listenAddr]
+      peerInfo.current.addrs == @[listenAddr]
       manager.candidates().len == 1
       manager.candidates()[0].address == listenAddr
+
+  asyncTest "lost observation votes invalidate an in-flight mapped address":
+    let
+      listenAddr = ma("/ip4/192.168.0.2/tcp/1")
+      observed = ma("/ip4/1.2.3.4/tcp/1")
+      manager = makeManager(minCount = 2)
+      leaving = PeerId.random()
+      gate = newAsyncEvent()
+    startAndDeferStop(manager)
+    manager.setListenAddrs(@[listenAddr])
+    check manager.addObservation(leaving, observed, ma("/ip4/203.0.113.1/tcp/1"))
+    check manager.addObservation(
+      PeerId.random(), observed, ma("/ip4/203.0.113.2/tcp/1")
+    )
+    manager.addMapper(
+      proc(
+          input: seq[MultiAddress]
+      ): Future[seq[MultiAddress]] {.async: (raises: [CancelledError]).} =
+        input.mapIt(manager.externalAddrFor(it)),
+      AddrSource.Autonat,
+    )
+    manager.addMapper(
+      proc(
+          input: seq[MultiAddress]
+      ): Future[seq[MultiAddress]] {.async: (raises: [CancelledError]).} =
+        await gate.wait()
+        input,
+      AddrSource.PortMapped,
+    )
+    let pending = manager.resolve()
+    await manager.forgetObserver(leaving)
+    gate.fire()
+    check (await pending).stale
+    let current = await manager.resolve()
+    check:
+      not current.stale
+      observed notin current.addrs
+      listenAddr in current.addrs
+
+  asyncTest "candidate changes do not invalidate an in-flight mapper pass":
+    let
+      listenAddr = ma("/ip4/192.168.0.2/tcp/1")
+      candidate = ma("/ip4/1.2.3.4/tcp/1")
+      manager = makeManager()
+      gate = Future[void].Raising([CancelledError]).init("address mapper gate")
+    var calls = 0
+    let mapper: AddressMapper = proc(
+        input: seq[MultiAddress]
+    ): Future[seq[MultiAddress]] {.async: (raises: [CancelledError]).} =
+      inc calls
+      await gate
+      input
+
+    startAndDeferStop(manager)
+    manager.setListenAddrs(@[listenAddr])
+    manager.addMapper(mapper, AddrSource.PortMapped)
+    let pass = manager.resolve()
+    manager.add(candidate, AddrSource.Identify)
+    gate.complete()
+    let resolved = await pass
+    check:
+      calls == 1
+      not resolved.stale
+      resolved.revision < manager.revision
+      listenAddr in resolved.addrs
 
   asyncTest "removed mappers are skipped by an in-flight resolution pass":
     let
       listenAddr = ma("/ip4/192.168.0.2/tcp/1")
-      peerInfo = makePeerInfo(@[listenAddr])
       manager = makeManager()
       gate = Future[void].Raising([CancelledError]).init("address mapper gate")
     var slowCalls, otherCalls = 0
@@ -1051,11 +1215,12 @@ suite "AddressManager address mapper":
       inc otherCalls
       input
 
-    startAndDeferStop(manager, peerInfo)
+    startAndDeferStop(manager)
+    manager.setListenAddrs(@[listenAddr])
     manager.addMapper(slow, AddrSource.PortMapped)
     manager.addMapper(other, AddrSource.Autonat)
 
-    let pass = peerInfo.expandAddrs()
+    let pass = manager.resolve()
     check slowCalls == 1
     manager.removeMapper(other)
     gate.complete()
@@ -1065,11 +1230,10 @@ suite "AddressManager address mapper":
       slowCalls == 1
       otherCalls == 0
 
-  asyncTest "removing an applied mapper restarts the resolution chain":
+  asyncTest "removing an applied mapper invalidates the resolution chain":
     let
       listenAddr = ma("/ip4/192.168.0.2/tcp/1")
       mappedAddr = ma("/ip4/1.2.3.4/tcp/1")
-      peerInfo = makePeerInfo(@[listenAddr])
       manager = makeManager()
       gate = Future[void].Raising([CancelledError]).init("address mapper gate")
     var firstCalls, slowCalls = 0
@@ -1086,11 +1250,12 @@ suite "AddressManager address mapper":
       await gate
       input
 
-    startAndDeferStop(manager, peerInfo)
+    startAndDeferStop(manager)
+    manager.setListenAddrs(@[listenAddr])
     manager.addMapper(first, AddrSource.PortMapped)
     manager.addMapper(slow, AddrSource.Autonat)
 
-    let pass = peerInfo.expandAddrs()
+    let pass = manager.resolve()
     check:
       firstCalls == 1
       slowCalls == 1
@@ -1100,15 +1265,14 @@ suite "AddressManager address mapper":
 
     check:
       firstCalls == 1
-      slowCalls == 2
-      resolved == @[listenAddr]
+      slowCalls == 1
+      resolved.stale
       manager.candidates().allIt(it.address != mappedAddr)
 
   asyncTest "an in-flight removed mapper's result is discarded":
     let
       listenAddr = ma("/ip4/192.168.0.2/tcp/1")
       mappedAddr = ma("/ip4/1.2.3.4/tcp/1")
-      peerInfo = makePeerInfo(@[listenAddr])
       manager = makeManager()
       gate = Future[void].Raising([CancelledError]).init("address mapper gate")
     var mapperCalls = 0
@@ -1120,10 +1284,11 @@ suite "AddressManager address mapper":
       await gate
       @[mappedAddr]
 
-    startAndDeferStop(manager, peerInfo)
+    startAndDeferStop(manager)
+    manager.setListenAddrs(@[listenAddr])
     manager.addMapper(mapper, AddrSource.PortMapped)
 
-    let pass = peerInfo.expandAddrs()
+    let pass = manager.resolve()
     check mapperCalls == 1
     manager.removeMapper(mapper)
     gate.complete()
@@ -1131,13 +1296,12 @@ suite "AddressManager address mapper":
 
     check:
       mapperCalls == 1
-      resolved == @[listenAddr]
+      resolved.stale
       manager.candidates().allIt(it.address != mappedAddr)
 
   asyncTest "stopping invalidates an in-flight resolution pass":
     let
       listenAddr = ma("/ip4/192.168.0.2/tcp/1")
-      peerInfo = makePeerInfo(@[listenAddr])
       manager = makeManager()
       gate = Future[void].Raising([CancelledError]).init("address mapper gate")
     var mapperCalls = 0
@@ -1149,11 +1313,11 @@ suite "AddressManager address mapper":
       await gate
       input
 
-    manager.setPeerInfo(peerInfo)
     manager.start()
+    manager.setListenAddrs(@[listenAddr])
     manager.addMapper(mapper, AddrSource.PortMapped)
 
-    let pass = peerInfo.expandAddrs()
+    let pass = manager.resolve()
     check mapperCalls == 1
     manager.stop()
     gate.complete()
@@ -1162,17 +1326,16 @@ suite "AddressManager address mapper":
     check:
       manager.candidates().len == 0
       manager.mapperSources().len == 0
-      peerInfo.addressMappers.len == 0
 
   asyncTest "a withdrawal tells the observers without waiting for the heartbeat":
     let
       listenAddr = ma("/ip4/192.168.0.2/tcp/1")
       mappedAddr = ma("/ip4/1.2.3.4/tcp/1")
-      peerInfo = makePeerInfo(@[listenAddr])
       manager = makeManager()
+      peerInfo = makeLocalPeerInfo(manager, @[listenAddr])
       mapper = constantMapper(@[mappedAddr])
 
-    startAndDeferStop(manager, peerInfo)
+    startAndDeferStop(manager)
     var notified: seq[NetworkReachability]
     manager.onReachabilityChange = proc(
         reachability: NetworkReachability
@@ -1180,24 +1343,24 @@ suite "AddressManager address mapper":
       notified.add(reachability)
 
     manager.addMapper(mapper, AddrSource.Upnp)
-    await peerInfo.update()
+    await resolveAndPublish(manager, peerInfo)
     manager.update(mappedAddr, AddrState.Confirmed)
-    await peerInfo.update()
+    await resolveAndPublish(manager, peerInfo)
     check notified == @[NetworkReachability.Reachable]
 
     manager.removeMapper(mapper)
-    await peerInfo.update()
+    await resolveAndPublish(manager, peerInfo)
     check notified == @[NetworkReachability.Reachable, NetworkReachability.Unknown]
 
   asyncTest "a replaced reachability handler hears the current summary":
     let
       listenAddr = ma("/ip4/192.168.0.2/tcp/1")
       mappedAddr = ma("/ip4/1.2.3.4/tcp/1")
-      peerInfo = makePeerInfo(@[listenAddr])
       manager = makeManager()
+      peerInfo = makeLocalPeerInfo(manager, @[listenAddr])
       mapper = constantMapper(@[mappedAddr])
 
-    startAndDeferStop(manager, peerInfo)
+    startAndDeferStop(manager)
     var first, second: seq[NetworkReachability]
     manager.onReachabilityChange = proc(
         reachability: NetworkReachability
@@ -1205,9 +1368,9 @@ suite "AddressManager address mapper":
       first.add(reachability)
 
     manager.addMapper(mapper, AddrSource.Upnp)
-    await peerInfo.update()
+    await resolveAndPublish(manager, peerInfo)
     manager.update(mappedAddr, AddrState.Confirmed)
-    await peerInfo.update()
+    await resolveAndPublish(manager, peerInfo)
     check first == @[NetworkReachability.Reachable]
 
     manager.onReachabilityChange = proc(
@@ -1215,7 +1378,7 @@ suite "AddressManager address mapper":
     ) {.async: (raises: [CancelledError]).} =
       second.add(reachability)
 
-    await peerInfo.update()
+    await resolveAndPublish(manager, peerInfo)
     checkUntilTimeout:
       second == @[NetworkReachability.Reachable]
     check first == @[NetworkReachability.Reachable]
@@ -1224,39 +1387,39 @@ suite "AddressManager address mapper":
     let
       listenAddr = ma("/ip4/192.168.0.2/tcp/1")
       mappedAddr = ma("/ip4/1.2.3.4/tcp/1")
-      peerInfo = makePeerInfo(@[listenAddr])
       manager = makeManager()
+      peerInfo = makeLocalPeerInfo(manager, @[listenAddr])
       mapper = constantMapper(@[mappedAddr])
       handlerFinished = newAsyncEvent()
 
-    startAndDeferStop(manager, peerInfo)
+    startAndDeferStop(manager)
     manager.onReachabilityChange = proc(
         reachability: NetworkReachability
     ) {.async: (raises: [CancelledError]).} =
       if reachability == NetworkReachability.Reachable:
-        await peerInfo.update()
+        await resolveAndPublish(manager, peerInfo)
         handlerFinished.fire()
 
     manager.addMapper(mapper, AddrSource.Upnp)
-    await peerInfo.update()
+    await resolveAndPublish(manager, peerInfo)
     manager.update(mappedAddr, AddrState.Confirmed)
-    await peerInfo.update()
+    await resolveAndPublish(manager, peerInfo)
 
     await handlerFinished.wait()
-    check peerInfo.addrs == @[mappedAddr]
+    check peerInfo.current.addrs == @[mappedAddr]
 
   asyncTest "reachability handlers are ordered and do not overlap":
     let
       listenAddr = ma("/ip4/192.168.0.2/tcp/1")
       mappedAddr = ma("/ip4/1.2.3.4/tcp/1")
-      peerInfo = makePeerInfo(@[listenAddr])
       manager = makeManager()
+      peerInfo = makeLocalPeerInfo(manager, @[listenAddr])
       mapper = constantMapper(@[mappedAddr])
       firstStarted = newAsyncEvent()
       releaseFirst = newAsyncEvent()
       secondStarted = newAsyncEvent()
 
-    startAndDeferStop(manager, peerInfo)
+    startAndDeferStop(manager)
     var notified: seq[NetworkReachability]
     manager.onReachabilityChange = proc(
         reachability: NetworkReachability
@@ -1269,13 +1432,13 @@ suite "AddressManager address mapper":
         secondStarted.fire()
 
     manager.addMapper(mapper, AddrSource.Upnp)
-    await peerInfo.update()
+    await resolveAndPublish(manager, peerInfo)
     manager.update(mappedAddr, AddrState.Confirmed)
-    await peerInfo.update()
+    await resolveAndPublish(manager, peerInfo)
     await firstStarted.wait()
 
     manager.update(mappedAddr, AddrState.Unreachable)
-    await peerInfo.update()
+    await resolveAndPublish(manager, peerInfo)
     check notified == @[NetworkReachability.Reachable]
 
     releaseFirst.fire()
@@ -1286,13 +1449,13 @@ suite "AddressManager address mapper":
     let
       listenAddr = ma("/ip4/192.168.0.2/tcp/1")
       mappedAddr = ma("/ip4/1.2.3.4/tcp/1")
-      peerInfo = makePeerInfo(@[listenAddr])
       manager = makeManager()
+      peerInfo = makeLocalPeerInfo(manager, @[listenAddr])
       mapper = constantMapper(@[mappedAddr])
       handlerStarted = newAsyncEvent()
       handlerCancelled = newAsyncEvent()
 
-    startAndDeferStop(manager, peerInfo)
+    startAndDeferStop(manager)
     manager.onReachabilityChange = proc(
         reachability: NetworkReachability
     ) {.async: (raises: [CancelledError]).} =
@@ -1304,9 +1467,9 @@ suite "AddressManager address mapper":
         raise exc
 
     manager.addMapper(mapper, AddrSource.Upnp)
-    await peerInfo.update()
+    await resolveAndPublish(manager, peerInfo)
     manager.update(mappedAddr, AddrState.Confirmed)
-    await peerInfo.update()
+    await resolveAndPublish(manager, peerInfo)
     await handlerStarted.wait()
 
     manager.stop()
@@ -1316,13 +1479,13 @@ suite "AddressManager address mapper":
     let
       listenAddr = ma("/ip4/192.168.0.2/tcp/1")
       mappedAddr = ma("/ip4/1.2.3.4/tcp/1")
-      peerInfo = makePeerInfo(@[listenAddr])
       manager = makeManager()
+      peerInfo = makeLocalPeerInfo(manager, @[listenAddr])
       mapper = constantMapper(@[listenAddr, mappedAddr])
 
-    startAndDeferStop(manager, peerInfo)
+    startAndDeferStop(manager)
     manager.addMapper(mapper, AddrSource.Upnp)
-    await peerInfo.update()
+    await resolveAndPublish(manager, peerInfo)
 
     manager.add(mappedAddr, AddrSource.NatPmp)
 
@@ -1331,10 +1494,10 @@ suite "AddressManager address mapper":
     )
 
     manager.removeMapper(mapper)
-    await peerInfo.update()
+    await resolveAndPublish(manager, peerInfo)
 
     check:
-      peerInfo.addrs == @[listenAddr, mappedAddr]
+      peerInfo.current.addrs == @[listenAddr, mappedAddr]
       manager.candidates().anyIt(
         it.address == mappedAddr and it.sources == {AddrSource.NatPmp}
       )
@@ -1343,70 +1506,70 @@ suite "AddressManager address mapper":
     let
       listenAddr = ma("/ip4/192.168.0.2/tcp/1")
       mappedAddr = ma("/ip4/1.2.3.4/tcp/1")
-      peerInfo = makePeerInfo(@[listenAddr])
       manager = makeManager(verifier = makeStubVerifier())
+      peerInfo = makeLocalPeerInfo(manager, @[listenAddr])
 
-    startAndDeferStop(manager, peerInfo)
+    startAndDeferStop(manager)
     manager.addMapper(constantMapper(@[mappedAddr]), AddrSource.Autonat)
-    await peerInfo.update()
+    await resolveAndPublish(manager, peerInfo)
 
-    check mappedAddr notin peerInfo.addrs
+    check mappedAddr notin peerInfo.current.addrs
 
     check manager.update(mappedAddr, AddrState.Confirmed)
-    await peerInfo.update()
+    await resolveAndPublish(manager, peerInfo)
 
-    check mappedAddr in peerInfo.addrs
+    check mappedAddr in peerInfo.current.addrs
 
   asyncTest "without a verifier (AutoNAT v1), an AutoNAT mapper guess is announced":
     let
       listenAddr = ma("/ip4/192.168.0.2/tcp/1")
       mappedAddr = ma("/ip4/1.2.3.4/tcp/1")
-      peerInfo = makePeerInfo(@[listenAddr])
       manager = makeManager()
+      peerInfo = makeLocalPeerInfo(manager, @[listenAddr])
 
-    startAndDeferStop(manager, peerInfo)
+    startAndDeferStop(manager)
     manager.addMapper(constantMapper(@[mappedAddr]), AddrSource.Autonat)
-    await peerInfo.update()
+    await resolveAndPublish(manager, peerInfo)
 
-    check mappedAddr in peerInfo.addrs
+    check mappedAddr in peerInfo.current.addrs
 
   asyncTest "a candidate a feeder adds is announced and survives the chain":
     let
       listenAddr = ma("/ip4/192.168.0.2/tcp/1")
       fedAddr = ma("/ip4/1.2.3.4/tcp/1")
-      peerInfo = makePeerInfo(@[listenAddr])
       manager = makeManager()
+      peerInfo = makeLocalPeerInfo(manager, @[listenAddr])
 
-    startAndDeferStop(manager, peerInfo)
+    startAndDeferStop(manager)
     manager.add(fedAddr, AddrSource.Circuit)
-    await peerInfo.update()
+    await resolveAndPublish(manager, peerInfo)
 
-    check peerInfo.addrs == @[listenAddr, fedAddr]
+    check peerInfo.current.addrs == @[listenAddr, fedAddr]
 
     check manager.remove(fedAddr)
-    await peerInfo.update()
+    await resolveAndPublish(manager, peerInfo)
 
-    check peerInfo.addrs == @[listenAddr]
+    check peerInfo.current.addrs == @[listenAddr]
 
   asyncTest "a verified-unreachable public candidate is not announced":
     let
       listenAddr = ma("/ip4/192.168.0.2/tcp/1")
       fedAddr = ma("/ip4/1.2.3.4/tcp/1")
-      peerInfo = makePeerInfo(@[listenAddr])
       manager = makeManager()
+      peerInfo = makeLocalPeerInfo(manager, @[listenAddr])
 
-    startAndDeferStop(manager, peerInfo)
+    startAndDeferStop(manager)
     manager.add(fedAddr, AddrSource.Circuit)
-    await peerInfo.update()
-    check peerInfo.addrs == @[listenAddr, fedAddr]
+    await resolveAndPublish(manager, peerInfo)
+    check peerInfo.current.addrs == @[listenAddr, fedAddr]
 
     manager.update(listenAddr, AddrState.Unreachable)
     manager.update(fedAddr, AddrState.Unreachable)
-    await peerInfo.update()
+    await resolveAndPublish(manager, peerInfo)
 
     check:
       # the LAN address stays: no remote peer was ever going to reach it
-      peerInfo.addrs == @[listenAddr]
+      peerInfo.current.addrs == @[listenAddr]
       manager.candidates().allIt(it.state == AddrState.Unreachable)
 
   asyncTest "an explicit announce list wins, and the mappers still see the bound addrs":
@@ -1414,8 +1577,8 @@ suite "AddressManager address mapper":
       announced = ma("/ip4/1.2.3.4/tcp/1")
       expanded = ma("/ip4/10.0.0.1/tcp/1")
       mapped = ma("/ip4/9.9.9.9/tcp/2")
-      peerInfo = makePeerInfo(@[ma("/ip4/0.0.0.0/tcp/1")], @[announced])
       manager = makeManager()
+      peerInfo = makeLocalPeerInfo(manager, @[ma("/ip4/0.0.0.0/tcp/1")], @[announced])
 
     var mapperInput: seq[MultiAddress]
     let recordingMapper: AddressMapper = proc(
@@ -1425,12 +1588,12 @@ suite "AddressManager address mapper":
       @[mapped]
 
     manager.networkInterfaceProvider = interfaceProvider(@["10.0.0.1:0"])
-    startAndDeferStop(manager, peerInfo)
+    startAndDeferStop(manager)
     manager.addMapper(recordingMapper, AddrSource.Upnp)
-    await peerInfo.update()
+    await resolveAndPublish(manager, peerInfo)
 
     check:
-      peerInfo.addrs == @[announced]
+      peerInfo.current.addrs == @[announced]
       mapperInput == @[expanded]
       manager.candidates().anyIt(
         it.address == announced and it.sources == {AddrSource.Announced}
@@ -1460,10 +1623,10 @@ suite "AddressManager verify and announce":
       )
       manager =
         makeManager(minCount = 3, verifyInterval = VerifyInterval, verifier = verifier)
-      peerInfo = makePeerInfo(@[listenAddr])
+      peerInfo = makeLocalPeerInfo(manager, @[listenAddr])
 
     manager.deriveIdentifyCandidates = true
-    startAndDeferStop(manager, peerInfo)
+    startAndDeferStop(manager)
     manager.addMapper(addingMapper(@[upnpAddr]), AddrSource.Upnp)
     manager.addMapper(addingMapper(@[relayAddr]), AddrSource.Circuit)
 
@@ -1473,13 +1636,15 @@ suite "AddressManager verify and announce":
         PeerId.random(), observed, observerAddress.observerAddr()
       )
 
-    await peerInfo.update()
+    await resolveAndPublish(manager, peerInfo)
 
     checkUntilTimeout:
-      # the refuted LAN listen address stays; the confirmed IPv4 replaces the relay
-      peerInfo.addrs == @[listenAddr, upnpAddr]
       manager.confirmedAddrs() == @[upnpAddr]
       manager.reachability() == NetworkReachability.Reachable
+
+    await resolveAndPublish(manager, peerInfo)
+    # The refuted LAN listen address stays; the confirmed IPv4 replaces the relay.
+    check peerInfo.current.addrs == @[listenAddr, upnpAddr]
 
     check:
       # the relayed candidate is announced yet never verified
@@ -1513,7 +1678,7 @@ suite "Switch-owned AddressManager":
       await switch.stop()
 
     check:
-      switch.peerInfo.addressMappers.len == 1
+      switch.addressManager.mapperSources().len == 1
       switch.addressManager.mapperSources() == @[AddrSource.Autonat]
 
   asyncTest "identify feeds the manager which the switch owns":
@@ -1593,7 +1758,7 @@ suite "Switch-owned AddressManager":
     let
       built = makeStandardSwitch(ma("/memorytransport/*"))
       switch = Switch(
-        peerInfo: built.peerInfo,
+        localPeerInfo: built.localPeerInfo,
         connManager: built.connManager,
         transports: built.transports,
         muxedUpgrade: built.muxedUpgrade,

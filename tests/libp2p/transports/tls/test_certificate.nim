@@ -14,7 +14,7 @@ suite "Certificate roundtrip tests":
   test "generate then parse with DER ecoding":
     let schemes = @[Ed25519, Secp256k1, ECDSA]
     for scheme in schemes:
-      let keypair = KeyPair.random(scheme, rng()).tryGet()
+      let keypair = KeyPair.random(scheme)
       let peerId = PeerId.init(keypair.pubkey).tryGet()
 
       let certX509 = generateX509(keypair, encodingFormat = EncodingFormat.DER)
@@ -25,7 +25,7 @@ suite "Certificate roundtrip tests":
         cert.verify(cert.peerId())
 
   test "verified identity key matches peer id":
-    let keypair = KeyPair.random(Ed25519, rng()).tryGet()
+    let keypair = KeyPair.random()
     let peerId = PeerId.init(keypair.pubkey).tryGet()
     let otherPeerId = PeerId.random()
 
@@ -45,7 +45,7 @@ suite "Certificate roundtrip tests":
         actualPeerId != otherPeerId
 
   test "generate with invalid validity time":
-    let keypair = KeyPair.random(Ed25519, rng()).tryGet()
+    let keypair = KeyPair.random()
 
     # past
     var validFrom = (now() - 3.days).toTime()
@@ -145,14 +145,14 @@ suite "utilities test":
       res.error().detail.startsWith(badTime & ": ")
 
   test "validTo":
-    let keypair = KeyPair.random(Ed25519, rng()).tryGet()
+    let keypair = KeyPair.random()
     let expiration = fromUnix(1735736706)
     let cert = generateX509(keypair, validTo = expiration, encodingFormat = PEM)
 
     check validTo(cert.certificate, PEM).get() == expiration
 
   test "KeyPair to cert_key_t":
-    let key = KeyPair.random(PKScheme.RSA, rng()).get()
+    let key = KeyPair.random(PKScheme.ECDSA)
 
     let rawSeckey: seq[byte] = key.seckey.getRawBytes.valueOr:
       raiseAssert "Failed to get seckey raw bytes (DER)"
@@ -218,7 +218,7 @@ suite "utilities test":
         .error() == CERT_ERROR_CN_EMPTY
 
   test "parse rejects a certificate with an invalid validity time":
-    let keypair = KeyPair.random(Ed25519, rng()).tryGet()
+    let keypair = KeyPair.random()
     let validFrom = fromUnix(157813200)
     let validTo = fromUnix(67090165200)
     for time in [validFrom, validTo]:
@@ -250,7 +250,7 @@ suite "utilities test":
     const
       ValidFromUnix = 1735736706
       ValidToUnix = 1767272706
-    let keypair = KeyPair.random(Ed25519, rng()).tryGet()
+    let keypair = KeyPair.random()
     let der = generateX509(
       keypair, validFrom = fromUnix(ValidFromUnix), validTo = fromUnix(ValidToUnix)
     ).certificate

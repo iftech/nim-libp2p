@@ -21,7 +21,7 @@ jobs:
   test:
     env:
       NIMBLE_COMMIT: aa8e6ea09ecac774b6fad42552569ce07bef37ec # v0.24.1
-    timeout-minutes: 65
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
@@ -165,6 +165,7 @@ jobs:
 
       - name: Run tests
         id: run-tests
+        timeout-minutes: 20
         run: |
           ./tests/test_all --output-level=VERBOSE --console --xml:tests/results_test_all.xml
 
@@ -193,7 +194,7 @@ jobs:
       actions: write
       checks: write
       contents: read
-    timeout-minutes: 65
+    timeout-minutes: 75
 
     defaults:
       run:
@@ -267,6 +268,7 @@ jobs:
 
       - name: Run tests
         id: run-tests
+        timeout-minutes: 20
         # orc frees at collection time, so LeakSanitizer reports live objects.
         env:
           ASAN_OPTIONS: detect_leaks=0

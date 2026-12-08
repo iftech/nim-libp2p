@@ -23,7 +23,7 @@ import
   ../../../utils/future,
   ../../../signed_envelope
 
-# TODO:
+# TODO:3628
 # * Eventually replace std/times by chronos/timer. Currently chronos/timer
 #   doesn't offer the possibility to get a datetime in UNIX UTC
 # * Eventually add an access control list in the handleReserve, handleConnect
@@ -79,7 +79,7 @@ proc createReserveResponse(
   let
     expireUnix = expire.toTime.toUnix.uint64
     v = Voucher.init(r.switch.peerInfo.peerId, pid, expireUnix)
-    sv = ?SignedVoucher.init(r.switch.peerInfo.privateKey, v)
+    sv = ?SignedVoucher.init(r.switch.localPeerInfo.privateKey, v)
     ma = ?MultiAddress.init("/p2p/" & $r.switch.peerInfo.peerId).orErr(
       CryptoError.KeyError
     )
@@ -392,13 +392,12 @@ proc new*(
   )
 
   proc handleStream(
-      stream: Stream, proto: string
+      stream: Stream, proto: ProtoCodec
   ) {.async: (raises: [CancelledError]).} =
     try:
-      case proto
-      of RelayV2HopCodec:
+      if proto == RelayV2HopCodec:
         await r.handleHopStreamV2(stream)
-      of RelayV1Codec:
+      elif proto == RelayV1Codec:
         await r.handleStreamV1(stream)
     except CancelledError as exc:
       trace "cancelled relayv2 handler"
@@ -435,7 +434,7 @@ method start*(r: Relay): Future[void] {.async: (raises: [CancelledError], raw: t
     return fut
   r.reservationLoop = r.deletesReservation()
   r.started = true
-  info "Circuit relay service started", protocols = r.codecs #nolint
+  info "Circuit relay service started", protocols = r.codecs
   fut
 
 method stop*(r: Relay): Future[void] {.async: (raises: [], raw: true).} =

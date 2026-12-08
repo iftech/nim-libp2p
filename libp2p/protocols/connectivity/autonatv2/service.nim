@@ -113,7 +113,7 @@ method start*(
     manager.addMapper(self.addressMapper, AddrSource.Autonat)
 
   # resolve the candidates first: registering the verifier restarts the heartbeat
-  await switch.peerInfo.update()
+  await switch.refreshAddresses()
   manager.verifier = self.verifier
 
   # the first runs find no peer to ask; a new peer ends the Unknown state now
@@ -138,7 +138,7 @@ method stop*(
   manager.deriveIdentifyCandidates = false
   if self.config.enableAddressMapper:
     manager.removeMapper(self.addressMapper)
-  await switch.peerInfo.update()
+  await switch.refreshAddresses()
 
 proc setStatusAndConfidenceHandler*(
     self: AutonatV2Service, handler: StatusAndConfidenceHandler
