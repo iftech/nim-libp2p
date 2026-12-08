@@ -92,7 +92,7 @@ runLint:
   step "Forbidden patterns across project":
     ignoredPatterns = [
       "./examples/**/*", "./tools/**/*", "./tests/benchmarks/**/*",
-      "./tests/interop/**/*", "./interop/**/*"
+      "./tests/interop/**/*", "./interop/**/*",
     ]
     check patterns:
       severity = error
