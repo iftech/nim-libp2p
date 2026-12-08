@@ -369,3 +369,10 @@ suite "Circuit Relay":
     )
     check:
       noCircuit.isOfError(MissingCircuitCause)
+
+    let noDestination = await transport.tryDial(
+      ma($srelay.peerInfo.addrs[0] & "/p2p/" & $srelay.peerInfo.peerId & "/p2p-circuit"),
+      Opt.none(PeerId),
+    )
+    check:
+      noDestination.isOfError(MissingPeerIdCause)

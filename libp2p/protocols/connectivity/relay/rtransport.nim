@@ -65,6 +65,8 @@ const
   MissingCircuitCause* = "missing p2p-circuit"
   NoRelayCause* = "Relay doesn't exist"
   InvalidDialAddressCause* = "dial address not valid"
+  MissingPeerIdCause* = "relay dial needs a peer id"
+    ## The dial gives no destination peer id.
 
 proc parseRelayAddr(ma: MultiAddress): LPResult[RelayAddr] =
   let parts = ?ma.len()
@@ -122,6 +124,16 @@ proc tryDial*(
 
   dialed
 
+proc tryDial*(
+    self: RelayTransport, ma: MultiAddress, peerId: Opt[PeerId]
+): Future[LPResult[RawConn]] {.async: (raises: [CancelledError]).} =
+  ## Dials the destination `peerId` through the relay address `ma`.
+  let pid = peerId.valueOr:
+    return err($ma, MissingPeerIdCause)
+  let address = MultiAddress.init($ma & "/p2p/" & $pid).valueOr:
+    return err(error, InvalidDialAddressCause)
+  await self.tryDial(address)
+
 proc dial*(
     self: RelayTransport, ma: MultiAddress
 ): Future[RawConn] {.async: (raises: [RelayDialError, CancelledError]).} =
@@ -134,12 +146,8 @@ method dial*(
     peerId: Opt[PeerId] = Opt.none(PeerId),
     dir: Direction = Direction.Out,
 ): Future[RawConn] {.async: (raises: [transport.TransportError, CancelledError]).} =
-  peerId.ifValue(pid):
-    let address = MultiAddress.init($ma & "/p2p/" & $pid).valueOr:
-      raise error.toException(transport.TransportDialError, "relay dial failed")
-    let conn = (await self.tryDial(address)).valueOr:
-      raise error.toException(transport.TransportDialError, "relay dial failed")
-    return conn
+  (await self.tryDial(ma, peerId)).valueOr:
+    raise error.toException(transport.TransportDialError, "relay dial failed")
 
 method handles*(self: RelayTransport, ma: MultiAddress): bool {.gcsafe.} =
   if ma.protocols.isErr() or ma.len().get(0) < 2:
