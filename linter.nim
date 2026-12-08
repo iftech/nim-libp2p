@@ -17,70 +17,70 @@ runLint:
   ignoredPatterns =
     ["**/nimbledeps/**/*", "**/nimcache*/**", "./build/**/*", "./nim_runtime/**/*"]
 
-    step "Check chronicles messages":
-      check messageEndsWithPunctuation:
-        severity = error
-      check messageMaxSentences:
-        severity = error
+  step "Check chronicles messages":
+    check messageEndsWithPunctuation:
+      severity = error
+    check messageMaxSentences:
+      severity = error
 
-    step "Check chronicles fields":
-      check fieldNameLength:
-        severity = error
-        settings:
-          minLength = 3
-          exceptions = ["id", "ip"]
-      check errForException:
-        severity = error
-        settings:
-          field = "err"
-          aliases = ["description", "error", "message", "msg"]
-      check noPayloadWhenElevated:
-        severity = error
-        settings:
-          levels = ["warn", "error"]
-          fields = [
-            "msg", "message", "buffer", "record", "reply", "response", "rpcMsg", "data",
-            "encoded", "certificate", "ticket", "key",
-          ]
+  step "Check chronicles fields":
+    check fieldNameLength:
+      severity = error
+      settings:
+        minLength = 3
+        exceptions = ["id", "ip"]
+    check errForException:
+      severity = error
+      settings:
+        field = "err"
+        aliases = ["description", "error", "message", "msg"]
+    check noPayloadWhenElevated:
+      severity = error
+      settings:
+        levels = ["warn", "error"]
+        fields = [
+          "msg", "message", "buffer", "record", "reply", "response", "rpcMsg", "data",
+          "encoded", "certificate", "ticket", "key",
+        ]
 
-    step "Check polling assertions":
-      check checkUntilTimeout:
-        severity = hint
+  step "Check polling assertions":
+    check checkUntilTimeout:
+      severity = hint
 
-    step "Check future cancellation":
-      check completedCancel:
-        severity = hint
+  step "Check future cancellation":
+    check completedCancel:
+      severity = hint
 
-    step "Check license headers":
-      ignoredPatterns = ["./examples/**/*"]
-      check header:
-        severity = error
-        settings:
-          header = """# SPDX-License-Identifier: Apache-2.0 OR MIT
-  # Copyright (c) Status Research & Development GmbH
-  """
-          findingMsg = "missing or incorrect license header"
+  step "Check license headers":
+    ignoredPatterns = ["./examples/**/*"]
+    check header:
+      severity = error
+      settings:
+        header = """# SPDX-License-Identifier: Apache-2.0 OR MIT
+# Copyright (c) Status Research & Development GmbH
+"""
+        findingMsg = "missing or incorrect license header"
 
-    step "Check TODO issue references":
-      check todoWithIssue:
-        severity = error
+  step "Check TODO issue references":
+    check todoWithIssue:
+      severity = error
 
-    step "Check code style":
-      ignoredPatterns = ["./tools/**/*"]
-      check implicitResult:
-        severity = hint
+  step "Check code style":
+    ignoredPatterns = ["./tools/**/*"]
+    check implicitResult:
+      severity = hint
 
-    step "Unbounded log payloads":
-      semCheck boundedLogPayloads:
-        severity = error
-        settings:
-          ignoredTypes =
-            @["Duration", "MultiAddress", "IpAddress", "GroupId", "RateLimit"]
+  step "Unbounded log payloads":
+    semCheck boundedLogPayloads:
+      severity = error
+      settings:
+        ignoredTypes =
+          @["Duration", "MultiAddress", "IpAddress", "GroupId", "RateLimit"]
 
-    step "PeerId.random usage":
-      ignoredPatterns = ["./libp2p/**/*"]
-      semCheck peerIdRandom:
-        severity = error
+  step "PeerId.random usage":
+    ignoredPatterns = ["./libp2p/**/*"]
+    semCheck peerIdRandom:
+      severity = error
 
   step "Forbidden patterns across project":
     check patterns:
@@ -90,7 +90,8 @@ runLint:
         findingMsg = "Avoid using `sleepAsync`, especially as a way to solve races"
 
   step "Forbidden patterns across project":
-    ignoredPatterns = ["./examples/**/*", "./tools/**/*", "./tests/benchmarks/*", "./tests/interop/*"]
+    ignoredPatterns =
+      ["./examples/**/*", "./tools/**/*", "./tests/benchmarks/*", "./tests/interop/*"]
     check patterns:
       severity = error
       settings:
