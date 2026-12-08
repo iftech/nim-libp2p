@@ -33,6 +33,8 @@ const
     ## GETPEERS returns one peer per bucket, so a reply stays spread across
     ## buckets instead of concentrating in whichever the responder picks.
   Default_F_lookup* = 30
+  Default_LookupBucketWait* = 1.secs
+    ## How long a lookup waits on one bucket before it queries the next one.
   Default_F_return* = 10
   Default_E* = 900.secs
   Default_C*: uint64 = 1_000
@@ -110,6 +112,7 @@ type
     kRegister*: int
     kLookup*: int
     fLookup*: int
+    lookupBucketWait*: Duration
     fReturn*: int
     advertExpiry*: Duration
     advertCacheCap*: uint64
@@ -169,6 +172,7 @@ proc new*(
     kRegister = Default_K_register,
     kLookup = Default_K_lookup,
     fLookup = Default_F_lookup,
+    lookupBucketWait = Default_LookupBucketWait,
     fReturn = Default_F_return,
     advertExpiry = Default_E,
     advertCacheCap = Default_C,
@@ -186,10 +190,12 @@ proc new*(
   doAssert maxDialFailures > 0, "maxDialFailures must be > 0"
   doAssert dialBackoffBase > 0.nanoseconds, "dialBackoffBase must be > 0"
   doAssert dialBackoffMax > 0.nanoseconds, "dialBackoffMax must be > 0"
+  doAssert lookupBucketWait > 0.nanoseconds, "lookupBucketWait must be > 0"
   ServiceDiscoveryConfig(
     kRegister: kRegister,
     kLookup: kLookup,
     fLookup: fLookup,
+    lookupBucketWait: lookupBucketWait,
     fReturn: fReturn,
     advertExpiry: advertExpiry,
     advertCacheCap: advertCacheCap,

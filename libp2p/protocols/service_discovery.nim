@@ -240,6 +240,7 @@ method stop*(disco: ServiceDiscovery) {.async: (raises: []).} =
   await procCall stop(KadDHT(disco))
 
 proc lookup*(
-    disco: ServiceDiscovery, service: ServiceInfo
+    disco: ServiceDiscovery, service: ServiceInfo, timeout = InfiniteDuration
 ): Future[LPResult[seq[Advertisement]]] {.async: (raises: [CancelledError]).} =
-  return await disco.lookup(service.id.hashServiceId())
+  ## Look up providers of `service`, like the `ServiceId` overload.
+  return await disco.lookup(service.id.hashServiceId(), timeout)

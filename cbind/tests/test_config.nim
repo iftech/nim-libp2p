@@ -101,8 +101,32 @@ suite "cbind config":
         ),
         "fReturn exceeds the limit of " & $MaxFReturn & " (" & $(MaxFReturn + 1) & ")",
       ),
+      rejects(
+        "lookupBucketWaitMs without mount",
+        Libp2pConfig(serviceDiscovery: ServiceDiscoveryConfig(lookupBucketWaitMs: 500)),
+        needsMount,
+      ),
+      rejects(
+        "negative lookupBucketWaitMs",
+        Libp2pConfig(
+          serviceDiscovery: ServiceDiscoveryConfig(mount: true, lookupBucketWaitMs: -1)
+        ),
+        "lookupBucketWaitMs must be 0 or greater (-1)",
+      ),
     ]
     checkCases(cases, parseWithTcp)
+
+  test "parse: lookupBucketWaitMs reaches the core config":
+    proc bucketWait(ms: int64): Duration =
+      Libp2pConfig(
+        transports: TransportTcp,
+        serviceDiscovery: ServiceDiscoveryConfig(mount: true, lookupBucketWaitMs: ms),
+      )
+        .parse()
+        .get().serviceDiscovery.config.lookupBucketWait
+
+    check bucketWait(0) == Default_LookupBucketWait
+    check bucketWait(250) == 250.milliseconds
 
   test "parse: transports":
     const noTransport =

@@ -186,6 +186,17 @@ proc hasPeer*(rtable: RoutingTable, peerKey: Key): bool =
 proc hasPeerInMainTable*(disco: ServiceDiscovery, peerId: PeerId): bool =
   disco.rtable.hasPeer(peerId.toKey())
 
+proc privateKeyInBucket*(table: RoutingTable, bucketIdx: int): PrivateKey =
+  ## Draws keys until one lands in `bucketIdx`, which holds 1 / 2^(bucketIdx+1) of all ids.
+  doAssert bucketIdx in 0 ..< bucketCount(table.config.maxBuckets),
+    "bucket " & $bucketIdx & " is outside the table"
+  const MaxKeyDraws = 10_000
+  for _ in 0 ..< MaxKeyDraws:
+    let key = PrivateKey.random()
+    if table.bucketIndex(PeerId.init(key).get().toKey()) == bucketIdx:
+      return key
+  raiseAssert "no key in bucket " & $bucketIdx & " after " & $MaxKeyDraws & " draws"
+
 proc populateRoutingTable*(disco: ServiceDiscovery, count: int) =
   for i in 0 ..< count:
     discard disco.rtable.insert(PeerId.random())

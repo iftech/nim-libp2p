@@ -4,6 +4,7 @@
 import std/[sequtils, sets]
 import chronos, chronicles, results
 import ../../[peerid, switch, multiaddress, extended_peer_record]
+import ../../utils/future
 import ../kademlia
 import ../kademlia/types
 import
@@ -11,21 +12,23 @@ import
     types, routing_table_manager, service_discovery_metrics, registrar, connection,
     discovery_tracker,
   ]
-import ../../utils/future
 
 logScope:
   topics = "libp2p service-discovery"
-
-type LookupLog = ref object
-  queried, succeeded, failed, pending: int
 
 type GetAdsResult = object
   ads: seq[Advertisement]
   closerPeers: seq[PeerInfo]
 
-type BucketAds = object
+type LookupWalk = object
+  serviceId: ServiceId
+  searchTable: RoutingTable
+  limit: int
   found: HashSet[Advertisement]
-  closerPeers: seq[PeerInfo]
+  learned: seq[seq[Key]] ## closer peers filed by the bucket they fall in
+  bucketIdx: int ## the bucket the walk is at
+  inflight: seq[Future[LPResult[GetAdsResult]]]
+  queried, succeeded, failed, pending: int
 
 proc validAds(ads: seq[seq[byte]], serviceId: ServiceId): seq[Advertisement] =
   var validAds: seq[Advertisement] = @[]
@@ -127,69 +130,14 @@ proc processResponse(
       break
     found.incl(ad)
 
-proc drainCompletedPeers(
-    disco: ServiceDiscovery,
-    serviceId: ServiceId,
-    searchTable: RoutingTable,
-    pending: seq[Future[LPResult[GetAdsResult]]],
-) =
-  for fut in pending.filterIt(it.completed()):
-    fut.value().ifValue(reply):
-      disco.admitCloserPeers(
-        serviceId, disco.atMostOnePerBucket(searchTable, reply.closerPeers)
-      )
-      disco.tracker.recordProviders(serviceId, reply.ads, FromLookup)
-
-proc collectBucketAds(
-    disco: ServiceDiscovery,
-    serviceId: ServiceId,
-    searchTable: RoutingTable,
-    peers: seq[PeerId],
-    known: HashSet[Advertisement],
-    limit: int,
-    stats: LookupLog,
-): Future[BucketAds] {.async: (raises: [CancelledError]).} =
-  var bucketAds = BucketAds(found: known)
-  var pending: seq[Future[LPResult[GetAdsResult]]] =
-    peers.mapIt(Future[LPResult[GetAdsResult]](dispatchGetAds(disco, it, serviceId)))
-  let queries = pending
-  stats.queried += queries.len
-  defer:
-    for fut in queries:
-      if not fut.finished():
-        stats.pending.inc()
-      elif fut.completed() and fut.value().isOk():
-        stats.succeeded.inc()
-      else:
-        stats.failed.inc()
-    pending.cancelSoon()
-
-  let deadline = Moment.fromNow(disco.config.timeout)
-  for _ in 0 ..< pending.len:
-    let timeLeft = deadline - Moment.now()
-    if timeLeft <= ZeroDuration:
-      break
-
-    let wrapper = one(pending)
-    if not (await wrapper.withTimeout(timeLeft)):
-      break
-
-    let completedFut = wrapper.value()
-    pending.del(pending.find(completedFut))
-
-    if completedFut.completed():
-      let res = completedFut.value()
-      if res.isOk():
-        var reply = res.value()
-        reply.closerPeers = disco.atMostOnePerBucket(searchTable, reply.closerPeers)
-        bucketAds.closerPeers.add(reply.closerPeers)
-        disco.processResponse(serviceId, reply, bucketAds.found, limit)
-
-    if bucketAds.found.len >= limit:
-      disco.drainCompletedPeers(serviceId, searchTable, pending)
-      break
-
-  return bucketAds
+proc queryGetAds(
+    disco: ServiceDiscovery, peerId: PeerId, serviceId: ServiceId
+): Future[LPResult[GetAdsResult]] {.async: (raises: [CancelledError]).} =
+  let query = dispatchGetAds(disco, peerId, serviceId)
+  if not await query.withTimeout(disco.config.timeout):
+    await noCancel(query.cancelAndWait())
+    return err($peerId, "get ads timed out")
+  await query
 
 proc registerInterest*(disco: ServiceDiscovery, serviceId: string): bool =
   ## Register interest in a service so its routing table is created and kept
@@ -237,10 +185,82 @@ proc recordCloserPeers(
     if peerIdx > afterBucket:
       learned[peerIdx].add(key)
 
+func isFull(walk: ref LookupWalk): bool =
+  len(walk.found) >= walk.limit
+
+proc handleReply(
+    disco: ServiceDiscovery, walk: ref LookupWalk, reply: LPResult[GetAdsResult]
+) =
+  var response = reply.valueOr:
+    walk.failed.inc()
+    return
+
+  walk.succeeded.inc()
+  response.closerPeers =
+    disco.atMostOnePerBucket(walk.searchTable, response.closerPeers)
+  disco.processResponse(walk.serviceId, response, walk.found, walk.limit)
+  disco.recordCloserPeers(
+    walk.searchTable, response.closerPeers, walk.bucketIdx, walk.learned
+  )
+
+proc collectReplies(disco: ServiceDiscovery, walk: ref LookupWalk) =
+  for fut in walk.inflight.filterIt(it.completed()):
+    disco.handleReply(walk, fut.value())
+  walk.inflight.keepItIf(not it.finished())
+
+proc awaitReplies(
+    disco: ServiceDiscovery,
+    walk: ref LookupWalk,
+    watched: seq[Future[LPResult[GetAdsResult]]],
+    deadline: Moment,
+) {.async: (raises: [CancelledError]).} =
+  while not walk.isFull() and watched.anyIt(not it.finished()):
+    let left = deadline.timeLeft()
+    if left.isZero():
+      break
+    discard await race(walk.inflight).withTimeout(left)
+    disco.collectReplies(walk)
+
+proc walkBuckets(
+    disco: ServiceDiscovery, walk: ref LookupWalk
+) {.async: (raises: [CancelledError]).} =
+  ## Query the buckets from far to close. A bucket gets `lookupBucketWait`,
+  ## then the walk moves on and its slow queries keep running, each capped at
+  ## `config.timeout`.
+  defer:
+    disco.collectReplies(walk)
+    walk.pending = len(walk.inflight)
+    await noCancel(walk.inflight.cancelAndWait())
+
+  for bucketIdx in 0 ..< len(walk.learned):
+    if walk.isFull():
+      return
+
+    walk.bucketIdx = bucketIdx
+    var candidates = walk.learned[bucketIdx]
+    if bucketIdx < len(walk.searchTable.buckets):
+      candidates.add(walk.searchTable.buckets[bucketIdx].peers)
+    candidates = candidates.deduplicate()
+    if len(candidates) == 0:
+      continue
+
+    let bucket = disco.peersToQuery(candidates).mapIt(
+        Future[LPResult[GetAdsResult]](disco.queryGetAds(it, walk.serviceId))
+      )
+    walk.queried += len(bucket)
+    walk.inflight.add(bucket)
+    await disco.awaitReplies(
+      walk, bucket, Moment.now() + disco.discoConfig.lookupBucketWait
+    )
+
+  # each query caps itself at `config.timeout`, so all end by this deadline
+  await disco.awaitReplies(walk, walk.inflight, Moment.now() + disco.config.timeout)
+
 proc lookup*(
-    disco: ServiceDiscovery, serviceId: ServiceId
+    disco: ServiceDiscovery, serviceId: ServiceId, timeout = InfiniteDuration
 ): Future[LPResult[seq[Advertisement]]] {.async: (raises: [CancelledError]).} =
-  ## Look up providers for a specific service id.
+  ## Look up providers for a specific service id. Once `timeout` passes, it
+  ## cancels the pending queries and returns the ads found so far.
   cd_lookup_requests.inc()
 
   disco.tracker.startInterest(serviceId)
@@ -253,42 +273,41 @@ proc lookup*(
   let searchTable = disco.rtManager.getTable(serviceId).valueOr:
     return err($serviceId, "service table not found for service id")
 
-  var found = initHashSet[Advertisement]()
-  let stats = LookupLog()
+  let walk = (ref LookupWalk)(
+    serviceId: serviceId,
+    searchTable: searchTable,
+    limit: disco.discoConfig.fLookup,
+    learned: newSeq[seq[Key]](bucketCount(searchTable.config.maxBuckets)),
+  )
   var outcome = "cancelled"
   defer:
     debug "Service provider lookup finished",
       serviceId,
       outcome,
-      advertisements = found.len,
-      queried = stats.queried,
-      succeeded = stats.succeeded,
-      failed = stats.failed,
-      pending = stats.pending
+      advertisements = len(walk.found),
+      queried = walk.queried,
+      succeeded = walk.succeeded,
+      failed = walk.failed,
+      pending = walk.pending
 
   let local = await dispatchGetAds(disco, disco.switch.peerInfo.peerId, serviceId)
   local.ifValue(response):
-    disco.processResponse(serviceId, response, found, disco.discoConfig.fLookup)
+    disco.processResponse(serviceId, response, walk.found, walk.limit)
 
-  var learned = newSeq[seq[Key]](bucketCount(searchTable.config.maxBuckets))
-  for bucketIdx in 0 ..< learned.len:
-    if found.len >= disco.discoConfig.fLookup:
-      break
-
-    var candidates = learned[bucketIdx]
-    if bucketIdx < searchTable.buckets.len:
-      candidates.add(searchTable.buckets[bucketIdx].peers)
-    candidates = candidates.deduplicate()
-    if candidates.len == 0:
-      continue
-
-    let peers = disco.peersToQuery(candidates)
-    let bucketAds = await disco.collectBucketAds(
-      serviceId, searchTable, peers, found, disco.discoConfig.fLookup, stats
-    )
-    found = bucketAds.found
-    disco.recordCloserPeers(searchTable, bucketAds.closerPeers, bucketIdx, learned)
-
-  outcome = if found.len >= disco.discoConfig.fLookup: "limitReached" else: "completed"
-  cd_lookup_peers_found.inc(found.len.int64)
-  return ok(found.toSeq)
+  let walking = disco.walkBuckets(walk)
+  try:
+    if not await walking.withTimeout(timeout):
+      # withTimeout leaves the walk running when `timeout` is zero
+      await walking.cancelAndWait()
+  except CancelledError as e:
+    await noCancel(walking.cancelAndWait())
+    raise e
+  outcome =
+    if not walking.completed():
+      "deadline"
+    elif walk.isFull():
+      "limitReached"
+    else:
+      "completed"
+  cd_lookup_peers_found.inc(len(walk.found).int64)
+  return ok(walk.found.toSeq)

@@ -7,15 +7,19 @@ import
   ../../../../libp2p/[
     crypto/crypto,
     peerid,
+    protocols/kademlia,
     protocols/kademlia/types,
     protocols/service_discovery/advertiser,
     protocols/service_discovery/discoverer,
+    protocols/service_discovery/routing_table_manager,
     protocols/service_discovery/types,
     switch,
   ]
 import ../../../../libp2p/protocols/kademlia/protobuf as kad_protobuf
 import ../../../tools/[fault_stream, lifecycle, unittest]
 import ../utils
+
+const BucketWait = 50.millis
 
 suite "Service Discovery Component - Lookup Get Ads":
   teardown:
@@ -334,3 +338,139 @@ suite "Service Discovery Component - Lookup Get Ads":
     check:
       found.get().len == 0
       Moment.now() - started < 5.seconds
+
+  asyncTest "lookup reaches an ad behind silent buckets before its timeout":
+    const
+      SilentBuckets = 3
+      QueryTimeout = 2.secs
+      LookupTimeout = 1.secs
+        # under QueryTimeout: waiting out one silent bucket misses the ad
+    let conf =
+      ServiceDiscoveryConfig.new(safetyParam = 0.0, lookupBucketWait = BucketWait)
+    let kadConfig =
+      KadDHTConfig.new(timeout = QueryTimeout, disableBootstrapping = true)
+    let discovererNode =
+      setupServiceDiscoveryNode(discoConfig = conf, kadConfig = kadConfig)
+    let serviceName = "behind-silent-buckets"
+    let serviceId = serviceName.hashServiceId()
+    check discovererNode.registerInterest(serviceName)
+    let table = discovererNode.rtManager.getTable(serviceId).get()
+
+    var registrars: seq[ServiceDiscovery] = @[]
+    for bucketIdx in 0 .. SilentBuckets:
+      registrars.add(
+        setupServiceDiscoveryNode(
+          discoConfig = conf,
+          privateKey = Opt.some(table.privateKeyInBucket(bucketIdx)),
+          kadConfig = kadConfig,
+        )
+      )
+    for silent in registrars[0 ..< SilentBuckets]:
+      silent.handler = readTillEof()
+    let holder = registrars[SilentBuckets]
+    let ad = makeAdvertisement(serviceName)
+    holder.registrar.seedAd(serviceId, ad)
+    startAndDeferStop(registrars & discovererNode)
+    for registrar in registrars:
+      await connect(registrar, discovererNode)
+      check table.insert(registrar.switch.peerInfo.peerId)
+
+    let found = await discovererNode.lookup(serviceId, LookupTimeout)
+    check found.get() == @[ad]
+
+  asyncTest "lookup timeout returns the ads found before it":
+    const
+      QueryTimeout = 3.secs
+      LookupTimeout = 500.millis
+    let conf =
+      ServiceDiscoveryConfig.new(safetyParam = 0.0, lookupBucketWait = BucketWait)
+    let kadConfig =
+      KadDHTConfig.new(timeout = QueryTimeout, disableBootstrapping = true)
+    let (holder, silent, serviceName) = setupRegistrarsInDistinctBuckets(conf)
+    let discovererNode =
+      setupServiceDiscoveryNode(discoConfig = conf, kadConfig = kadConfig)
+    let serviceId = serviceName.hashServiceId()
+    let ad = makeAdvertisement(serviceName)
+    holder.registrar.seedAd(serviceId, ad)
+    silent.handler = readTillEof()
+    startAndDeferStop(@[holder, silent, discovererNode])
+    await connect(holder, discovererNode)
+    await connect(silent, discovererNode)
+
+    let started = Moment.now()
+    let found = await discovererNode.lookup(serviceId, LookupTimeout)
+    check:
+      found.get() == @[ad]
+      Moment.now() - started < QueryTimeout
+
+  asyncTest "lookup keeps a reply that arrives after the walk moved on":
+    let conf =
+      ServiceDiscoveryConfig.new(safetyParam = 0.0, lookupBucketWait = BucketWait)
+    let (late, next, serviceName) = setupRegistrarsInDistinctBuckets(conf)
+    let discovererNode = setupServiceDiscoveryNode(discoConfig = conf)
+    let ad = makeAdvertisement(serviceName)
+    let adBytes = ad.encode().get()
+    let walkedOn = newAsyncEvent()
+
+    proc adsReply(ads: seq[seq[byte]]): seq[byte] =
+      kad_protobuf.Message(
+        msgType: kad_protobuf.MessageType.getAds,
+        getAds: Opt.some(kad_protobuf.GetAdsMessage(advertisements: ads)),
+      ).encode()
+
+    late.handler = proc(
+        stream: Stream, proto: ProtoCodec
+    ) {.async: (raises: [CancelledError]).} =
+      try:
+        discard await stream.readLp(ServiceDiscoveryMaxMsgSize)
+        # Hold the reply until the walk queries the next bucket.
+        await walkedOn.wait()
+        await stream.writeLp(adsReply(@[adBytes]))
+      except LPStreamError as e:
+        raiseAssert "unexpected error: " & e.msg
+      finally:
+        await noCancel stream.close()
+    next.handler = proc(
+        stream: Stream, proto: ProtoCodec
+    ) {.async: (raises: [CancelledError]).} =
+      try:
+        discard await stream.readLp(ServiceDiscoveryMaxMsgSize)
+        walkedOn.fire()
+        await stream.writeLp(adsReply(@[]))
+      except LPStreamError as e:
+        raiseAssert "unexpected error: " & e.msg
+      finally:
+        await noCancel stream.close()
+    startAndDeferStop(@[late, next, discovererNode])
+    await connect(late, discovererNode)
+    await connect(next, discovererNode)
+
+    let found = await discovererNode.lookup(serviceName.hashServiceId())
+    check found.get() == @[ad]
+
+  asyncTest "lookup stops at fLookup without waiting for a slow query":
+    const
+      QueryTimeout = 3.secs
+      Limit = 1
+    let conf = ServiceDiscoveryConfig.new(
+      safetyParam = 0.0, fLookup = Limit, lookupBucketWait = BucketWait
+    )
+    let kadConfig =
+      KadDHTConfig.new(timeout = QueryTimeout, disableBootstrapping = true)
+    # The first bucket is silent, so the walk reaches the holder after BucketWait.
+    let (silent, holder, serviceName) = setupRegistrarsInDistinctBuckets(conf)
+    let discovererNode =
+      setupServiceDiscoveryNode(discoConfig = conf, kadConfig = kadConfig)
+    let serviceId = serviceName.hashServiceId()
+    let ad = makeAdvertisement(serviceName)
+    holder.registrar.seedAd(serviceId, ad)
+    silent.handler = readTillEof()
+    startAndDeferStop(@[holder, silent, discovererNode])
+    await connect(holder, discovererNode)
+    await connect(silent, discovererNode)
+
+    let started = Moment.now()
+    let found = await discovererNode.lookup(serviceId)
+    check:
+      found.get() == @[ad]
+      Moment.now() - started < QueryTimeout

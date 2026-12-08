@@ -7,7 +7,10 @@ import chronos, results
 import
   ../../../../libp2p/[
     multiaddress,
+    protocols/kademlia,
     protocols/service_discovery/connection,
+    protocols/service_discovery/discoverer,
+    protocols/service_discovery/routing_table_manager,
     protocols/service_discovery/service_discovery_metrics,
     protocols/service_discovery/types,
     stream/connection,
@@ -31,6 +34,18 @@ proc sendOver(
     peerId,
     kad_protobuf.Message(msgType: kad_protobuf.MessageType.getAds, key: makeServiceId()),
   )
+
+proc lookupOver(
+    stream: FaultStream, serviceName: string, timeout = InfiniteDuration
+): Future[LPResult[seq[Advertisement]]] {.async: (raises: [CancelledError, LPError]).} =
+  ## Lookup whose only peer answers every query on `stream`.
+  let node = setupServiceDiscoveryNode()
+  node.switch = FaultSwitch.new(node.switch, stream)
+  check node.registerInterest(serviceName)
+  let peerId = PeerId.random()
+  node.switch.peerStore[AddressBook][peerId] = @[makeMultiAddress("127.0.0.1")]
+  check node.rtManager.getTable(serviceName.hashServiceId()).get().insert(peerId)
+  await node.lookup(serviceName.hashServiceId(), timeout)
 
 suite "Service Discovery Component - Fault Stream":
   teardown:
@@ -115,3 +130,39 @@ suite "Service Discovery Component - Fault Stream":
       countAfter == countBefore + 1.0
       observedMs >= replyDelay.toMilliseconds()
       observedMs < 5000.0
+
+  asyncTest "a lookup that ends cancels its queries":
+    const LookupTimeout = 100.millis
+    let atTimeout = FaultStream.new(onWrite = Fault.Hang)
+    let cancelled = FaultStream.new(onWrite = Fault.Hang)
+    defer:
+      for stream in [atTimeout, cancelled]:
+        await stream.close()
+
+    checkpoint "timeout"
+    let found = await lookupOver(atTimeout, "timeout-service", LookupTimeout)
+    check:
+      len(found.get()) == 0
+      atTimeout.cancels == 1
+      atTimeout.wasResetLocally()
+
+    checkpoint "zero timeout"
+    let atZero = FaultStream.new(onWrite = Fault.Hang)
+    defer:
+      await atZero.close()
+    let started = Moment.now()
+    let empty = await lookupOver(atZero, "zero-timeout-service", ZeroDuration)
+    check:
+      len(empty.get()) == 0
+      Moment.now() - started < Default_LookupBucketWait
+      atZero.cancels == 1
+      atZero.wasResetLocally()
+
+    checkpoint "cancel"
+    let pending = lookupOver(cancelled, "cancelled-service")
+    await cancelled.hung.wait()
+    await pending.cancelAndWait()
+    check:
+      pending.cancelled()
+      cancelled.cancels == 1
+      cancelled.wasResetLocally()
