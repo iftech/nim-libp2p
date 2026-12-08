@@ -241,7 +241,7 @@ proc responderMessageB(messageA: seq[byte], fault: ResponderFault): seq[byte] =
 
   var messageB = e.publicKey.getBytes # -> e
   ss.mixHash(e.publicKey)
-  ss.mixKey(dh(e.privateKey, re)) # ee
+  ss.mixKeyDh(e.privateKey, re) # ee
 
   var
     kemCiphertext: MLKEM768CiphertextBytes
@@ -254,7 +254,7 @@ proc responderMessageB(messageA: seq[byte], fault: ResponderFault): seq[byte] =
     ss.mixKey(kemSecret.bytes)
 
   messageB.add(ss.sealField(s.publicKey, fault == staticTagFlipped)) # -> s
-  ss.mixKey(dh(s.privateKey, re)) # es
+  ss.mixKeyDh(s.privateKey, re) # es
 
   try:
     let payload = encodeHandshakePayload(identity, identityBytes, s.publicKey, @[])
