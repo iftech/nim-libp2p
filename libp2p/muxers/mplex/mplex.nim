@@ -258,7 +258,11 @@ method newStream*(
   let channel = m.newStreamInternal(timeout = m.inChannTimeout)
 
   if not lazy:
-    await channel.open()
+    try:
+      await channel.open()
+    except CancelledError as e:
+      await noCancel channel.reset()
+      raise e
 
   return Connection(channel)
 
