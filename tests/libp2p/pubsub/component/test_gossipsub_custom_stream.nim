@@ -159,7 +159,7 @@ suite "GossipSub Component - Custom Stream Support":
     checkUntilTimeout:
       nodes[0].extensionsState.peerHasTopicStreams(nodes[1].switch.peerInfo.peerId)
     let peer = nodes[0].peers.getOrDefault(nodes[1].switch.peerInfo.peerId)
-    var message = Message.init(nodes[0].switch.peerInfo, "reply", topic, 10'u64)
+    var message = Message.init(nodes[0].switch.peerInfo.peerId, "reply", topic, 10'u64)
     check message.signMessage(nodes[0].localPeerInfo.privateKey).isOk
     let rpc = RPCMsg(messages: @[message])
     nodes[0].broadcastResponse(

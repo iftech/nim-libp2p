@@ -1073,18 +1073,15 @@ method publish*(
     warn "Empty topic, skipping publish"
     return 0
 
-  let msg =
-    if g.anonymize:
-      Message.init(Opt.none(PeerInfo), data, topic, Opt.none(uint64))
-    else:
-      inc g.msgSeqno
-      var message =
-        Message.init(g.localPeerInfo.peerId, data, topic, Opt.some(g.msgSeqno))
-      if g.sign:
-        message.signMessage(g.localPeerInfo.privateKey).isOkOr:
-          error "Failed to sign pubsub message", error = error
-          return 0
-      message
+  if not g.anonymize:
+    inc g.msgSeqno
+
+  var msg =
+    Message.init(g.localPeerInfo.peerId, data, topic, g.msgSeqno).anonymize(g.anonymize)
+  if g.sign and not g.anonymize:
+    msg.signMessage(g.localPeerInfo.privateKey).isOkOr:
+      error "Failed to sign pubsub message", error = error
+      return 0
 
   # Application-published messages are never split - reject oversized messages
   # up front so the caller can handle the error before any dedup/cache side

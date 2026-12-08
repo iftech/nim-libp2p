@@ -49,7 +49,8 @@ suite "GossipSub Component - Topic streams lifecycle":
     defer:
       await stream.close()
     await stream.writeLp(TopicRPCHeader(topic: topic).encode())
-    var firstMsg = Message.init(nodes[1].switch.peerInfo, firstMessage, topic, 1'u64)
+    var firstMsg =
+      Message.init(nodes[1].switch.peerInfo.peerId, firstMessage, topic, 1'u64)
     check firstMsg.signMessage(nodes[1].localPeerInfo.privateKey).isOk
     await stream.writeLp(firstMsg.topicRPC().encode())
     check (await handled.popFirst()) == firstMessage
@@ -59,7 +60,8 @@ suite "GossipSub Component - Topic streams lifecycle":
     # nodes[0] never writes on this stream, so reading 0 bytes means it closed its side
     check (await stream.readOnce(addr data, 1)) == 0
 
-    var secondMsg = Message.init(nodes[1].switch.peerInfo, secondMessage, topic, 2'u64)
+    var secondMsg =
+      Message.init(nodes[1].switch.peerInfo.peerId, secondMessage, topic, 2'u64)
     check secondMsg.signMessage(nodes[1].localPeerInfo.privateKey).isOk
     await stream.writeLp(secondMsg.topicRPC().encode())
     await readerDone.wait()

@@ -34,7 +34,8 @@ suite "GossipSub Component - Topic streams violations and penalties":
     let peer = nodes[0].peers.getOrDefault(nodes[1].switch.peerInfo.peerId)
     check peer.extensionsState.peerHasTopicStreams(peer.peerId)
 
-    let msg = Message.init(nodes[0].switch.peerInfo, "invalid stream", topic, 20'u64)
+    let msg =
+      Message.init(nodes[0].switch.peerInfo.peerId, "invalid stream", topic, 20'u64)
     peer.trackSend(
       peer.sendEncoded(RPCMsg.withMessages(msg).encode(false), MessagePriority.High)
     )
@@ -101,7 +102,7 @@ suite "GossipSub Component - Topic streams violations and penalties":
     defer:
       await topicStream.close()
     await topicStream.writeLp(TopicRPCHeader(topic: topic).encode())
-    var message = Message.init(peer.peerInfo, msg, topic, 1'u64)
+    var message = Message.init(peer.peerInfo.peerId, msg, topic, 1'u64)
     check message.signMessage(peer.localPeerInfo.privateKey).isOk
     await topicStream.writeLp(message.topicRPC().encode())
     check (await handled.popFirst()) == msg
@@ -158,7 +159,7 @@ suite "GossipSub Component - Topic streams violations and penalties":
     defer:
       await stream.close()
     await stream.writeLp(TopicRPCHeader(topic: topic).encode())
-    var message = Message.init(peer.peerInfo, msg, topic, 1'u64)
+    var message = Message.init(peer.peerInfo.peerId, msg, topic, 1'u64)
     check message.signMessage(peer.localPeerInfo.privateKey).isOk
     await stream.writeLp(message.topicRPC().encode())
     check (await handled.popFirst()) == msg
@@ -340,7 +341,10 @@ suite "GossipSub Component - Topic streams violations and penalties":
       await graylistedStream.close()
     await graylistedStream.writeLp(TopicRPCHeader(topic: topic).encode())
     await graylistedStream.writeLp(
-      Message.init(nodes[1].switch.peerInfo, firstMsg, topic, 1'u64).topicRPC().encode()
+      Message
+        .init(nodes[1].switch.peerInfo.peerId, firstMsg, topic, 1'u64)
+        .topicRPC()
+        .encode()
     )
     # nodes[0] drops the frame before it reads the end of the stream and ends its side
     await graylistedStream.closeWrite()
@@ -355,7 +359,7 @@ suite "GossipSub Component - Topic streams violations and penalties":
     defer:
       await stream.close()
     await stream.writeLp(TopicRPCHeader(topic: topic).encode())
-    var message = Message.init(nodes[1].switch.peerInfo, secondMsg, topic, 2'u64)
+    var message = Message.init(nodes[1].switch.peerInfo.peerId, secondMsg, topic, 2'u64)
     check message.signMessage(nodes[1].localPeerInfo.privateKey).isOk
     await stream.writeLp(message.topicRPC().encode())
     check (await handled.popFirst()) == secondMsg

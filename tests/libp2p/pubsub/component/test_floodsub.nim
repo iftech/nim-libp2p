@@ -492,7 +492,7 @@ suite "FloodSub Component", timeout = 120.seconds:
     node.subscribe(topic, voidTopicHandler)
     node.msgIdProvider = failingMsgIdProvider
 
-    let msg = Message.init(peer.peerId, "bar".toBytes(), topic, Opt.some(1'u64))
+    let msg = Message.init(peer.peerId, "bar".toBytes(), topic, 1'u64)
     await node.rpcHandler(peer, RPCMsg.withMessages(msg).encode(false))
 
     let bucket = peer.overheadRateLimitOpt.get()
@@ -509,7 +509,7 @@ suite "FloodSub Component", timeout = 120.seconds:
     node.msgIdProvider = failingMsgIdProvider
     node.disconnectPeerAboveRateLimit = true
 
-    let msg = Message.init(peer.peerId, "bar".toBytes(), topic, Opt.some(1'u64))
+    let msg = Message.init(peer.peerId, "bar".toBytes(), topic, 1'u64)
 
     expect PeerRateLimitError:
       await node.rpcHandler(peer, RPCMsg.withMessages(msg).encode(false))
