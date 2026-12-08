@@ -21,6 +21,8 @@ export types
 logScope:
   topics = "libp2p autonat"
 
+const CircuitCodec = multiCodec("p2p-circuit")
+
 type Autonat* = ref object of LPProtocol
   sem: AsyncSemaphore
   switch*: Switch
@@ -119,7 +121,7 @@ proc handleDial(autonat: Autonat, stream: Stream, msg: AutonatMsg): Future[void]
   let observedAddr = stream.observedAddr.valueOr:
     return stream.sendResponseError(BadRequest, "Missing observed address")
 
-  var isRelayed = observedAddr.contains(multiCodec("p2p-circuit")).valueOr:
+  let isRelayed = observedAddr.contains(CircuitCodec).valueOr:
     return stream.sendResponseError(DialRefused, "Invalid observed address")
   if isRelayed:
     return stream.sendResponseError(
@@ -133,7 +135,9 @@ proc handleDial(autonat: Autonat, stream: Stream, msg: AutonatMsg): Future[void]
   addrs.incl(observedAddr)
   trace "addrs received", addresses = peerInfo.addrs
   for ma in peerInfo.addrs:
-    isRelayed = ma.contains(multiCodec("p2p-circuit")).valueOr:
+    let isRelayedAddr = ma.contains(CircuitCodec).valueOr:
+      continue
+    if isRelayedAddr:
       continue
     let maFirst = ma[0].valueOr:
       continue

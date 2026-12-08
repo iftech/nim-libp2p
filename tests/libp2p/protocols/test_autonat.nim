@@ -3,7 +3,7 @@
 
 {.used.}
 
-import std/importutils
+import std/[importutils, sets]
 import chronos
 import
   ../../../libp2p/[
@@ -17,6 +17,7 @@ import
     nameresolving/nameresolver,
     nameresolving/mockresolver,
   ]
+import ../../stubs/transportstub
 import ../../tools/[unittest, crypto, bufferstream, switch_builder, multiaddress]
 
 proc makeAutonatSwitch(nameResolver: NameResolver = nil): Switch =
@@ -65,6 +66,36 @@ proc dialRequest(peerId: PeerId, addrs: seq[MultiAddress]): seq[byte] =
       )
     ),
   ).encode()
+
+type RelayCase = object
+  name: string
+  addrs: seq[MultiAddress]
+  expected: seq[MultiAddress]
+
+proc dialResponse(
+    autonat: Autonat, peerId: PeerId, observed: MultiAddress, addrs: seq[MultiAddress]
+): Future[AutonatDialResponse] {.async.} =
+  let
+    responses = BufferStream.new()
+    stream = TestBufferStream.new(
+      proc(data: sink(seq[byte])) {.async: (raises: [CancelledError, LPStreamError]).} =
+        await responses.pushData(data)
+    )
+  stream.peerId = peerId
+  stream.observedAddr = Opt.some(observed)
+
+  var request = initVBuffer()
+  request.writeSeq(dialRequest(peerId, addrs))
+  request.finish()
+
+  let handled = autonat.handler(stream, AutonatCodec)
+  try:
+    await stream.pushData(request.buffer)
+    AutonatMsg.decode(await responses.readLp(1024)).get().response.get()
+  finally:
+    await noCancel(stream.close())
+    await noCancel(handled)
+    await noCancel(responses.close())
 
 suite "Autonat":
   teardown:
@@ -146,35 +177,70 @@ suite "Autonat":
     check not autonat.reserveIncoming(PeerId.random()) # total limit
 
   asyncTest "Dial is refused when no dial permit is free":
-    let
-      autonat = Autonat.new(nil, semSize = 1)
-      peerId = PeerId.random()
-      responses = BufferStream.new()
-      stream = TestBufferStream.new(
-        proc(
-            data: sink seq[byte]
-        ) {.async: (raises: [CancelledError, LPStreamError]).} =
-          await responses.pushData(data)
-      )
-    stream.peerId = peerId
-    stream.observedAddr = Opt.some(MultiAddress.init("/ip4/1.2.3.4/tcp/4040").tryGet())
+    let autonat = Autonat.new(nil, semSize = 1)
     privateAccess(Autonat)
     check autonat.sem.tryAcquire()
 
-    var request = initVBuffer()
-    request.writeSeq(dialRequest(peerId, @[]))
-    request.finish()
-
-    let handled = autonat.handler(stream, AutonatCodec)
-    await stream.pushData(request.buffer)
-    let response = AutonatMsg.decode(await responses.readLp(1024)).get().response.get()
+    let response =
+      await autonat.dialResponse(PeerId.random(), ma("/ip4/1.2.3.4/tcp/4040"), @[])
     check:
       response.status == DialRefused
       response.text == "Too many concurrent dials"
       response.ma.isNone()
 
-    await handled
-    await responses.close()
+  asyncTest "Dial skips relayed addresses and dials only the non-relayed ones":
+    let
+      observed = ma("/ip4/1.2.3.4/tcp/4040")
+      relaySuffix = "/p2p/" & $PeerId.random() & "/p2p-circuit"
+      relayedOtherIp = ma("/ip4/5.6.7.8/tcp/4041" & relaySuffix)
+      relayedSameIp = ma("/ip4/1.2.3.4/tcp/4041" & relaySuffix)
+      directOtherIp = ma("/ip4/5.6.7.8/tcp/4042")
+      directSameIp = ma("/ip4/1.2.3.4/tcp/4043")
+      rewrittenDirect = ma("/ip4/1.2.3.4/tcp/4042")
+
+    for c in [
+      RelayCase(
+        name: "relayed address with another ip",
+        addrs: @[relayedOtherIp],
+        expected: @[observed],
+      ),
+      RelayCase(
+        name: "relayed address with the observed ip",
+        addrs: @[relayedSameIp],
+        expected: @[observed],
+      ),
+      RelayCase(
+        name: "relayed and direct address with another ip",
+        addrs: @[relayedSameIp, directOtherIp],
+        expected: @[observed, rewrittenDirect],
+      ),
+      RelayCase(
+        name: "relayed and direct address with the observed ip",
+        addrs: @[relayedOtherIp, directSameIp],
+        expected: @[observed, directSameIp],
+      ),
+    ]:
+      checkpoint c.name
+      let
+        transport = FailingDialTransport.new(Upgrade(), rng(), handlesAny = true)
+        switch = SwitchBuilder
+          .new()
+          .withRng(rng())
+          .withNoise()
+          .withMplex()
+          .withTransport(
+            proc(config: TransportConfig): Transport =
+              transport
+          )
+          .build()
+
+      let response =
+        await Autonat.new(switch).dialResponse(PeerId.random(), observed, c.addrs)
+      check:
+        response.status == DialError
+        response.text == "All dial attempts failed"
+        len(transport.dialedAddrs) == len(c.expected)
+        toHashSet(transport.dialedAddrs) == toHashSet(c.expected)
 
   asyncTest "Message without type is handled as Dial":
     let
