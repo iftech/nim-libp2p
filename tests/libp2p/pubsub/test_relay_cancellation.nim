@@ -26,7 +26,7 @@ suite "GossipSub relay cancellation":
         await conn.close()
         await teardownGossipSub(gossip, conns)
       gossip.verifySignature = false
-      let msg = Message.init(conns[0].peerId, @[42.byte], topic, Opt.some(1'u64))
+      let msg = Message.init(conns[0].peerId, @[42.byte], topic, 1'u64)
       let id = gossip.msgIdProvider(msg).get()
       let salted = gossip.salt(id)
       discard gossip.addSeen(salted)

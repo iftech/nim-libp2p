@@ -1048,8 +1048,7 @@ suite "GossipSub Behavior":
     for i in 0 .. 5:
       let conn = conns[i]
       inc seqno
-      let msg =
-        Message.init(conn.peerId, ("HELLO" & $i).toBytes(), topic, Opt.some(seqno))
+      let msg = Message.init(conn.peerId, ("HELLO" & $i).toBytes(), topic, seqno)
       gossipSub.mcache.put(gossipSub.msgIdProvider(msg).expect(MsgIdSuccess), msg)
 
     check gossipSub.fanout[topic].len == 15
@@ -1079,8 +1078,7 @@ suite "GossipSub Behavior":
     for i in 0 .. 5:
       let conn = conns[i]
       inc seqno
-      let msg =
-        Message.init(conn.peerId, ("HELLO" & $i).toBytes(), topic, Opt.some(seqno))
+      let msg = Message.init(conn.peerId, ("HELLO" & $i).toBytes(), topic, seqno)
       gossipSub.mcache.put(gossipSub.msgIdProvider(msg).expect(MsgIdSuccess), msg)
 
     let gossipPeers = gossipSub.makeGossipControlMessages()
@@ -1104,8 +1102,7 @@ suite "GossipSub Behavior":
     for i in 0 .. 5:
       let conn = conns[i]
       inc seqno
-      let msg =
-        Message.init(conn.peerId, ("HELLO" & $i).toBytes(), topic, Opt.some(seqno))
+      let msg = Message.init(conn.peerId, ("HELLO" & $i).toBytes(), topic, seqno)
       gossipSub.mcache.put(gossipSub.msgIdProvider(msg).expect(MsgIdSuccess), msg)
 
     let gossipPeers = gossipSub.makeGossipControlMessages()
@@ -1129,8 +1126,7 @@ suite "GossipSub Behavior":
     for i in 0 .. 5:
       let conn = conns[i]
       inc seqno
-      let msg =
-        Message.init(conn.peerId, ("HELLO" & $i).toBytes(), topic, Opt.some(seqno))
+      let msg = Message.init(conn.peerId, ("HELLO" & $i).toBytes(), topic, seqno)
       gossipSub.mcache.put(gossipSub.msgIdProvider(msg).expect(MsgIdSuccess), msg)
 
     let gossipPeers = gossipSub.makeGossipControlMessages()
@@ -1148,7 +1144,7 @@ suite "GossipSub Behavior":
     gossipSub.grafted(peers[0], topic)
     gossipSub.mesh[topic].incl(peers[0])
 
-    let msg = Message.init(peers[1].peerId, "HELLO".toBytes(), topic, Opt.some(1'u64))
+    let msg = Message.init(peers[1].peerId, "HELLO".toBytes(), topic, 1'u64)
     gossipSub.mcache.put(gossipSub.msgIdProvider(msg).expect(MsgIdSuccess), msg)
 
     gossipSub.handlePrune(peers[0], @[ControlPrune(topicID: topic, backoff: 60'u64)])

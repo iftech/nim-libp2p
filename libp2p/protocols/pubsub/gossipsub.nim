@@ -1077,9 +1077,8 @@ method publish*(
     return 0
 
   inc g.msgSeqno
-  var msg = Message
-    .init(g.localPeerInfo.peerId, data, topic, Opt.some(g.msgSeqno))
-    .anonymize(g.anonymize)
+  var msg =
+    Message.init(g.localPeerInfo.peerId, data, topic, g.msgSeqno).anonymize(g.anonymize)
   if g.sign and not g.anonymize:
     msg.signMessage(g.localPeerInfo.privateKey).isOkOr:
       error "Failed to sign pubsub message", error = error

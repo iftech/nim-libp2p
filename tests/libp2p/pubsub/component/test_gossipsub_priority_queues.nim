@@ -15,8 +15,7 @@ proc message(n: byte): seq[byte] =
 
 proc messageSize(node: GossipSub, topic: string, data: seq[byte]): int =
   ## Encoded size of the RPC that `node.publish` sends for `data`.
-  var msg =
-    Message.init(node.localPeerInfo.peerId, data, topic, Opt.some(node.msgSeqno))
+  var msg = Message.init(node.localPeerInfo.peerId, data, topic, node.msgSeqno)
   if node.sign:
     msg.signMessage(node.localPeerInfo.privateKey).expect("sign message")
   RPCMsg.withMessages(msg).encodedSize()

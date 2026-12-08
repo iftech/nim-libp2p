@@ -93,14 +93,11 @@ proc signMessage*(msg: var Message, privateKey: PrivateKey): LPResult[void] =
   ok()
 
 proc init*(
-    T: type Message,
-    peerId: PeerId,
-    data: sink seq[byte],
-    topic: string,
-    seqno: Opt[uint64],
+    T: type Message, peerId: PeerId, data: sink seq[byte], topic: string
 ): Message {.gcsafe, raises: [].} =
-  var msg = Message(fromPeer: peerId, data: move(data), topic: topic)
+  Message(fromPeer: peerId, data: move(data), topic: topic)
 
-  seqno.ifValue(seqn):
-    msg.seqno = @(seqn.toBytesBE())
-  msg
+proc init*(
+    T: type Message, peerId: PeerId, data: sink seq[byte], topic: string, seqno: uint64
+): Message {.gcsafe, raises: [].} =
+  Message(fromPeer: peerId, data: move(data), topic: topic, seqno: @(seqno.toBytesBE()))

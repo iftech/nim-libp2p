@@ -475,8 +475,7 @@ suite "GossipSub":
       let conn = conns[i]
       let peer = peers[i]
       inc seqno
-      let msg =
-        Message.init(conn.peerId, ("bar" & $i).toBytes(), topic, Opt.some(seqno))
+      let msg = Message.init(conn.peerId, ("bar" & $i).toBytes(), topic, seqno)
       let msgId = gossipSub.salt(gossipSub.msgIdProvider(msg).get())
       await gossipSub.rpcHandler(peer, RPCMsg.withMessages(msg).encode(false))
       check msgId notin gossipSub.seen
@@ -493,7 +492,7 @@ suite "GossipSub":
     let
       sender = peers[0]
       announcer = peers[1]
-      msg = Message.init(conns[0].peerId, "bar".toBytes(), topic, Opt.some(1'u64))
+      msg = Message.init(conns[0].peerId, "bar".toBytes(), topic, 1'u64)
       msgId = gossipSub.msgIdProvider(msg).get()
       ihave = ControlIHave(topicID: topic, messageIDs: @[msgId])
 
@@ -519,7 +518,7 @@ suite "GossipSub":
       sender = peers[0]
       announcer = peers[1]
       otherAnnouncer = peers[2]
-      msg = Message.init(conns[0].peerId, "bar".toBytes(), topic, Opt.some(1'u64))
+      msg = Message.init(conns[0].peerId, "bar".toBytes(), topic, 1'u64)
       msgId = gossipSub.msgIdProvider(msg).get()
       ihave = ControlIHave(topicID: topic, messageIDs: @[msgId])
 
@@ -815,7 +814,7 @@ suite "GossipSub":
     peer.overheadRateLimitOpt = Opt.some(TokenBucket.new(bytes, interval))
 
     # And a message is created that will exceed the overhead rate limit
-    var msg = Message.init(peer.peerId, ("bar").toBytes(), topic, Opt.some(1'u64))
+    var msg = Message.init(peer.peerId, ("bar").toBytes(), topic, 1'u64)
 
     # When the GossipSub processes the message
     # Then it throws an exception due to peer disconnection
@@ -921,7 +920,7 @@ suite "GossipSub":
     gossipSub.verifySignature = false
 
     # And a message is created
-    let msg = Message.init(peer.peerId, "bar".toBytes, topic, Opt.some(1'u64))
+    let msg = Message.init(peer.peerId, "bar".toBytes, topic, 1'u64)
     let data = RPCMsg.withMessages(msg).encode(false)
 
     # And the message ID is marked as already seen
@@ -949,7 +948,7 @@ suite "GossipSub":
     gossipSub.verifySignature = false
 
     # And a message is created with invalid sequence number
-    var msg = Message.init(peer.peerId, ("bar").toBytes(), topic, Opt.some(1'u64))
+    var msg = Message.init(peer.peerId, ("bar").toBytes(), topic, 1'u64)
     msg.seqno = ("1").toBytes()
 
     # When the GossipSub processes the message
@@ -976,7 +975,7 @@ suite "GossipSub":
     gossipSub.msgIdProvider = customMsgIdProvider
 
     # And a message is created
-    var msg = Message.init(peer.peerId, ("bar").toBytes(), topic, Opt.some(1'u64))
+    var msg = Message.init(peer.peerId, ("bar").toBytes(), topic, 1'u64)
 
     # When the GossipSub processes the message
     await gossipSub.rpcHandler(peer, RPCMsg.withMessages(msg).encode(false))
@@ -997,7 +996,7 @@ suite "GossipSub":
     gossipSub.verifySignature = true
 
     # And a message without signature is created
-    var msg = Message.init(peer.peerId, ("bar").toBytes(), topic, Opt.some(1'u64))
+    var msg = Message.init(peer.peerId, ("bar").toBytes(), topic, 1'u64)
 
     # When the GossipSub processes the message
     await gossipSub.rpcHandler(peer, RPCMsg.withMessages(msg).encode(false))
@@ -1012,7 +1011,7 @@ suite "GossipSub":
       await teardownGossipSub(gossipSub, conns)
     gossipSub.verifySignature = false
     let peer = peers[0]
-    let msg = Message.init(peer.peerId, "bar".toBytes(), topic, Opt.some(1'u64))
+    let msg = Message.init(peer.peerId, "bar".toBytes(), topic, 1'u64)
     let msgId = gossipSub.msgIdProvider(msg).get()
     let data = RPCMsg.withMessages(msg).encode(false)
     peer.validationSlots = newAsyncSemaphore(1)
@@ -1048,7 +1047,7 @@ suite "GossipSub":
     gossipSub.addValidator(topic, rejectingValidator)
 
     # And a message is created
-    var msg = Message.init(peer.peerId, ("bar").toBytes(), topic, Opt.some(1'u64))
+    var msg = Message.init(peer.peerId, ("bar").toBytes(), topic, 1'u64)
 
     # When the GossipSub processes the message
     await gossipSub.rpcHandler(peer, RPCMsg.withMessages(msg).encode(false))
@@ -1077,7 +1076,7 @@ suite "GossipSub":
     gossipSub.addValidator(topic, ignoringValidator)
 
     # And a message is created
-    let msg = Message.init(peer.peerId, ("bar").toBytes(), topic, Opt.some(1'u64))
+    let msg = Message.init(peer.peerId, ("bar").toBytes(), topic, 1'u64)
     let msgId = gossipSub.msgIdProvider(msg).tryGet()
 
     # When the message is processed via rpcHandler
@@ -1112,7 +1111,7 @@ suite "GossipSub":
     gossipSub.addValidator(topic, acceptingValidator)
 
     # And a message is created
-    let msg = Message.init(peer.peerId, ("bar").toBytes(), topic, Opt.some(1'u64))
+    let msg = Message.init(peer.peerId, ("bar").toBytes(), topic, 1'u64)
     let msgId = gossipSub.msgIdProvider(msg).tryGet()
 
     # When the message is processed via rpcHandler

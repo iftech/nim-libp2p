@@ -62,8 +62,7 @@ proc createMessages(
     let data = newSeqWith(size, i.byte)
     sentMessages.incl(data)
 
-    let msg =
-      Message.init(gossip1.switch.peerInfo.peerId, data, topic, Opt.some(uint64(i + 1)))
+    let msg = Message.init(gossip1.switch.peerInfo.peerId, data, topic, uint64(i + 1))
     let iwantMessageId = gossip1.msgIdProvider(msg).expect(MsgIdSuccess)
     iwantMessageIds.add(iwantMessageId)
     gossip1.mcache.put(iwantMessageId, msg)
