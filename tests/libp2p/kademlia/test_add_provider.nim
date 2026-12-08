@@ -8,6 +8,7 @@ import
   ../../../libp2p/
     [protocols/kademlia, switch, builders, multicodec, multihash, cid, varint]
 import ../../../libp2p/protocols/kademlia/memory_store
+import ../../../libp2p/local_peer_info
 import ../../tools/[lifecycle, topology, unittest, multiaddress, metrics_utils, crypto]
 import ./[mock_kademlia, utils]
 
@@ -536,8 +537,15 @@ suite "KadDHT - Add Provider":
     let key = kads[0].rtable.selfId
 
     # Inject additional multiaddresses to verify all are included
-    kads[1].switch.peerInfo.addrs.add(ma("/ip4/192.168.1.100/tcp/4001"))
-    kads[1].switch.peerInfo.addrs.add(ma("/ip6/::1/tcp/4001"))
+    let local = kads[1].switch.localPeerInfo
+    var addrs = local.current().addrs
+    addrs.add(ma("/ip4/192.168.1.100/tcp/4001"))
+    addrs.add(ma("/ip6/::1/tcp/4001"))
+    check local
+      .publishAddresses(
+        AddressResolution(revision: local.addressRevision, addrs: addrs)
+      )
+      .get()
 
     check kads[0].providerCount() == 0
 

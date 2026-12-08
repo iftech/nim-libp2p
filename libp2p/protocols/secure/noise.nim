@@ -4,6 +4,7 @@
 {.push raises: [].}
 
 import chronos, results, chronicles
+import ../../protocodec
 import nimcrypto/[utils, sha2, hmac]
 import ../../stream/[connection]
 import ../../peerid
@@ -28,7 +29,7 @@ logScope:
 
 const
   # https://godoc.org/github.com/libp2p/go-libp2p-noise#pkg-constants
-  NoiseCodec* = "/noise"
+  NoiseCodec* = ProtoCodec("/noise") ## Protocol id of Noise.
 
   ProtocolXXName = "Noise_XX_25519_ChaChaPoly_SHA256"
 
@@ -51,7 +52,7 @@ type
     localPublicKey: seq[byte]
     noiseKeys: noisecommon.KeyPair
     commonPrologue: seq[byte]
-    muxers: seq[string]
+    muxers: seq[ProtoCodec]
     outgoing: bool
 
 redactType(HandshakeState, exported = false)
@@ -251,7 +252,7 @@ proc new*(
     privateKey: PrivateKey,
     outgoing: bool = true,
     commonPrologue: seq[byte] = @[],
-    muxers: seq[string] = @[],
+    muxers: seq[ProtoCodec] = @[],
 ): T =
   let pkBytes = privateKey
     .getPublicKey()

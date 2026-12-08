@@ -22,7 +22,7 @@ type RegisterLog = ref object
 proc answerWait(registrar: ServiceDiscovery, ticket: Ticket): RegisterLog =
   let log = RegisterLog(second: newFuture[void]("second REGISTER"))
   registrar.handler = proc(
-      stream: Stream, proto: string
+      stream: Stream, proto: ProtoCodec
   ) {.async: (raises: [CancelledError]).} =
     let reply = kad_protobuf.Message(
       msgType: Opt.some(kad_protobuf.MessageType.register),
@@ -59,8 +59,11 @@ proc startAdvertising(
     advertiser.discoConfig.bucketsCount, Provided,
   )
 
-  let adBytes =
-    makeAdvertisement(serviceName, advertiser.switch.peerInfo.privateKey).encode().get()
+  let adBytes = makeAdvertisement(
+      serviceName, advertiser.switch.localPeerInfo.privateKey
+    )
+    .encode()
+    .get()
 
   advertiser.advertiseToRegistrar(
     serviceId, registrar.switch.peerInfo.peerId, Opt.none(Ticket), adBytes
@@ -95,11 +98,11 @@ suite "Service Discovery Component - Register":
     let serviceName = "out-of-window-service"
     let serviceId = serviceName.hashServiceId()
     let adBytes = makeAdvertisement(
-        serviceName, advertiserNode.switch.peerInfo.privateKey
+        serviceName, advertiserNode.switch.localPeerInfo.privateKey
       )
       .encode()
       .get()
-    let registrarKey = registrarNode.switch.peerInfo.privateKey
+    let registrarKey = registrarNode.switch.localPeerInfo.privateKey
     let now = getTime().toUnix()
     var ticket = Ticket(
       advertisement: adBytes,
@@ -128,9 +131,9 @@ suite "Service Discovery Component - Register":
 
     let serviceName = "service"
     let serviceId = serviceName.hashServiceId()
-    let advertiserKey = advertiserNode.switch.peerInfo.privateKey
+    let advertiserKey = advertiserNode.switch.localPeerInfo.privateKey
     let seedAdBytes = makeAdvertisement(
-        serviceName, seederNode.switch.peerInfo.privateKey
+        serviceName, seederNode.switch.localPeerInfo.privateKey
       )
       .encode()
       .get()
@@ -167,7 +170,7 @@ suite "Service Discovery Component - Register":
     let serviceName = "service"
     let serviceId = serviceName.hashServiceId()
     let registrarPeerId = registrarNode.switch.peerInfo.peerId
-    let advertiserKey = advertiserNode.switch.peerInfo.privateKey
+    let advertiserKey = advertiserNode.switch.localPeerInfo.privateKey
     let addrA = makeMultiAddress("10.0.0.1")
     let addrB = makeMultiAddress("10.0.0.2")
     let addrC = makeMultiAddress("10.0.0.3")
@@ -238,12 +241,12 @@ suite "Service Discovery Component - Register":
     let registrarPeerId = registrarNode.switch.peerInfo.peerId
 
     let maloryAdBytes = makeAdvertisement(
-        serviceName, maloryNode.switch.peerInfo.privateKey
+        serviceName, maloryNode.switch.localPeerInfo.privateKey
       )
       .encode()
       .get()
     let legitimateAdBytes = makeAdvertisement(
-        serviceName, legitimateNode.switch.peerInfo.privateKey
+        serviceName, legitimateNode.switch.localPeerInfo.privateKey
       )
       .encode()
       .get()
@@ -256,7 +259,7 @@ suite "Service Discovery Component - Register":
       tWaitFor: 0.secs,
       signature: Opt.none(seq[byte]),
     )
-    check invalidTicket.sign(maloryNode.switch.peerInfo.privateKey).isOk()
+    check invalidTicket.sign(maloryNode.switch.localPeerInfo.privateKey).isOk()
 
     let maliciousResp = await maloryNode.sendRegister(
       registrarPeerId, serviceId, maloryAdBytes, Opt.some(invalidTicket)
@@ -298,8 +301,9 @@ suite "Service Discovery Component - Register":
       Provided,
     )
 
-    let adBytes =
-      makeAdvertisement(serviceName, disco.switch.peerInfo.privateKey).encode().get()
+    let adBytes = makeAdvertisement(serviceName, disco.switch.localPeerInfo.privateKey)
+      .encode()
+      .get()
     let selfPeer = disco.switch.peerInfo.peerId
 
     let fut = disco.advertiseToRegistrar(serviceId, selfPeer, Opt.none(Ticket), adBytes)
@@ -310,7 +314,7 @@ suite "Service Discovery Component - Register":
     #   ~2s: retry with ticket → Confirmed (ticket cleared)
     #   ~4s: sleep advertExpiry done; re-register with no ticket
     # Task must still be running after the refresh.
-    check not (await fut.withTimeout(minTaskTime))
+    check not (await fut.withTimeout(minTaskTime)) #nolint
 
     await fut.cancelAndWait()
 

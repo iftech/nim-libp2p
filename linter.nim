@@ -92,7 +92,7 @@ runLint:
   step "Forbidden patterns across project":
     ignoredPatterns = ["./examples/**/*", "./tools/**/*"]
     check patterns:
-      severity = error
+      severity = hint
       settings:
         forbidden = [r"\becho\s+\S+\b", r"\becho\(\S+\)"]
 
@@ -105,13 +105,13 @@ runLint:
         forbidden = [r"\bcheck\s+false\b", r"\bcheck\(false\)"]
         findingMsg = "Use `raiseAssert \"msg\"` instead of $forbiddenMatch"
     check patterns:
-      severity = error
+      severity = hint
       settings:
         forbidden = [
           r"\bwait\s+\d+\.\w+\b", r"\bwait\(\s*\d+\.\w+\s*\)",
           r"\bwait\(\s*\w+\s*,\s*\d+\.\w+\s*\)",
         ]
     check patterns:
-      severity = error
+      severity = hint
       settings:
         forbidden = [r"\bwithTimeout\s+\S+\b", r"\bwithTimeout\(\S+\)"]

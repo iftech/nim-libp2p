@@ -80,8 +80,11 @@ template requireStarted(service, node: untyped) =
 proc makeMdnsSwitch(addrs: seq[MultiAddress] = @[]): Switch =
   let manager = AddressManager.new()
   manager.setBoundAddrs(addrs)
+  let key = PrivateKey.random()
+  let snapshot = PeerInfo.newSignedPeerInfo(key, addrs).expect("create peer snapshot")
+  let localPeerInfo = LocalPeerInfo.new(key, snapshot).expect("create local peer info")
   Switch(
-    peerInfo: PeerInfo(peerId: PeerId.random(), addrs: addrs),
+    localPeerInfo: localPeerInfo,
     addressManager: manager,
     peerStore: PeerStore.new(nil),
     rng: rng(),
