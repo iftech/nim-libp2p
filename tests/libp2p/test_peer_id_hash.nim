@@ -56,6 +56,7 @@ if paramCount() == 1 and paramStr(1) == hashProbeArg:
   for i in 0 ..< 4:
     let id = PeerId(data: secp256k1Shaped(uint64(i)))
     doAssert hash(id) == hash(id)
+    echo "peer-id-hash:", hash(id) #nolint
   quit(QuitSuccess)
 
 suite "PeerId hash":
