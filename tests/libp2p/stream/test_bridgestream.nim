@@ -42,7 +42,7 @@ suite "BridgeStream":
     await c2.readExactly(addr msg, msg.len)
     check string.fromBytes(msg) == "third"
 
-    check await allFutures(write1, write2).withTimeout(1.seconds) #nolint
+    await allFutures(write1, write2)
 
     await c1.close()
     await c2.close()

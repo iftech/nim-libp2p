@@ -391,7 +391,7 @@ suite "Advertiser - caller-supplied advertisement":
     check disco.startAdvertising(makeServiceInfo()).isOk()
     check disco.xprPublishLoop != before
 
-    discard await before.join().withTimeout(1.seconds) #nolint
+    await before.join()
     check:
       before.cancelled()
       not disco.xprPublishLoop.finished()
