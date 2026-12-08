@@ -116,7 +116,7 @@ static LibP2PCtx *discoNode(const char *listenAddr, const char *label,
 #define LOOKUP_ATTEMPTS 30
 static bool lookupProvider(LibP2PCtx *seeker, const char *providerId,
                            const XprWaiter *advertised) {
-  LookupRequest req = {nimffi_str(ServiceId), {NULL, 0}};
+  LookupRequest req = {nimffi_str(ServiceId), {NULL, 0}, 0};
   for (int attempt = 0; attempt < LOOKUP_ATTEMPTS; attempt++) {
     RecordsWaiter rw;
     memset(&rw, 0, sizeof(rw));

@@ -197,6 +197,7 @@ type DecodeXprRequest {.ffi.} = object
 type LookupRequest {.ffi.} = object
   serviceId: string
   serviceData: seq[byte]
+  timeoutMs: int64 ## past it, the lookup returns the records found so far
 
 type ReservationResponse {.ffi.} = object
   addrs: seq[string]
@@ -613,9 +614,8 @@ proc libp2pPublicKey*(lib: LibP2P): Future[Result[seq[byte], string]] {.ffi.} =
   ok(rawBytes)
 
 func callTimeout(timeoutMs: int64): Duration =
-  ## The caller's limit on one call; `<= 0` leaves only libp2p's own timeouts.
-  ## nim-ffi never cancels a handler, so nothing else limits the call.
-  if timeoutMs <= 0:
+  ## The caller's limit on one call; out of range leaves only libp2p's own timeouts.
+  if timeoutMs <= 0 or timeoutMs > MaxDurationMs:
     InfiniteDuration
   else:
     chronos.milliseconds(timeoutMs)
@@ -1162,7 +1162,7 @@ proc libp2pServiceDiscoLookup*(
   let disco = runningServiceDiscovery(lib).valueOr:
     return err(error)
   let service = ServiceInfo(id: req.serviceId, data: Opt.some(req.serviceData))
-  let res = await disco.lookup(service)
+  let res = await disco.lookup(service, callTimeout(req.timeoutMs))
   let ads = res.valueOr:
     return err(error)
   ok(toExtendedRecordsResponse(ads))
