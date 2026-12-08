@@ -357,6 +357,14 @@ suite "Circuit Relay V2":
         rsvp.limitDuration == ldur
         rsvp.limitData == ldata
 
+    asyncTest "Connect to a circuit address without a destination peer id fails":
+      let circuit = MultiAddress
+        .init($rel.peerInfo.addrs[0] & "/p2p/" & $rel.peerInfo.peerId & "/p2p-circuit")
+        .get()
+
+      expect DialFailedError:
+        discard await src1.connect(circuit, allowUnknownPeerId = true)
+
     asyncTest "Reservation over relay":
       let
         rv2add = Relay.new()
