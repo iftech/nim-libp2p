@@ -489,7 +489,8 @@ suite "FloodSub Component", timeout = 120.seconds:
       validMessage = Message.init(peer.peerId, "bar".toBytes(), topic, 1'u64)
     var data = RPCMsg.withMessages(validMessage).encode(false)
     # RPC field 2 contains a message whose seqno field 3 is only one byte long.
-    data.add(@[0x12'u8, 3, 0x1a, 1, 1])
+    let malformedMsg = @[0x1a'u8, 1, 1, 0x22, topic.len.byte] & topic.toBytes()
+    data.add(@[0x12'u8, malformedMsg.len.byte] & malformedMsg)
     let rpcSize = data.len
 
     expect PeerMessageDecodeError:
