@@ -3,7 +3,8 @@
 
 {.used.}
 
-import chronos, strutils, stew/byteutils, results, nimcrypto/sha2
+import
+  chronos, strutils, stew/byteutils, results, nimcrypto/sha2, protobuf_serialization
 import
   ../../../libp2p/[
     peerid,
@@ -18,6 +19,33 @@ import
 import ../../tools/[unittest, crypto as cryptoTools]
 import converters
 
+type OtherUint64Message {.proto, implicit.} = object
+  value {.fieldNumber: 1, pint, ext.}: uint64
+
+Protobuf.extensionDefaults(uint64, puint64)
+
+func computeFieldSize(
+    field: int, value: uint64, ProtoType: type ProtobufExt, skipDefault: static bool
+): int =
+  computeFieldSize(field, value, puint64, skipDefault)
+
+proc writeField(
+    stream: OutputStream,
+    field: int,
+    value: uint64,
+    ProtoType: type ProtobufExt,
+    skipDefault: static bool = false,
+) {.raises: [IOError].} =
+  writeField(stream, field, value, puint64, skipDefault)
+
+proc readFieldInto(
+    stream: InputStream,
+    value: var uint64,
+    header: FieldHeader,
+    ProtoType: type ProtobufExt,
+): bool {.raises: [SerializationError, IOError].} =
+  readFieldInto(stream, value, header, puint64)
+
 proc signedMessage(
     peer: PeerInfo, key: PrivateKey, data: seq[byte], topic: string, seqno: uint64
 ): Message =
@@ -27,6 +55,13 @@ proc signedMessage(
 
 suite "Message":
   const topic = "foobar"
+
+  test "unrelated uint64 extension uses its own protobuf codec":
+    let bytes = encode(Protobuf, OtherUint64Message(value: 42))
+    check bytes == @[0x08'u8, 42]
+    check decode(Protobuf, bytes, OtherUint64Message).value == 42
+    check Message(topic: "t", seqno: 42).encode(false) ==
+      @[0x1a'u8, 8, 0, 0, 0, 0, 0, 0, 0, 42, 0x22, 1, 0x74]
 
   test "sequence number uses eight big-endian bytes on the wire":
     let msg = Message(topic: "t", seqno: 0x0102030405060708'u64)

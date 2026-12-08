@@ -25,6 +25,8 @@ type
     publish* {.fieldNumber: 1.}: Opt[TopicScopedMessage]
     partial* {.fieldNumber: 2.}: Opt[PartialMessageExtensionRPC]
 
+defineSeqnoCodec(TopicScopedMessage)
+
 Protobuf.serializerFor([TopicRPCHeader, TopicRPC])
 
 proc topicRPC*(msg: Message): TopicRPC =

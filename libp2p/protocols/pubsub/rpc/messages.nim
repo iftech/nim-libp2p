@@ -30,39 +30,6 @@ proc expectedFields[T](
 
 type Seqno* = uint64
 
-# The extension encodes sequence numbers as eight big-endian bytes.
-# `pint` on the fields satisfies the integer schema check; `ext` selects this codec.
-Protobuf.extensionDefaults(Seqno, pbytes)
-
-func computeFieldSize*(
-    field: int, value: Seqno, ProtoType: type ProtobufExt, skipDefault: static bool
-): int =
-  computeFieldSize(field, @(value.toBytesBE()), pbytes, false)
-
-proc writeField*(
-    stream: OutputStream,
-    field: int,
-    value: Seqno,
-    ProtoType: type ProtobufExt,
-    skipDefault: static bool = false,
-) {.raises: [IOError].} =
-  writeField(stream, field, @(value.toBytesBE()), pbytes, false)
-
-proc readFieldInto*(
-    stream: InputStream,
-    value: var Seqno,
-    header: FieldHeader,
-    ProtoType: type ProtobufExt,
-): bool {.raises: [SerializationError, IOError].} =
-  var bytes: seq[byte]
-  if not readFieldInto(stream, bytes, header, pbytes):
-    return false
-  if bytes.len == 8:
-    value = fromBytesBE(uint64, bytes)
-  else:
-    raise (ref ProtobufValueError)(msg: "Invalid pubsub sequence number length")
-  true
-
 type
   MessageId* = seq[byte]
 
@@ -159,6 +126,47 @@ type
     testExtension* {.fieldNumber: 6492434.}: Opt[TestExtensionRPC]
     pingpongExtension* {.fieldNumber: 3145728.}: Opt[PingPongExtensionRPC]
     preambleExtension* {.fieldNumber: 4194304.}: Opt[PreambleExtensionRPC]
+
+# The codec is restricted to the seqno field of each pubsub wire message.
+# `pint` satisfies the integer schema check; `ext` selects this codec.
+template defineSeqnoCodec*(Root: typedesc) =
+  func supportsPacked*(
+      _: type Seqno, ProtoType: type ProtobufExt[Seqno, Root, "seqno"]
+  ): bool =
+    false
+
+  func computeFieldSize*(
+      field: int,
+      value: Seqno,
+      ProtoType: type ProtobufExt[Seqno, Root, "seqno"],
+      skipDefault: static bool,
+  ): int =
+    computeFieldSize(field, @(value.toBytesBE()), pbytes, false)
+
+  proc writeField*(
+      stream: OutputStream,
+      field: int,
+      value: Seqno,
+      ProtoType: type ProtobufExt[Seqno, Root, "seqno"],
+      skipDefault: static bool = false,
+  ) {.raises: [IOError].} =
+    writeField(stream, field, @(value.toBytesBE()), pbytes, false)
+
+  proc readFieldInto*(
+      stream: InputStream,
+      value: var Seqno,
+      header: FieldHeader,
+      ProtoType: type ProtobufExt[Seqno, Root, "seqno"],
+  ): bool {.raises: [SerializationError, IOError].} =
+    var bytes: seq[byte]
+    if not readFieldInto(stream, bytes, header, pbytes):
+      return false
+    if bytes.len != 8:
+      raise (ref ProtobufValueError)(msg: "Invalid pubsub sequence number length")
+    value = fromBytesBE(uint64, bytes)
+    true
+
+defineSeqnoCodec(Message)
 
 func shortLog[T](optVal: Opt[T]): string =
   if optVal.isSome:
