@@ -17,10 +17,16 @@ include ../../../libp2p/muxers/yamux/yamux
 proc newBlockerFut(): Future[void] {.async: (raises: [], raw: true).} =
   newFuture[void]()
 
+type TimeoutCase = object
+  name: string
+  inTo: Duration
+  outTo: Duration
+
 proc blockedThenClose(
-    blocker: Future[void].Raising([])
+    blocker: Future[void].Raising([]), started: Future[void].Raising([])
 ): proc(stream: MuxedStream) {.async: (raises: []).} =
   proc(stream: MuxedStream) {.async: (raises: []).} =
+    started.complete()
     await blocker
     try:
       await stream.close()
@@ -400,11 +406,11 @@ suite "Yamux":
     asyncTest "WindowUpdate is clamped to the maximum":
       mSetup(startHandlera = false)
       let blocker = newBlockerFut()
-      yamuxb.streamHandler = blockedThenClose(blocker)
+      let started = newBlockerFut()
+      yamuxb.streamHandler = blockedThenClose(blocker, started)
 
       await conna.write(YamuxHeader.windowUpdate(streamId, delta = 0, {Syn}))
-      checkUntilTimeoutCustom(1.seconds, 10.milliseconds):
-        yamuxb.channels.hasKey(streamId)
+      await started
 
       await conna.write(YamuxHeader.windowUpdate(streamId, delta = high(uint32)))
       checkUntilTimeoutCustom(1.seconds, 10.milliseconds):
@@ -415,11 +421,11 @@ suite "Yamux":
     asyncTest "Cumulative WindowUpdates saturate without overflow":
       mSetup(startHandlera = false)
       let blocker = newBlockerFut()
-      yamuxb.streamHandler = blockedThenClose(blocker)
+      let started = newBlockerFut()
+      yamuxb.streamHandler = blockedThenClose(blocker, started)
 
       await conna.write(YamuxHeader.windowUpdate(streamId, delta = 0, {Syn}))
-      checkUntilTimeoutCustom(1.seconds, 10.milliseconds):
-        yamuxb.channels.hasKey(streamId)
+      await started
 
       for _ in 0 ..< 8:
         await conna.write(YamuxHeader.windowUpdate(streamId, delta = high(uint32)))
@@ -445,57 +451,36 @@ suite "Yamux":
         await writer
 
   suite "Timeout testing":
-    asyncTest "Check if InTimeout close both streams correctly":
-      mSetup(inTo = 1.seconds)
-      let blocker = newBlockerFut()
-      let connBlocker = newBlockerFut()
+    asyncTest "Idle timeout closes both streams":
+      const
+        IdleTimeout = 1.seconds
+        NoTimeout = 5.minutes
 
-      yamuxb.streamHandler = proc(stream: MuxedStream) {.async: (raises: []).} =
-        try:
-          check (await stream.readLp(100)) == fromHex("1234")
-          await stream.writeLp(fromHex("5678"))
-          await blocker
-          check stream.isClosed
-          connBlocker.complete()
-        except CancelledError, LPStreamError:
-          await stream.close()
+      for tc in [
+        TimeoutCase(name: "inTimeout", inTo: IdleTimeout, outTo: NoTimeout),
+        TimeoutCase(name: "outTimeout", inTo: NoTimeout, outTo: IdleTimeout),
+      ]:
+        checkpoint tc.name
+        mSetup(inTo = tc.inTo, outTo = tc.outTo)
+        let connBlocker = newBlockerFut()
 
-      let streamA = await yamuxa.newStream()
-      check streamA == yamuxa.getStreams()[0]
-      await streamA.writeLp(fromHex("1234"))
-      check (await streamA.readLp(100)) == fromHex("5678")
-      # wait for the timeout to happens, the sleep duration is set to 4 seconds
-      # as the timeout could be a bit long to trigger
-      await sleepAsync(4.seconds)
-      blocker.complete()
-      check streamA.isClosed
-      await connBlocker
+        yamuxb.streamHandler = proc(stream: MuxedStream) {.async: (raises: []).} =
+          try:
+            check (await stream.readLp(100)) == fromHex("1234")
+            await stream.writeLp(fromHex("5678"))
+            await stream.join()
+            check stream.isClosed
+            connBlocker.complete()
+          except CancelledError, LPStreamError:
+            await stream.close()
 
-    asyncTest "Check if OutTimeout close both streams correctly":
-      mSetup(outTo = 1.seconds)
-      let blocker = newBlockerFut()
-      let connBlocker = newBlockerFut()
-
-      yamuxb.streamHandler = proc(stream: MuxedStream) {.async: (raises: []).} =
-        try:
-          check (await stream.readLp(100)) == fromHex("1234")
-          await stream.writeLp(fromHex("5678"))
-          await blocker
-          check stream.isClosed
-          connBlocker.complete()
-        except CancelledError, LPStreamError:
-          await stream.close()
-
-      let streamA = await yamuxa.newStream()
-      check streamA == yamuxa.getStreams()[0]
-      await streamA.writeLp(fromHex("1234"))
-      check (await streamA.readLp(100)) == fromHex("5678")
-      # wait for the timeout to happens, the sleep duration is set to 4 seconds
-      # as the timeout could be a bit long to trigger
-      await sleepAsync(4.seconds)
-      blocker.complete()
-      check streamA.isClosed
-      await connBlocker
+        let streamA = await yamuxa.newStream()
+        check streamA == yamuxa.getStreams()[0]
+        await streamA.writeLp(fromHex("1234"))
+        check (await streamA.readLp(100)) == fromHex("5678")
+        await streamA.join()
+        check streamA.isClosed
+        await connBlocker
 
   suite "Exception testing":
     asyncTest "Local & Remote close":
