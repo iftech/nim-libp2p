@@ -1,0 +1,323 @@
+{
+  "task_id": "20261209T011213-3942ef",
+  "org": "iftech",
+  "repo": "nim-libp2p",
+  "domain": "spec",
+  "domains": [
+    "spec"
+  ],
+  "branch": "bork/proof/20261209T011213-3942ef",
+  "unit": [
+    "libp2p/protocols/kademlia/protobuf.nim",
+    "libp2p/protocols/service_discovery/registrar.nim"
+  ],
+  "workflow": "audit-spec",
+  "input": {
+    "path": "inflight/20261209T011213-3942ef.input.json",
+    "sha256": "ffc80df47e40fbf1f9da7b6ddbf544d2d4efab4615caea17f166cabd5bade6c8"
+  },
+  "environment": {
+    "producer": "claude/claude-opus-5-5",
+    "verifier": "codex",
+    "reporter": "claude/claude-opus-5-5",
+    "claude_version": "2.1.331 (Claude Code)",
+    "codex_version": "codex-cli 0.172.0",
+    "image_id": "sha256:f5daaa2d7ba356fced75ccca3bb9c4253a471f530d5b59d84ca73716c425368c",
+    "host": "Skritek"
+  },
+  "base": "master",
+  "base_sha": "583f2c2e0bb005a82af40eed73d1dbb6ea798227",
+  "generated": "2026-12-09T01:23:11Z",
+  "producer": "claude/claude-opus-5-5",
+  "verifier": "codex",
+  "verifier_refused": null,
+  "reporter": "claude/claude-opus-5-5",
+  "proof_changes": {
+    "reverted": [],
+    "unit": [],
+    "other": []
+  },
+  "gate_sha": "70bae595e11dedbb35201c259c41c5929200682f",
+  "gate_base": "583f2c2e0bb005a82af40eed73d1dbb6ea798227",
+  "gate_setup": {
+    "cmd": "export PATH=/w/cache/nim-2.2.14/bin:$PATH; make test service_discovery; rc=$?; git ls-files --error-unmatch tests/.gitignore >/dev/null 2>&1 || rm -f tests/.gitignore; exit $rc",
+    "exit": 2,
+    "clean": false
+  },
+  "gate_env": {
+    "tools": {
+      "node": "v22.23.4",
+      "npm": "10.9.9",
+      "pnpm": "12.28.0",
+      "yarn": "1.22.22",
+      "python3": "Python 3.14.4",
+      "pip": "pip 25.1.1 from /usr/lib/python3/dist-packages/pip (python 3.14)",
+      "go": "go version go1.23.4 linux/arm64",
+      "cargo": "cargo 1.94.0 (85eff7c80 2026-01-15)",
+      "rustc": "rustc 1.94.0 (4a4ef493e 2026-03-02)",
+      "uv": "uv 0.13.5 (aarch64-unknown-linux-gnu)",
+      "git": "git version 2.53.0"
+    }
+  },
+  "image": {
+    "id": "sha256:f5daaa2d7ba356fced75ccca3bb9c4253a471f530d5b59d84ca73716c425368c",
+    "source": "ecd596b649b598ad10502c96b32aa2a4ee78bd44f9e53275a6f72b6724840b4e",
+    "name": "bork/worker:latest"
+  },
+  "findings_count": 4,
+  "confirmed_count": 3,
+  "findings": [
+    {
+      "id": "20261209T011213-3942ef/1",
+      "domain": "spec",
+      "class": "contradicts-spec",
+      "severity": "low",
+      "confidence": "medium",
+      "summary": "Ticket t_wait_for decodes as int64 but only its low 32 bits are signed; signature doesn't bind it",
+      "claim": "The spec types Ticket.t_wait_for (field 4) as uint32 and puts it in the signed input. protobuf.nim decodes field 4 as an int64 Duration, so values outside uint32 decode. toBytes signs only `.seconds.uint32`, so a registrar-signed ticket still verifies after its t_wait_for changes by any multiple of 2^32 s. The signature does not authenticate the value the ticket carries. Today the registrar's window check uses the full value and rejects such a ticket, so the field is malleable but not exploitable.",
+      "fingerprint": "sha256:9b4fa2baf68dd2a979f1210a1c48dc32b8e3fb503509a14164b21aa1290b3bdf",
+      "handle": "F-9b4fa2ba",
+      "fp_version": 1,
+      "subject": "Base Message Structure / message Ticket field 4 (uint32 t_wait_for) and its signature input",
+      "evidence": "Audited commit 583f2c2e0bb005a82af40eed73d1dbb6ea798227.\n1. libp2p/protocols/kademlia/protobuf.nim:75 `tWaitFor* {.fieldNumber: 4, ext.}: Opt[Duration]`. libp2p/utils/protobuf_chronos_sec.nim (not in unit) maps Duration to pint64, so any int64 second count whose nanosecond value fits decodes, e.g. 2^32+3000 s and 3000-2^32 s.\n2. protobuf.nim:186 `toBytesBE(ticket.tWaitFor.get(ZeroDuration).seconds.uint32)`. Nim conversion to an unsigned type is not range-checked, so the value is reduced mod 2^32 before signing.\n3. protobuf.nim:197-204 `verify` recomputes the same truncated input, so a ticket issued with w verifies with w + k*2^32.\n4. registrar.nim:212-217 `isValidTicket` computes windowStart = tMod + tWaitFor.seconds from the untruncated value. For k != 0, now falls outside the window and the ticket is Rejected. Nothing extra is admitted today, but the signed-field invariant is broken for any later consumer of tWaitFor.\nProof: tests/libp2p/service_discovery/test_20261209T011213_3942ef_1.nim signs a ticket with t_wait_for = 3000 s, shifts it by +/-2^32 s (in memory and through an encode/decode round trip), and checks that verify() returns false. Neither audit pass ran it; the Nim toolchain was absent from the audit container.",
+      "fix_hint": "Reject a decoded tWaitFor outside 0..uint32.high (in a custom field reader or at the top of isValidTicket, before verify), or type field 4 as uint32 on the wire, or sign the full decoded width. test_20261209T011213_3942ef_1 then passes, because a ticket whose t_wait_for differs by 2^32 s is refused.",
+      "found_by": "claude",
+      "status": "confirmed",
+      "impact": {
+        "frequency": "Deterministic for any ticket a peer edits; no key needed.",
+        "scope": "Ticket verification at the registrar. Admission is unaffected today because the window check uses the edited value. Any consumer that trusts tWaitFor after verify() would be affected."
+      },
+      "location": [
+        {
+          "file": "libp2p/protocols/kademlia/protobuf.nim",
+          "lines": [
+            75,
+            75
+          ]
+        },
+        {
+          "file": "libp2p/protocols/kademlia/protobuf.nim",
+          "lines": [
+            186,
+            186
+          ]
+        },
+        {
+          "file": "libp2p/protocols/service_discovery/registrar.nim",
+          "lines": [
+            209,
+            217
+          ]
+        }
+      ],
+      "repro": {
+        "kind": "test",
+        "artifact": "tests/libp2p/service_discovery/test_20261209T011213_3942ef_1.nim",
+        "cmd": "export PATH=/w/cache/nim-2.2.14/bin:$PATH; make test 3942ef_1; rc=$?; git ls-files --error-unmatch tests/.gitignore >/dev/null 2>&1 || rm -f tests/.gitignore; exit $rc",
+        "expect": "nonzero",
+        "gate": {
+          "ran": true,
+          "exit": 2,
+          "expect": "nonzero",
+          "demonstrated": null,
+          "reason": "no assertion failure in the output (exit 2); a script that proves by its exit status alone is kind exploit with expect nonzero",
+          "output": "nim c --verbosity:0 --skipUserCfg -f   \\\n  --nimcache:nimcache/test_all \\\n  -d:path=3942ef_1 \\\n  tests/test_all.nim\nmake: nim: No such file or directory\nmake: *** [Makefile:94: test] Error 127\n"
+        }
+      },
+      "reviews": [
+        {
+          "model": "codex",
+          "verdict": "confirmed",
+          "note": "F-9b4fa2ba. Independently traced protobuf.nim:75, 186, 193 and 204 and the Duration extension in protobuf_chronos_sec.nim. The decoder retains signed whole seconds throughout the representable Duration range, including values outside the spec's uint32 range. The shared signing and verification input retains only the low 32 bits. Registrar window arithmetic at registrar.nim:213 uses the full seconds, so the ordinary retry path still checks the decoded schedule. This source-level confirmation establishes the wire and signature mismatch."
+        }
+      ],
+      "proof": {
+        "patch": "findings/20261209T011213-3942ef/1.patch",
+        "sha256": "288ba2f0a463f8557e41264a88f8fbd727ef82f2db83158adbbf0b091cf54a55",
+        "paths": [
+          "tests/libp2p/service_discovery/test_20261209T011213_3942ef_1.nim",
+          "tests/.gitignore",
+          "tests/libp2p/service_discovery/test_20261209T011213_3942ef_2.nim",
+          "tests/libp2p/service_discovery/test_20261209T011213_3942ef_4.nim",
+          "tests/libp2p/service_discovery/test_20261209T011213_3942ef_5.nim"
+        ]
+      }
+    },
+    {
+      "id": "20261209T011213-3942ef/2",
+      "domain": "spec",
+      "class": "spec-drift",
+      "severity": "low",
+      "confidence": "medium",
+      "summary": "Tickets are signed with the registrar identity key of any scheme, not the Ed25519 that field 5 names",
+      "claim": "registration() signs tickets with switch.localPeerInfo.privateKey, and Ticket.sign and verify accept any libp2p key scheme. A registrar with a secp256k1, ECDSA or RSA identity therefore issues tickets whose field 5 is not the Ed25519 signature the `message Ticket` comment requires. The Signature section instead says tickets are signed by the registrar's identity key and defers to Peer Ids and Keys for schemes. The code follows the prose, so the two statements in the spec disagree. The default Ed25519 identity complies, and nothing breaks interop, because only the issuer verifies.",
+      "fingerprint": "sha256:0a8621f74447519aea3db1d9fd7d09a70c0c362b4de91fd7f3c9f5425b3d3014",
+      "handle": "F-0a8621f7",
+      "fp_version": 1,
+      "subject": "Base Message Structure / message Ticket field 5 (Ed25519 signature) vs Signature definition (registrar identity key)",
+      "evidence": "Audited commit 583f2c2e0bb005a82af40eed73d1dbb6ea798227.\n1. Spec, Base Message Structure: `bytes signature = 5; // Ed25519 signature over (TICKET_DOMAIN || SHA256(ad) || t_init || t_mod || t_wait_for)`.\n2. Spec, Signature: 'Refer to Peer Ids and Keys to know about supported signatures ... Ticket signatures are produced by the private identity key of the registrar node.'\n3. registrar.nim:394 `ticket.sign(disco.switch.localPeerInfo.privateKey)`; registrar.nim:207-209 verifies with localPeerInfo.publicKey. protobuf.nim:189-204 calls the generic PrivateKey.sign / Signature.verify (libp2p/crypto/crypto.nim, not in unit), which dispatch on key scheme with no Ed25519 check.\n4. PrivateKey.random defaults to Ed25519, so the default build complies. A node built with a non-Ed25519 private key does not.\nProof: tests/libp2p/service_discovery/test_20261209T011213_3942ef_2.nim builds a registrar with a secp256k1 identity, drives registration() to a WAIT reply and checks for a 64-byte Ed25519 signature from an Ed25519 key. On this tree it is expected to fail with a DER secp256k1 signature. Not run by either pass (no Nim toolchain).",
+      "fix_hint": "Preferred: correct the spec comment on field 5 to 'signature by the registrar's identity key (see Peer Ids and Keys)'. Alternatively give the registrar a dedicated Ed25519 ticket key, or refuse non-Ed25519 identities, and sign and verify with it. test_20261209T011213_3942ef_2 then passes.",
+      "found_by": "claude",
+      "status": "confirmed",
+      "impact": {
+        "frequency": "Every WAIT ticket from a registrar whose identity key is not Ed25519.",
+        "scope": "Ticket issuance and verification. No interop break, since only the issuer verifies its tickets."
+      },
+      "location": [
+        {
+          "file": "libp2p/protocols/service_discovery/registrar.nim",
+          "lines": [
+            394,
+            394
+          ]
+        },
+        {
+          "file": "libp2p/protocols/kademlia/protobuf.nim",
+          "lines": [
+            189,
+            204
+          ]
+        }
+      ],
+      "repro": {
+        "kind": "test",
+        "artifact": "tests/libp2p/service_discovery/test_20261209T011213_3942ef_2.nim",
+        "cmd": "export PATH=/w/cache/nim-2.2.14/bin:$PATH; make test 3942ef_2; rc=$?; git ls-files --error-unmatch tests/.gitignore >/dev/null 2>&1 || rm -f tests/.gitignore; exit $rc",
+        "expect": "nonzero",
+        "gate": {
+          "ran": true,
+          "exit": 2,
+          "expect": "nonzero",
+          "demonstrated": null,
+          "reason": "no assertion failure in the output (exit 2); a script that proves by its exit status alone is kind exploit with expect nonzero",
+          "output": "nim c --verbosity:0 --skipUserCfg -f   \\\n  --nimcache:nimcache/test_all \\\n  -d:path=3942ef_2 \\\n  tests/test_all.nim\nmake: nim: No such file or directory\nmake: *** [Makefile:94: test] Error 127\n"
+        }
+      },
+      "reviews": [
+        {
+          "model": "codex",
+          "verdict": "confirmed",
+          "note": "F-0a8621f7. Independently traced registrar.nim:207–209 and 394 to protobuf.nim:193 and 204 and crypto.nim:782–860 (not in unit). The registrar supplies its own identity key in both directions. The generic signer and verifier dispatch to Ed25519, secp256k1, ECDSA P-256, or RSA according to the key and enabled schemes. A non-Ed25519 identity therefore produces the corresponding signature where field 5 specifies Ed25519. The requirement that the registrar use its private identity key still holds. Enforcing both statements would restrict eligible registrar identities to Ed25519."
+        }
+      ],
+      "proof": {
+        "patch": "findings/20261209T011213-3942ef/2.patch",
+        "sha256": "288ba2f0a463f8557e41264a88f8fbd727ef82f2db83158adbbf0b091cf54a55",
+        "paths": [
+          "tests/libp2p/service_discovery/test_20261209T011213_3942ef_2.nim",
+          "tests/.gitignore",
+          "tests/libp2p/service_discovery/test_20261209T011213_3942ef_1.nim",
+          "tests/libp2p/service_discovery/test_20261209T011213_3942ef_4.nim",
+          "tests/libp2p/service_discovery/test_20261209T011213_3942ef_5.nim"
+        ]
+      }
+    },
+    {
+      "id": "20261209T011213-3942ef/3",
+      "domain": "spec",
+      "class": "undefined-behaviour",
+      "severity": "info",
+      "confidence": "low",
+      "summary": "Spec leaves byte encoding of t_init/t_mod/t_wait_for in signing input open; code uses fixed BE",
+      "claim": "The spec gives the ticket signing input as TICKET_DOMAIN || SHA256(ad) || t_init || t_mod || t_wait_for but does not say how the integers become bytes (width, byte order, fixed or varint). toBytes uses fixed-width big-endian u64, u64, u32, with absent fields encoded as 0. This is a gap in the spec, not a code contradiction. It is harmless while only the issuer verifies, but it blocks cross-implementation verification. Prose only: no failing test can demonstrate a silence.",
+      "fingerprint": "sha256:1433f28faa0ed503f9d47cf4e98584468092e1ac743f39719224f2ddd8748ee8",
+      "handle": "F-1433f28f",
+      "fp_version": 1,
+      "subject": "Base Message Structure / message Ticket signing input encoding of t_init, t_mod, t_wait_for",
+      "evidence": "Audited commit 583f2c2e0bb005a82af40eed73d1dbb6ea798227. protobuf.nim:18 defines the 33-byte ASCII domain. protobuf.nim:177-187 builds: domain bytes (no length prefix, no NUL) || sha256(ad) (32 bytes) || toBytesBE(uint64 tInit) || toBytesBE(uint64 tMod) || toBytesBE(uint32 tWaitFor seconds). An absent field and an explicit 0 sign identically. The existing test tests/libp2p/service_discovery/test_signatures.nim ('signing bytes match the specified domain and SHA256 digest') pins this layout. The staged spec text has no encoding sentence for these integers.",
+      "fix_hint": "Have the spec state the encoding (e.g. fixed-width big-endian u64, u64, u32, matching the protobuf field types), or declare it the issuer's private choice. The code already matches the natural reading; no code change is needed.",
+      "found_by": "claude",
+      "status": "confirmed",
+      "location": [
+        {
+          "file": "libp2p/protocols/kademlia/protobuf.nim",
+          "lines": [
+            177,
+            187
+          ]
+        }
+      ],
+      "repro": {
+        "kind": "manual"
+      },
+      "reviews": [
+        {
+          "model": "codex",
+          "verdict": "confirmed",
+          "note": "F-1433f28f. Independently checked the literal at protobuf.nim:18, the byte construction at 177–187 and the existing explicit byte vector in test_signatures.nim. Its prefix is exactly the 33 ASCII bytes followed by the raw 32-byte SHA-256 digest of the advertisement. The vectors and conversion calls show fixed-width big-endian 8/8/4-byte time fields. The specification specifies their protobuf types and concatenation order, but leaves signing byte order and widths open. Confirmed as an encoding ambiguity without a code contradiction. The advertisement envelope uses a length-prefixed domain (signed_envelope.nim:43–50, not in unit)."
+        }
+      ]
+    },
+    {
+      "id": "20261209T011213-3942ef/4",
+      "domain": "spec",
+      "class": "contradicts-spec",
+      "severity": "low",
+      "confidence": "medium",
+      "summary": "Ticket fields t_init/t_mod (uint64 in spec) are decoded into signed int64 UnixTimestamp",
+      "claim": "The spec declares Ticket fields 2 (t_init) and 3 (t_mod) as uint64. protobuf.nim decodes both into the signed int64 UnixTimestamp. The varint bytes match for every realistic Unix time, but a value above int64.high cannot keep its unsigned meaning. The registrar then does elapsed-time and window arithmetic on the signed value. The signing input casts back with .uint64, which is bijective, so authentication is unaffected. The effect is a wire-type divergence only; no misbehaviour with registrar-issued times is shown.",
+      "fingerprint": "sha256:048900dfba4e1f6de642f88fbfe917204328cfc1a728d599f0b42125b1327683",
+      "handle": "F-048900df",
+      "fp_version": 1,
+      "subject": "Base Message Structure / message Ticket fields 2 and 3 (uint64 timestamps)",
+      "evidence": "Audited commit 583f2c2e0bb005a82af40eed73d1dbb6ea798227.\n1. protobuf.nim:65 `UnixTimestamp* = int64`; protobuf.nim:71 and 73 declare tInit and tMod as `{.pint.}: Opt[UnixTimestamp]`.\n2. protobuf.nim:184-185 cast them to uint64 only when building the signing input.\n3. registrar.nim:195 `now - ticket.tInit.get()` and registrar.nim:213 `ticket.tMod.get() + ticket.tWaitFor.get().seconds` use the signed values.\n4. Proof: tests/libp2p/service_discovery/test_20261209T011213_3942ef_4.nim decodes a Ticket whose fields 2 and 3 carry the canonical 10-byte varint for 2^63 and checks that both read back as 9223372036854775808. int64 cannot hold that value, so the check must fail on this tree, whether the decoder wraps to -2^63 or raises. Not run by either pass (no Nim toolchain).\nNote: the first-pass trace marked the t_init and t_mod rows pass, reasoning that the wire bytes are identical and the signing cast is bijective. Both observations hold; this finding concerns only the declared value range.",
+      "fix_hint": "Declare tInit and tMod as uint64 on the wire, then range-check them before converting to the registrar's signed time arithmetic in isValidTicket and updateWaitAfterRetry. Keep test_20261209T011213_3942ef_4 as the regression for the first value above int64.high.",
+      "found_by": "codex",
+      "status": "unconfirmed",
+      "impact": {
+        "frequency": "Deterministic for encoded timestamps in the upper half of the uint64 range; never for registrar-issued current times.",
+        "scope": "Ticket timestamp decoding and interpretation. Current registrar-issued Unix times fit both representations."
+      },
+      "location": [
+        {
+          "file": "libp2p/protocols/kademlia/protobuf.nim",
+          "lines": [
+            65,
+            74
+          ]
+        },
+        {
+          "file": "libp2p/protocols/service_discovery/registrar.nim",
+          "lines": [
+            212,
+            214
+          ]
+        }
+      ],
+      "repro": {
+        "kind": "test",
+        "artifact": "tests/libp2p/service_discovery/test_20261209T011213_3942ef_4.nim",
+        "cmd": "export PATH=/w/cache/nim-2.2.14/bin:$PATH; make test 3942ef_4; rc=$?; git ls-files --error-unmatch tests/.gitignore >/dev/null 2>&1 || rm -f tests/.gitignore; exit $rc",
+        "expect": "nonzero",
+        "gate": {
+          "ran": true,
+          "exit": 2,
+          "expect": "nonzero",
+          "demonstrated": null,
+          "reason": "no assertion failure in the output (exit 2); a script that proves by its exit status alone is kind exploit with expect nonzero",
+          "output": "nim c --verbosity:0 --skipUserCfg -f   \\\n  --nimcache:nimcache/test_all \\\n  -d:path=3942ef_4 \\\n  tests/test_all.nim\nmake: nim: No such file or directory\nmake: *** [Makefile:94: test] Error 127\n"
+        }
+      },
+      "reviews": [
+        {
+          "model": "claude",
+          "verdict": "unclear",
+          "note": "Read protobuf.nim:65-77 and 177-187, registrar.nim:188-219 and the proof test. The declared type is int64 (`UnixTimestamp* = int64`, pint) where the spec says uint64, and the registrar uses the signed values at 195 and 213. The test's expected value 2^63 is not representable in int64, so the test cannot pass on this tree. I could not run it: no nim/nimble on PATH in the merge container, and protobuf_serialization's decoder source was not available to say whether it wraps or raises. Because I did not reproduce the failure, I record unclear rather than confirmed. On the reading alone the type divergence is real, and with realistic timestamps it has no behavioural effect."
+        }
+      ],
+      "proof": {
+        "patch": "findings/20261209T011213-3942ef/4.patch",
+        "sha256": "288ba2f0a463f8557e41264a88f8fbd727ef82f2db83158adbbf0b091cf54a55",
+        "paths": [
+          "tests/libp2p/service_discovery/test_20261209T011213_3942ef_4.nim",
+          "tests/.gitignore",
+          "tests/libp2p/service_discovery/test_20261209T011213_3942ef_1.nim",
+          "tests/libp2p/service_discovery/test_20261209T011213_3942ef_2.nim",
+          "tests/libp2p/service_discovery/test_20261209T011213_3942ef_5.nim"
+        ]
+      }
+    }
+  ],
+  "proof_sha": "70bae595e11dedbb35201c259c41c5929200682f",
+  "gate_on_proof": true
+}
