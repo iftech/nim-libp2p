@@ -38,7 +38,7 @@ suite "LocalPeerInfo":
     check LocalPeerInfo.new(key, nil).isErr
 
   test "constructor owns the supplied snapshot and private key":
-    let key = PrivateKey.random(ECDSA, rng()).get()
+    let key = PrivateKey.random()
     let snapshot = PeerInfo.newSignedPeerInfo(key, [FirstAddress], [p1]).get()
     let local = LocalPeerInfo.new(key, snapshot).get()
     let previous = local.current()
@@ -60,7 +60,7 @@ suite "LocalPeerInfo":
       SignedPeerRecord.decode(local.current().signedPeerRecord.envelope.encode()).isOk
 
   test "constructs an independent snapshot and owns its key":
-    let key = PrivateKey.random(ECDSA, rng()).get()
+    let key = PrivateKey.random()
     var addresses = @[FirstAddress]
     var protocols = @[p1, p2, p1]
     let local = LocalPeerInfo.new(key, PeerInfo.newSignedPeerInfo(key).get()).get()

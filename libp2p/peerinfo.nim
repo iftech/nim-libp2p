@@ -151,21 +151,7 @@ proc newSignedPeerInfo*(
     )
   )
 
-# This proc will be removed in the next PR. It is technically deprecated,
-# but it is not marked as such because deprecation warnings are treated as errors.
-proc tryNew*(
-    p: typedesc[PeerInfo],
-    key: PrivateKey,
-    addrs: openArray[MultiAddress] = [],
-    protocols: openArray[ProtoCodec] = [],
-    protoVersion = "",
-    agentVersion = "",
-): LPResult[PeerInfo] =
-  p.newSignedPeerInfo(key, addrs, protocols, protoVersion, agentVersion)
-
-# This proc will be removed in the next PR. It is technically deprecated,
-# but it is not marked as such because deprecation warnings are treated as errors.
-proc new*(
+proc newSignedPeerInfoOrRaise*(
     p: typedesc[PeerInfo],
     key: PrivateKey,
     addrs: openArray[MultiAddress] = [],
@@ -173,4 +159,23 @@ proc new*(
     protoVersion = "",
     agentVersion = "",
 ): PeerInfo {.raises: [LPError].} =
-  p.tryNew(key, addrs, protocols, protoVersion, agentVersion).valueOrRaise(LPError)
+  # newSignedPeerInfo variant that raises error, usefull for writing tests.
+  p.newSignedPeerInfo(key, addrs, protocols, protoVersion, agentVersion).valueOrRaise(
+    LPError
+  )
+
+proc new*(
+    p: typedesc[PeerInfo],
+    key: PrivateKey,
+    addrs: openArray[MultiAddress] = [],
+    protocols: openArray[ProtoCodec] = [],
+    protoVersion = "",
+    agentVersion = "",
+): PeerInfo {.
+    raises: [LPError], deprecated: "use newSignedPeerInfo or newSignedPeerInfoOrRaise"
+.} =
+  # In the future, `new` should construct a PeerInfo from the supplied values
+  # without signing it.
+  p.newSignedPeerInfo(key, addrs, protocols, protoVersion, agentVersion).valueOrRaise(
+    LPError
+  )

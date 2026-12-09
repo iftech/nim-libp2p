@@ -26,7 +26,7 @@ suite "PeerID Auth":
   asyncSetup:
     client = PeerIDAuthClient.new(rng())
     let key = PrivateKey.random(PKScheme.RSA)
-    let snapshot = PeerInfo.newSignedPeerInfo(key).expect("create peer snapshot")
+    let snapshot = PeerInfo.newSignedPeerInfoOrRaise(key)
     peerInfo = LocalPeerInfo.new(key, snapshot).expect("create local peer info")
 
   asyncTest "test peerID send":
