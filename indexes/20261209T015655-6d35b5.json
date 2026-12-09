@@ -1,0 +1,414 @@
+{
+  "task_id": "20261209T015655-6d35b5",
+  "org": "iftech",
+  "repo": "nim-libp2p",
+  "domain": "spec",
+  "domains": [
+    "spec"
+  ],
+  "branch": "bork/proof/20261209T015655-6d35b5",
+  "unit": [
+    "libp2p/protocols/kademlia/protobuf.nim",
+    "libp2p/protocols/service_discovery/registrar.nim"
+  ],
+  "workflow": "audit-spec",
+  "input": {
+    "path": "inflight/20261209T015655-6d35b5.input.json",
+    "sha256": "033764e6b7c9fe0c953f4dd32b799f888d23083ec49bf781c5c6ca4f2aa727dc"
+  },
+  "environment": {
+    "producer": "claude/claude-opus-5-5",
+    "verifier": "claude/claude-fable-5-2",
+    "reporter": "claude/claude-opus-5-5",
+    "claude_version": "2.1.337 (Claude Code)",
+    "codex_version": "codex-cli 0.174.0",
+    "image_id": "sha256:22ee3dd69d2c206beb41aec50d7a77e4266dfe6e3a130cd4b4ff745fd57f1d0b",
+    "host": "Skritek"
+  },
+  "base": "583f2c2e0bb005a82af40eed73d1dbb6ea798227",
+  "base_sha": "583f2c2e0bb005a82af40eed73d1dbb6ea798227",
+  "generated": "2026-12-09T02:22:29Z",
+  "producer": "claude/claude-opus-5-5",
+  "verifier": "claude/claude-fable-5-2",
+  "verifier_refused": "codex",
+  "reporter": "claude/claude-opus-5-5",
+  "proof_changes": {
+    "reverted": [],
+    "unit": [],
+    "other": []
+  },
+  "gate_sha": "074be6b85c8a0a9e84904ee7a66215a79221d333",
+  "gate_base": "583f2c2e0bb005a82af40eed73d1dbb6ea798227",
+  "gate_setup": {
+    "cmd": "make test service_discovery; rc=$?; git ls-files --error-unmatch tests/.gitignore >/dev/null 2>&1 || rm -f tests/.gitignore; exit $rc",
+    "exit": 2,
+    "clean": false
+  },
+  "gate_env": {
+    "tools": {
+      "node": "v22.23.4",
+      "npm": "10.9.9",
+      "pnpm": "12.28.0",
+      "yarn": "1.22.22",
+      "python3": "Python 3.14.4",
+      "pip": "pip 25.1.1 from /usr/lib/python3/dist-packages/pip (python 3.14)",
+      "go": "go version go1.23.4 linux/arm64",
+      "cargo": "cargo 1.94.0 (85eff7c80 2026-01-15)",
+      "rustc": "rustc 1.94.0 (4a4ef493e 2026-03-02)",
+      "uv": "uv 0.13.5 (aarch64-unknown-linux-gnu)",
+      "git": "git version 2.53.0"
+    }
+  },
+  "image": {
+    "id": "sha256:22ee3dd69d2c206beb41aec50d7a77e4266dfe6e3a130cd4b4ff745fd57f1d0b",
+    "source": "1ce376a57529a6d0a45f8d7b13614ae56059438a8539f9aa141fb19bb980962e",
+    "name": "bork/worker:latest"
+  },
+  "findings_count": 4,
+  "confirmed_count": 4,
+  "findings": [
+    {
+      "id": "20261209T015655-6d35b5/1",
+      "domain": "spec",
+      "class": "contradicts-spec",
+      "severity": "low",
+      "confidence": "medium",
+      "summary": "Ticket.toBytes signs t_wait_for truncated to uint32, so values 2^32 s apart share a signature",
+      "claim": "The spec types t_wait_for as uint32 and puts it in the signed input. protobuf.nim declares tWaitFor as Opt[Duration] encoded as pint64, so any int64 seconds value decodes, but toBytes signs only tWaitFor.seconds.uint32, which truncates. Values that differ by k*2^32 seconds share one signing input. Ticket.verify therefore accepts a ticket whose field 4 the registrar never signed. isValidTicket's window check then uses the full, unsigned value.",
+      "fingerprint": "sha256:9b4fa2baf68dd2a979f1210a1c48dc32b8e3fb503509a14164b21aa1290b3bdf",
+      "handle": "F-9b4fa2ba",
+      "fp_version": 1,
+      "subject": "RPC Messages / message Ticket field 4 (uint32 t_wait_for) and field 5 signature input",
+      "evidence": "Resolved commit 583f2c2e0bb005a82af40eed73d1dbb6ea798227.\n\n1. libp2p/protocols/kademlia/protobuf.nim:75: `tWaitFor* {.fieldNumber: 4, ext.}: Opt[Duration]`. libp2p/utils/protobuf_chronos_sec.nim:8 encodes Duration as pint64, and readFieldInto accepts any int64 seconds up to ~9.2e9. The wire field is not limited to uint32.\n2. protobuf.nim:186: `buf.add(@(toBytesBE(ticket.tWaitFor.get(ZeroDuration).seconds.uint32)))`. Nim's int64 to uint32 conversion truncates and does not raise.\n3. protobuf.nim:197-204: verify re-derives toBytes, so a ticket with tWaitFor = w + 2^32 s has the same signing input as one with w, and it verifies.\n4. registrar.nim:213 then computes windowStart from the full int64 value `ticket.tWaitFor.get().seconds`.\n\nProof: tests/libp2p/service_discovery/test_20261209T015655_6d35b5_1.nim. The test signs a ticket with tWaitFor=300s, changes it to 300+2^32 s (directly, and through a protobuf encode/decode round trip), and asserts that verify fails. Run output:\n  test_20261209T015655_6d35b5_1.nim(28, 27): Check failed: forged.toBytes() != t.toBytes()\n  test_20261209T015655_6d35b5_1.nim(29, 10): Check failed: not forged.verify(key.getPublicKey().get())\n  test_20261209T015655_6d35b5_1.nim(43, 10): Check failed: not decoded.verify(key.getPublicKey().get())\n  [Summary] 3 tests run: 1 OK, 2 FAILED\n\nImpact: the signature no longer authenticates field 4 as received. This does not reach admission, because a shift of +/-2^32 s (~136 years) moves the retry window far from NOW(), so isValidTicket rejects on the window check. Severity is therefore low. It is still a broken integrity property, and any other consumer of Ticket.verify (for example an advertiser trusting a verified t_wait_for) would read a value that was never signed. The spec leaves the byte encoding of t_init/t_mod/t_wait_for in the signing input unspecified (width and byte order). The code uses 8/8/4-byte big-endian. That choice is recorded in the trace as undefined but consistent. The defect here is the type mismatch with the spec's uint32 field, not the encoding choice.",
+      "fix_hint": "Reject on decode or in verify/isValidTicket any tWaitFor outside 0..uint32.high (and any negative tInit/tMod, since the spec types them uint64). Alternatively, make toBytes return an error for an out-of-range value instead of truncating it. Keep test_20261209T015655_6d35b5_1.nim: it fails now and passes once a ticket with t_wait_for >= 2^32 no longer verifies.",
+      "found_by": "claude",
+      "status": "confirmed",
+      "impact": {
+        "frequency": "Deterministic for any ticket whose field 4 is rewritten by k*2^32 seconds; needs no key.",
+        "scope": "Ticket.verify (protobuf.nim) and every caller of it. Admission is not reached, because the registrar's window check rejects the shifted value."
+      },
+      "location": [
+        {
+          "file": "libp2p/protocols/kademlia/protobuf.nim",
+          "lines": [
+            186,
+            186
+          ]
+        },
+        {
+          "file": "libp2p/protocols/kademlia/protobuf.nim",
+          "lines": [
+            75,
+            75
+          ]
+        },
+        {
+          "file": "libp2p/protocols/service_discovery/registrar.nim",
+          "lines": [
+            209,
+            214
+          ]
+        }
+      ],
+      "repro": {
+        "kind": "test",
+        "artifact": "tests/libp2p/service_discovery/test_20261209T015655_6d35b5_1.nim",
+        "cmd": "make test test_20261209T015655_6d35b5_1; rc=$?; git ls-files --error-unmatch tests/.gitignore >/dev/null 2>&1 || rm -f tests/.gitignore; exit $rc",
+        "gate": {
+          "ran": true,
+          "exit": 2,
+          "expect": "nonzero",
+          "demonstrated": null,
+          "reason": "no assertion failure in the output (exit 2); a script that proves by its exit status alone is kind exploit with expect nonzero",
+          "output": "nim c --verbosity:0 --skipUserCfg -f   \\\n  --nimcache:nimcache/test_all \\\n  -d:path=test_20261209T015655_6d35b5_1 \\\n  tests/test_all.nim\n\n\n==================================\nDynamic test import\nImported 1 files.\n\ntests/libp2p/service_discovery/test_20261209T015655_6d35b5_1.nim\n==================================\n\n\n./tests/test_all --output-level=VERBOSE --console --xml:tests/results_test_all.xml\n[Suite  ] 20261209T015655-6d35b5/1 ticket signature binds t_wait_for\n  [Test   ]           t_wait_for altered by 2^32 seconds must not verify\n==================================================\n  /w/work/20261209T015655-6d35b5/tests/test_all '20261209T015655-6d35b5/1 ticket signature binds t_wait_for::t_wait_for altered by 2^32 seconds must not verify'\n--------------------------------------------------\n    /w/work/20261209T015655-6d35b5/tests/libp2p/service_discovery/test_20261209T015655_6d35b5_1.nim(28, 27): Check failed: forged.toBytes() != t.toBytes()\n    /w/work/20261209T015655-6d35b5/tests/libp2p/service_discovery/test_20261209T015655_6d35b5_1.nim(29, 10): Check failed: not forged.verify(key.getPublicKey().get())\n\n  [FAILED ] (  0.00s) t_wait_for altered by 2^32 seconds must not verify\u001b[0m\n  [Test   ]           wire-decoded ticket with t_wait_for beyond uint32 must not verify\n=================================================================\n  /w/work/20261209T015655-6d35b5/tests/test_all '20261209T015655-6d35b5/1 ticket signature binds t_wait_for::wire-decoded ticket with t_wait_for beyond uint32 must not verify'\n-----------------------------------------------------------------\n    /w/work/20261209T015655-6d35b5/tests/libp2p/service_discovery/test_20261209T015655_6d35b5_1.nim(43, 10): Check failed: not decoded.verify(key.getPublicKey().get())\n\n  [FAILED ] (  0.00s) wire-decoded ticket with t_wait_for beyond uint32 must not verify\u001b[0m\n(0.00s)   20261209T015655-6d35b5/1 ticket signature binds t_wait_for\n\n[Suite  ] Final checkTrackers\n  [Test   ]           test\n  [OK     ] (  0.00s) test\u001b[0m\n(0.00s)   Final checkTrackers\n\n[Summary] 3 tests run (0.00s): 1 OK, 2 FAILED, 0 SKIPPED\n  [FAILED ] (  0.00s) t_wait_for altered by 2^32 seconds must not verify\u001b[0m\n  [FAILED ] (  0.00s) wire-decoded ticket with t_wait_for beyond uint32 must not verify\u001b[0m\nmake: *** [Makefile:95: test] Error 1\n",
+          "wrote": [
+            "nimcache/test_all/@pbearssl@scsources@ssrc@scodec@spemdec.c.o",
+            "nimcache/test_all/@pbearssl@scsources@ssrc@srsa@srsa_default_pkcs1_sign.c.o",
+            "nimcache/test_all/@pbearssl@scsources@ssrc@ssymcipher@saes_ct64_cbcenc.c.o",
+            "nimcache/test_all/@pbearssl@scsources@ssrc@ssymcipher@sdes_ct_cbcdec.c.o",
+            "nimcache/test_all/@pboringssl@sssl@shandshake_server.cc.o",
+            "nimcache/test_all/@pchronicles@stextlines.nim.c",
+            "nimcache/test_all/@pheapqueue.nim.c",
+            "nimcache/test_all/@plibp2p@scrypto@ssecp.nim.c",
+            "nimcache/test_all/@plibp2p@sprotocols@sconnectivity@sdcutr@sserver.nim.c",
+            "nimcache/test_all/@plibp2p@sprotocols@skademlia@sstore.nim.c.o",
+            "nimcache/test_all/@plibp2p@sprotocols@sservice_discovery.nim.c",
+            "nimcache/test_all/@plibp2p@sprotocols@sservice_discovery@srouting_table_manager.nim.c",
+            "nimcache/test_all/@plibp2p@sstream@slpstream.nim.c",
+            "nimcache/test_all/@plibp2p@stransports@stransport.nim.c.o",
+            "nimcache/test_all/@plibs@slsquic@ssrc@sliblsquic@slsquic_senhist.c.o",
+            "nimcache/test_all/@psecp256k1.nim.c.o",
+            "nimcache/test_all/@psets.nim.c.o",
+            "nimcache/test_all/@pzlib@scsources@sgzwrite.c.o",
+            "tests/results_test_all.xml",
+            "tests/test_all"
+          ]
+        }
+      },
+      "reviews": [
+        {
+          "model": "claude",
+          "verdict": "confirmed",
+          "note": "Ran `make test test_20261209T015655_6d35b5` on 583f2c2e (proof branch head ea6afaee): both tests of suite /1 fail for the stated reason (lines 28, 29, 43: forged.toBytes() == t.toBytes(), and the ticket with tWaitFor = 300 + 2^32 s still verifies, also after a protobuf encode/decode round trip). Re-derived in code: protobuf.nim:75 declares tWaitFor as Opt[Duration], libp2p/utils/protobuf_chronos_sec.nim reads it as pint64 and only rejects values whose nanosecond form overflows int64, while protobuf.nim:186 signs `.seconds.uint32`, a truncating conversion. Spec types field 4 as `uint32 t_wait_for` and puts it in the signed input. I also checked reach: registrar.nim:213 uses the full value, so a +/-2^32 s shift puts the window ~136 years from NOW() and isValidTicket rejects; tMod + tWaitFor cannot overflow int64 given the decoder's MaxSeconds bound, so there is no crash path. Low severity is right."
+        }
+      ],
+      "proof": {
+        "patch": "findings/20261209T015655-6d35b5/1.patch",
+        "sha256": "1853b93bffa25e3425763044b4b2a926e88bbddfc8696e1e8641a564af531bb9",
+        "paths": [
+          "tests/libp2p/service_discovery/test_20261209T015655_6d35b5_1.nim",
+          "tests/libp2p/service_discovery/test_20261209T015655_6d35b5_2.nim",
+          "tests/libp2p/service_discovery/test_20261209T015655_6d35b5_3.nim",
+          "tests/libp2p/service_discovery/test_20261209T015655_6d35b5_4.nim"
+        ]
+      }
+    },
+    {
+      "id": "20261209T015655-6d35b5/2",
+      "domain": "spec",
+      "class": "spec-drift",
+      "severity": "low",
+      "confidence": "medium",
+      "summary": "Ticket field 5 is signed with the registrar's identity-key scheme, not Ed25519 as the protobuf says",
+      "claim": "The Ticket protobuf comment says field 5 is an Ed25519 signature. Ticket.sign and verify (protobuf.nim:189-204), called by registration() and isValidTicket, use whatever scheme switch.localPeerInfo.privateKey has. A secp256k1, ECDSA or RSA registrar therefore issues tickets whose field 5 is a DER or RSA signature, not a 64-byte Ed25519 one. This matches the spec's normative Signature definition ('private identity key of the registrar', peer-ids supported signatures), so the Ed25519 wording in the protobuf comment looks stale or too narrow.",
+      "fingerprint": "sha256:8a0941eb4f4e9b20a88a71bea3f6560e3fbede4ce1f8c54ae3d4f0ac100e18ba",
+      "handle": "F-8a0941eb",
+      "fp_version": 1,
+      "subject": "RPC Messages / message Ticket field 5: Ed25519 signature vs Definitions / Signature: registrar identity key",
+      "evidence": "Resolved commit 583f2c2e0bb005a82af40eed73d1dbb6ea798227.\n\n- protobuf.nim:189-195: `sign(ticket, privateKey: PrivateKey)` calls `privateKey.sign(ticket.toBytes())` with no scheme check.\n- protobuf.nim:197-204: verify does `Signature.init(bytes)` and `sig.verify(..., publicKey)`, dispatching on the public key's scheme.\n- registrar.nim:207-209 verifies with `disco.switch.localPeerInfo.publicKey`. registrar.nim:394 signs with `disco.switch.localPeerInfo.privateKey`.\n- Accepted key types: every PKScheme compiled into libp2p/crypto (RSA, Ed25519, Secp256k1, ECDSA when supported). The test helper tests/tools/crypto.nim even cycles through them for ticket tests.\n\nThe spec is internally split. 'Definitions / Signature' says ticket signatures use the registrar's private identity key and points to peer-ids for supported signatures. The message Ticket comment says 'Ed25519 signature over (...)'. Only the issuing registrar ever verifies its own tickets, so this has no interop effect.\n\nProof: tests/libp2p/service_discovery/test_20261209T015655_6d35b5_2.nim. The test signs a ticket with a secp256k1 key and asserts that either sign refuses it or field 5 is EdSignatureSize (64) bytes. Run output:\n  test_20261209T015655_6d35b5_2.nim(24, 34): Check failed: t.signature.get().len == EdSignatureSize\n  [Summary] 2 tests run: 1 OK, 1 FAILED",
+      "fix_hint": "Preferred: change the spec's Ticket field-5 comment to 'signature by the registrar's identity key (see Signature)'. Otherwise, if Ed25519 is really required, reject a non-Ed25519 identity key in Ticket.sign, or keep a dedicated Ed25519 ticket key in the registrar. The test test_20261209T015655_6d35b5_2.nim passes once sign either refuses non-Ed25519 keys or always emits 64-byte Ed25519 signatures. If only the spec is changed, drop that test.",
+      "found_by": "claude",
+      "status": "confirmed",
+      "impact": {
+        "frequency": "Every ticket issued by a registrar whose identity key is not Ed25519.",
+        "scope": "Registrar ticket issuance and validation. No cross-implementation effect, because only the issuer verifies a ticket."
+      },
+      "location": [
+        {
+          "file": "libp2p/protocols/kademlia/protobuf.nim",
+          "lines": [
+            189,
+            204
+          ]
+        },
+        {
+          "file": "libp2p/protocols/kademlia/protobuf.nim",
+          "lines": [
+            77,
+            77
+          ]
+        },
+        {
+          "file": "libp2p/protocols/service_discovery/registrar.nim",
+          "lines": [
+            394,
+            394
+          ]
+        }
+      ],
+      "repro": {
+        "kind": "test",
+        "artifact": "tests/libp2p/service_discovery/test_20261209T015655_6d35b5_2.nim",
+        "cmd": "make test test_20261209T015655_6d35b5_2; rc=$?; git ls-files --error-unmatch tests/.gitignore >/dev/null 2>&1 || rm -f tests/.gitignore; exit $rc",
+        "gate": {
+          "ran": true,
+          "exit": 2,
+          "expect": "nonzero",
+          "demonstrated": null,
+          "reason": "no assertion failure in the output (exit 2); a script that proves by its exit status alone is kind exploit with expect nonzero",
+          "output": "nim c --verbosity:0 --skipUserCfg -f   \\\n  --nimcache:nimcache/test_all \\\n  -d:path=test_20261209T015655_6d35b5_2 \\\n  tests/test_all.nim\n\n\n==================================\nDynamic test import\nImported 1 files.\n\ntests/libp2p/service_discovery/test_20261209T015655_6d35b5_2.nim\n==================================\n\n\n./tests/test_all --output-level=VERBOSE --console --xml:tests/results_test_all.xml\n[Suite  ] 20261209T015655-6d35b5/2 ticket signature scheme\n  [Test   ]           ticket signed by a secp256k1 registrar key is an Ed25519 signature\n==================================================================\n  /w/work/20261209T015655-6d35b5/tests/test_all '20261209T015655-6d35b5/2 ticket signature scheme::ticket signed by a secp256k1 registrar key is an Ed25519 signature'\n------------------------------------------------------------------\n    /w/work/20261209T015655-6d35b5/tests/libp2p/service_discovery/test_20261209T015655_6d35b5_2.nim(24, 34): Check failed: t.signature.get().len == EdSignatureSize\n\n  [FAILED ] (  0.00s) ticket signed by a secp256k1 registrar key is an Ed25519 signature\u001b[0m\n(0.00s)   20261209T015655-6d35b5/2 ticket signature scheme\n\n[Suite  ] Final checkTrackers\n  [Test   ]           test\n  [OK     ] (  0.00s) test\u001b[0m\n(0.00s)   Final checkTrackers\n\n[Summary] 2 tests run (0.00s): 1 OK, 1 FAILED, 0 SKIPPED\n  [FAILED ] (  0.00s) ticket signed by a secp256k1 registrar key is an Ed25519 signature\u001b[0m\nmake: *** [Makefile:95: test] Error 1\n",
+          "wrote": [
+            "nimcache/test_all/@pbearssl@scsources@ssrc@scodec@spemdec.c.o",
+            "nimcache/test_all/@pbearssl@scsources@ssrc@srsa@srsa_default_pkcs1_sign.c.o",
+            "nimcache/test_all/@pbearssl@scsources@ssrc@ssymcipher@saes_ct64_cbcenc.c.o",
+            "nimcache/test_all/@pbearssl@scsources@ssrc@ssymcipher@sdes_ct_cbcdec.c.o",
+            "nimcache/test_all/@pboringssl@sssl@shandshake_server.cc.o",
+            "nimcache/test_all/@pchronicles@stextlines.nim.c",
+            "nimcache/test_all/@pheapqueue.nim.c",
+            "nimcache/test_all/@plibp2p@scrypto@ssecp.nim.c",
+            "nimcache/test_all/@plibp2p@sprotocols@sconnectivity@sdcutr@sserver.nim.c",
+            "nimcache/test_all/@plibp2p@sprotocols@skademlia@sstore.nim.c.o",
+            "nimcache/test_all/@plibp2p@sprotocols@sservice_discovery.nim.c",
+            "nimcache/test_all/@plibp2p@sprotocols@sservice_discovery@srouting_table_manager.nim.c",
+            "nimcache/test_all/@plibp2p@sstream@slpstream.nim.c",
+            "nimcache/test_all/@plibp2p@stransports@stransport.nim.c.o",
+            "nimcache/test_all/@plibs@slsquic@ssrc@sliblsquic@slsquic_senhist.c.o",
+            "nimcache/test_all/@psecp256k1.nim.c.o",
+            "nimcache/test_all/@psets.nim.c.o",
+            "nimcache/test_all/@pzlib@scsources@sgzwrite.c.o",
+            "tests/results_test_all.xml",
+            "tests/test_all"
+          ]
+        }
+      },
+      "reviews": [
+        {
+          "model": "claude",
+          "verdict": "confirmed",
+          "note": "Ran the same make invocation: suite /2 fails at line 24 (secp256k1-signed ticket's field 5 is not 64 bytes). Code: protobuf.nim:189-204 sign/verify dispatch on the key's scheme with no check; registrar.nim:207 and :394 pass switch.localPeerInfo keys. So the ticket code accepts every scheme libp2p/crypto compiles in. The spec is split: the `message Ticket` comment says 'Ed25519 signature over (...)', while the normative Signature definition says 'Ticket signatures are produced by the private identity key of the registrar node' and defers to Peer Ids and Keys for supported signatures. The code follows the normative sentence and departs from the protobuf comment, so spec-drift/low is the right filing, not contradicts-spec. Only the issuer verifies its own ticket, so no interop effect."
+        }
+      ],
+      "proof": {
+        "patch": "findings/20261209T015655-6d35b5/2.patch",
+        "sha256": "1853b93bffa25e3425763044b4b2a926e88bbddfc8696e1e8641a564af531bb9",
+        "paths": [
+          "tests/libp2p/service_discovery/test_20261209T015655_6d35b5_2.nim",
+          "tests/libp2p/service_discovery/test_20261209T015655_6d35b5_1.nim",
+          "tests/libp2p/service_discovery/test_20261209T015655_6d35b5_3.nim",
+          "tests/libp2p/service_discovery/test_20261209T015655_6d35b5_4.nim"
+        ]
+      }
+    },
+    {
+      "id": "20261209T015655-6d35b5/3",
+      "domain": "spec",
+      "class": "undefined-behaviour",
+      "severity": "medium",
+      "confidence": "medium",
+      "summary": "Ticket signing input omits service_id_hash, so a ticket earned for service A is accepted for B",
+      "claim": "The spec scopes each REGISTER to exactly one service_id_hash, but the ticket signing input and item-4 checks never mention the service. isValidTicket checks only the ad bytes, the signature and the window. One ticket chain earned under key A is therefore accepted, and its t_init-based accumulated wait credited, under key B for any service the ad lists. A single wait admits the ad into every service it lists without per-service admission control. The spec is silent; the code follows its letter.",
+      "fingerprint": "sha256:3e8e7cd67716b4b95ae76353b53900f09cdcb634a04f39190ba7c38e78f26626",
+      "handle": "F-3e8e7cd6",
+      "fp_version": 1,
+      "subject": "Handling REGISTER requests step 3 / REGISTER Request Validation item 4: ticket not bound to service_id_hash",
+      "evidence": "Resolved commit 583f2c2e0bb005a82af40eed73d1dbb6ea798227.\n\n1. protobuf.nim:177-187: the signing input is TICKET_DOMAIN || SHA256(ad) || t_init || t_mod || t_wait_for. There is no service_id_hash, exactly as the spec's field-5 comment says.\n2. registrar.nim:198-219 isValidTicket checks ad equality (204), signature by the local key (207-210) and the window (212-217). The request key is never compared with anything the ticket carries.\n3. registrar.nim:367 updateWaitAfterRetry subtracts (now - ticket.tInit) from service B's freshly computed wait.\n4. Advertisement Encoding allows an ad to list several ServiceInfo entries, and isValidAdvertisement (registrar.nim:183) accepts the ad for any listed service.\n\nProof: tests/libp2p/service_discovery/test_20261209T015655_6d35b5_3.nim. The test builds an XPR listing service-a and service-b and a registrar-signed ticket with tInit 10005 s ago, tMod 5 s ago and tWaitFor 1 s (window 10 s), as issued for service A. It presents the ticket on REGISTER key=SHA256(service-b) and asserts Rejected with nothing cached for B. Run output:\n  test_20261209T015655_6d35b5_3.nim(66, 29): Check failed: reply.status.get() == kadprotobuf.RegistrationStatus.Rejected\n  test_20261209T015655_6d35b5_3.nim(67, 42): Check failed: disco.countAdsInCache(serviceB) == 0\n  [Summary] 2 tests run: 1 OK, 1 FAILED\nThe registrar answered Confirmed and cached the ad under B.\n\nThis is filed as undefined-behaviour, not contradicts-spec, because neither the signing input nor validation item 4 names the service. Fixing it means changing the spec's signing input, and the code would have to follow. Confidence is held at medium because what the spec intends here is inferred from 'exactly one service_id_hash' and the per-service lower-bound state.\n\nSecond-pass caveat: on the test's empty cache, B's waiting time already rounds to 0 s, so the registrar would answer Confirmed even with no ticket. The test demonstrates that a ticket is accepted rather than Rejected under a different key. The credit of accumulated wait (now - ticket.tInit subtracted from B's wait) was confirmed by reading registrar.nim, not by the test.",
+      "fix_hint": "Spec: add service_id_hash (the REGISTER key) to the ticket signing input, TICKET_DOMAIN || service_id_hash || SHA256(ad) || ..., or require ticket validation to check the key. Code: append the 32-byte serviceId in Ticket.toBytes (taking it as a parameter from registration()/isValidTicket) so a ticket signed under A fails verification under B. test_20261209T015655_6d35b5_3.nim then expects Rejected and passes. Strengthen the proof by pre-filling B's cache so its wait is > 0, then show Confirmed with the A-ticket against Wait without it.",
+      "found_by": "claude",
+      "status": "confirmed",
+      "impact": {
+        "frequency": "Deterministic for any advertiser whose ad lists two or more services. Replays must fall inside the δ window of the ticket.",
+        "scope": "Registrar admission control (registration()). It bypasses per-service waiting for multi-service ads. Single-service ads are unaffected."
+      },
+      "location": [
+        {
+          "file": "libp2p/protocols/service_discovery/registrar.nim",
+          "lines": [
+            198,
+            219
+          ]
+        },
+        {
+          "file": "libp2p/protocols/kademlia/protobuf.nim",
+          "lines": [
+            177,
+            187
+          ]
+        }
+      ],
+      "repro": {
+        "kind": "test",
+        "artifact": "tests/libp2p/service_discovery/test_20261209T015655_6d35b5_3.nim",
+        "cmd": "make test test_20261209T015655_6d35b5_3; rc=$?; git ls-files --error-unmatch tests/.gitignore >/dev/null 2>&1 || rm -f tests/.gitignore; exit $rc",
+        "gate": {
+          "ran": true,
+          "exit": 2,
+          "expect": "nonzero",
+          "demonstrated": null,
+          "reason": "no assertion failure in the output (exit 2); a script that proves by its exit status alone is kind exploit with expect nonzero",
+          "output": "nim c --verbosity:0 --skipUserCfg -f   \\\n  --nimcache:nimcache/test_all \\\n  -d:path=test_20261209T015655_6d35b5_3 \\\n  tests/test_all.nim\n\n\n==================================\nDynamic test import\nImported 1 files.\n\ntests/libp2p/service_discovery/test_20261209T015655_6d35b5_3.nim\n==================================\n\n\n./tests/test_all --output-level=VERBOSE --console --xml:tests/results_test_all.xml\n[Suite  ] 20261209T015655-6d35b5/3 ticket scope\n  [Test   ]           a ticket issued for service A is not redeemable for service B\n=============================================================\n  /w/work/20261209T015655-6d35b5/tests/test_all '20261209T015655-6d35b5/3 ticket scope::a ticket issued for service A is not redeemable for service B'\n-------------------------------------------------------------\n    /w/work/20261209T015655-6d35b5/tests/libp2p/service_discovery/test_20261209T015655_6d35b5_3.nim(66, 29): Check failed: reply.status.get() == kadprotobuf.RegistrationStatus.Rejected\n    /w/work/20261209T015655-6d35b5/tests/libp2p/service_discovery/test_20261209T015655_6d35b5_3.nim(67, 42): Check failed: disco.countAdsInCache(serviceB) == 0\n\n  [FAILED ] (  0.00s) a ticket issued for service A is not redeemable for service B\u001b[0m\n(0.00s)   20261209T015655-6d35b5/3 ticket scope\n\n[Suite  ] Final checkTrackers\n  [Test   ]           test\n  [OK     ] (  0.00s) test\u001b[0m\n(0.00s)   Final checkTrackers\n\n[Summary] 2 tests run (0.00s): 1 OK, 1 FAILED, 0 SKIPPED\n  [FAILED ] (  0.00s) a ticket issued for service A is not redeemable for service B\u001b[0m\nmake: *** [Makefile:95: test] Error 1\n",
+          "wrote": [
+            "nimcache/test_all/@pbearssl@scsources@ssrc@sssl@sssl_engine_default_rsavrfy.sha1",
+            "nimcache/test_all/@pbearssl@scsources@ssrc@sssl@sssl_keyexport.sha1",
+            "nimcache/test_all/@pbearssl@scsources@ssrc@ssymcipher@saes_ct64_cbcenc.c.o",
+            "nimcache/test_all/@pbearssl@scsources@ssrc@ssymcipher@sdes_ct_cbcdec.c.o",
+            "nimcache/test_all/@pboringssl@sgen@sbcm@sghash-x86_64-apple.sha1",
+            "nimcache/test_all/@pboringssl@sssl@shandshake_server.cc.o",
+            "nimcache/test_all/@pboringssl_units@scrypto_pkcs7.sha1",
+            "nimcache/test_all/@pchronicles@stextlines.nim.c",
+            "nimcache/test_all/@plibp2p@scrypto@ssecp.nim.c",
+            "nimcache/test_all/@plibp2p@sprotocols@sconnectivity@sdcutr@sserver.nim.c",
+            "nimcache/test_all/@plibp2p@sprotocols@skademlia@sstore.nim.c.o",
+            "nimcache/test_all/@plibp2p@sprotocols@sservice_discovery.nim.c",
+            "nimcache/test_all/@plibp2p@sprotocols@sservice_discovery@srouting_table_manager.nim.c",
+            "nimcache/test_all/@plibp2p@sstream@slpstream.nim.c",
+            "nimcache/test_all/@plibp2p@stransports@stransport.nim.c.o",
+            "nimcache/test_all/@plibs@slsquic@ssrc@sliblsquic@slsquic_senhist.c.o",
+            "nimcache/test_all/@psets.nim.c.o",
+            "nimcache/test_all/@pzlib@scsources@sgzwrite.c.o",
+            "tests/results_test_all.xml",
+            "tests/test_all"
+          ]
+        }
+      },
+      "reviews": [
+        {
+          "model": "claude",
+          "verdict": "confirmed",
+          "note": "Ran the same make invocation: suite /3 fails at lines 66-67; the registrar answers Confirmed and caches the ad under service B when handed a ticket constructed as for service A. Code reading agrees: isValidTicket (registrar.nim:198-219) compares ad bytes, signature and window only, and toBytes (protobuf.nim:177-187) carries no service_id_hash; the spec's signing input and validation item 4 likewise never name the service, so undefined-behaviour is the correct class and the code follows the spec's letter. One caveat on the proof: on the test's empty cache the waiting time already rounds to 0 s (E*G = 9e-5 s), so the Confirmed outcome would occur without any ticket; what the test actually demonstrates is the first assertion, that the ticket is accepted rather than Rejected under a different key. The credit of accumulated wait (registrar.nim:195, now - ticket.tInit subtracted from B's wait) I confirmed by reading, not by the test. A stronger proof would fill the cache so B's wait is > 0 and show Confirmed with the A-ticket vs Wait without it. Medium confidence stands."
+        }
+      ],
+      "proof": {
+        "patch": "findings/20261209T015655-6d35b5/3.patch",
+        "sha256": "1853b93bffa25e3425763044b4b2a926e88bbddfc8696e1e8641a564af531bb9",
+        "paths": [
+          "tests/libp2p/service_discovery/test_20261209T015655_6d35b5_3.nim",
+          "tests/libp2p/service_discovery/test_20261209T015655_6d35b5_1.nim",
+          "tests/libp2p/service_discovery/test_20261209T015655_6d35b5_2.nim",
+          "tests/libp2p/service_discovery/test_20261209T015655_6d35b5_4.nim"
+        ]
+      }
+    },
+    {
+      "id": "20261209T015655-6d35b5/4",
+      "domain": "spec",
+      "class": "undefined-behaviour",
+      "severity": "info",
+      "confidence": "medium",
+      "summary": "Spec fixes no encoding for ticket times in the signing input; code picks u64/u64/u32 BE, absent=0",
+      "claim": "The spec defines the ticket signature over TICKET_DOMAIN || SHA256(ad) || t_init || t_mod || t_wait_for but does not say how the three integers are serialised (width, byte order), nor what an absent field contributes. Ticket.toBytes picks u64 BE, u64 BE, u32 BE and signs an absent field as zero. That is a private choice, not a contradiction. It is harmless today because only the issuing registrar verifies, but the signed bytes are not reproducible from the spec, and the 4-byte width is what lets finding /1's truncation happen.",
+      "fingerprint": "sha256:6adcbacefc8967afee31042108fbb73611be6c90d6b9648311c6f0f2633b3385",
+      "handle": "F-6adcbace",
+      "fp_version": 1,
+      "subject": "RPC Messages / message Ticket field 5: byte encoding of t_init, t_mod, t_wait_for in the signing input",
+      "evidence": "Resolved commit 583f2c2e0bb005a82af40eed73d1dbb6ea798227.\n\nSpec text: 'Ed25519 signature over (TICKET_DOMAIN || SHA256(ad) || t_init || t_mod || t_wait_for)' and 'TICKET_DOMAIN is the ASCII string \"logos-service-discovery-ticket-v1\" with no length prefix and no NUL terminator'. The domain and the 32-byte digest are fixed; the three integers have protobuf types (uint64, uint64, uint32) but no stated serialisation inside the signing input.\n\nCode: libp2p/protocols/kademlia/protobuf.nim:177-187.\n- :182 adds the 33 ASCII bytes of ticketDomain (:18), no prefix, no NUL: matches the spec.\n- :183 adds sha256.digest(ad).data, with an absent advertisement hashed as the empty string.\n- :184-185 add toBytesBE(tInit.get(0).uint64) and toBytesBE(tMod.get(0).uint64): 8 bytes big-endian each; the stored type is int64 (UnixTimestamp, :65), cast to uint64.\n- :186 adds toBytesBE(tWaitFor.get(ZeroDuration).seconds.uint32): 4 bytes big-endian.\n- An absent tInit/tMod/tWaitFor therefore signs exactly as an explicit 0.\n\nProof (a record of behaviour, it passes): tests/libp2p/service_discovery/test_20261209T015655_6d35b5_4.nim pins the layout byte for byte on makeTicket() (85 bytes = 33 + 32 + 8 + 8 + 4; 1_000_000 -> 00 00 00 00 00 0F 42 40; 3000 -> 00 00 0B B8) and shows absent tWaitFor and tWaitFor = 0 share one signing input. Run here: `[Summary] 3 tests run: 3 OK, 0 FAILED`.\n\nDisjoint-namespace requirement, checked alongside: the ticket input starts with the raw byte 'l' (0x6c). A libp2p signed-envelope input starts with varint(len(domain)); read as an envelope, the ticket input would declare a 108-byte domain but only 84 bytes follow, so no envelope signing input can equal a ticket signing input. The requirement is met.\n\nWhy no failing test: there is no spec-defined right answer to assert against, so this is filed as undefined-behaviour with a passing characterisation test (kind command), confidence medium by rule. The absent-equals-zero ambiguity is not reachable through the registrar: registration() only signs tickets with all three fields set and non-zero wait (registrar.nim:384-389), and isValidTicket calls verify before reading tMod/tWaitFor.",
+      "fix_hint": "Spec: state the serialisation, e.g. 't_init and t_mod as 8-byte big-endian unsigned integers, t_wait_for as 4-byte big-endian unsigned integer', and say a ticket missing any of fields 1-5 is invalid. Code: once the spec fixes it, make verify (or isValidTicket) reject a ticket with an absent tInit/tMod/tWaitFor instead of signing it as zero, and keep test_20261209T015655_6d35b5_4.nim as the pinned vector; add a test that a ticket with tWaitFor absent fails verification, which fails today for a ticket signed over tWaitFor = 0.",
+      "found_by": "claude",
+      "status": "confirmed",
+      "impact": {
+        "frequency": "Every ticket signed or verified; deterministic.",
+        "scope": "Ticket.toBytes/sign/verify. No interop effect while only the issuing registrar verifies its own tickets; matters if advertisers or other implementations ever verify tickets."
+      },
+      "location": [
+        {
+          "file": "libp2p/protocols/kademlia/protobuf.nim",
+          "lines": [
+            184,
+            186
+          ]
+        },
+        {
+          "file": "libp2p/protocols/kademlia/protobuf.nim",
+          "lines": [
+            177,
+            187
+          ]
+        }
+      ],
+      "repro": {
+        "kind": "command",
+        "artifact": "tests/libp2p/service_discovery/test_20261209T015655_6d35b5_4.nim",
+        "cmd": "make test test_20261209T015655_6d35b5_4; rc=$?; git ls-files --error-unmatch tests/.gitignore >/dev/null 2>&1 || rm -f tests/.gitignore; exit $rc",
+        "expect": "zero"
+      },
+      "reviews": [
+        {
+          "model": "claude",
+          "verdict": "confirmed",
+          "note": "Merge pass: read libp2p/protocols/kademlia/protobuf.nim:177-187 at 583f2c2e. :182 adds the raw 33-byte ticketDomain. :183 adds SHA256(ad), with an absent ad hashed as empty. :184-185 add toBytesBE(tInit/tMod.get(0).uint64). :186 adds toBytesBE(tWaitFor.get(ZeroDuration).seconds.uint32). An absent field therefore signs as 0. Ran `make test test_20261209T015655_6d35b5_4` on the proof branch: '[Summary] 3 tests run: 3 OK, 0 FAILED' (2 layout tests plus the harness's checkTrackers). This confirms the observed layout. The quoted spec text names no width or byte order. This is a characterisation of undefined behaviour with a passing test, not a failing proof."
+        }
+      ],
+      "proof": {
+        "patch": "findings/20261209T015655-6d35b5/4.patch",
+        "sha256": "1853b93bffa25e3425763044b4b2a926e88bbddfc8696e1e8641a564af531bb9",
+        "paths": [
+          "tests/libp2p/service_discovery/test_20261209T015655_6d35b5_4.nim",
+          "tests/libp2p/service_discovery/test_20261209T015655_6d35b5_1.nim",
+          "tests/libp2p/service_discovery/test_20261209T015655_6d35b5_2.nim",
+          "tests/libp2p/service_discovery/test_20261209T015655_6d35b5_3.nim"
+        ]
+      }
+    }
+  ],
+  "proof_sha": "074be6b85c8a0a9e84904ee7a66215a79221d333",
+  "gate_on_proof": true
+}

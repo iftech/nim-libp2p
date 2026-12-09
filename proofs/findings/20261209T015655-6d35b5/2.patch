@@ -1,0 +1,202 @@
+diff --git a/tests/libp2p/service_discovery/test_20261209T015655_6d35b5_1.nim b/tests/libp2p/service_discovery/test_20261209T015655_6d35b5_1.nim
+new file mode 100644
+index 000000000..4c5f978b2
+--- /dev/null
++++ b/tests/libp2p/service_discovery/test_20261209T015655_6d35b5_1.nim
+@@ -0,0 +1,43 @@
++# SPDX-License-Identifier: Apache-2.0 OR MIT
++# Copyright (c) Status Research & Development GmbH
++{.used.}
++
++# Proof for finding 20261209T015655-6d35b5/1.
++# Spec: message Ticket { uint32 t_wait_for = 4; bytes signature = 5; }
++#   signature over (TICKET_DOMAIN || SHA256(ad) || t_init || t_mod || t_wait_for)
++# The code stores t_wait_for as an int64 Duration (pint64 on the wire) but
++# signs only its low 32 bits, so the signature does not bind the field value.
++
++import chronos, results
++import protobuf_serialization
++import ../../../libp2p/[crypto/crypto, protocols/kademlia/protobuf]
++import ../../tools/[crypto, unittest]
++import ./utils
++
++suite "20261209T015655-6d35b5/1 ticket signature binds t_wait_for":
++  test "t_wait_for altered by 2^32 seconds must not verify":
++    let key = PrivateKey.random(PKScheme.Ed25519)
++    var t = makeTicket()
++    t.tWaitFor = 300.secs
++    check t.sign(key).isOk()
++
++    var forged = t
++    forged.tWaitFor = (300'i64 + (1'i64 shl 32)).secs
++    # A different t_wait_for value must change the signed bytes and fail
++    # verification against the registrar's key.
++    check forged.toBytes() != t.toBytes()
++    check not forged.verify(key.getPublicKey().get())
++
++  test "wire-decoded ticket with t_wait_for beyond uint32 must not verify":
++    let key = PrivateKey.random(PKScheme.Ed25519)
++    var t = makeTicket()
++    t.tWaitFor = 300.secs
++    check t.sign(key).isOk()
++
++    var forged = t
++    forged.tWaitFor = (300'i64 + (1'i64 shl 32)).secs
++    let decoded = Protobuf.decode(Protobuf.encode(forged), Ticket)
++    # The field is uint32 in the spec; a value of 2^32 + 300 is not a valid
++    # t_wait_for, yet the decoded ticket carries it and its signature checks.
++    check decoded.tWaitFor.get().seconds == 300'i64 + (1'i64 shl 32)
++    check not decoded.verify(key.getPublicKey().get())
+diff --git a/tests/libp2p/service_discovery/test_20261209T015655_6d35b5_2.nim b/tests/libp2p/service_discovery/test_20261209T015655_6d35b5_2.nim
+new file mode 100644
+index 000000000..2e37e1b38
+--- /dev/null
++++ b/tests/libp2p/service_discovery/test_20261209T015655_6d35b5_2.nim
+@@ -0,0 +1,26 @@
++# SPDX-License-Identifier: Apache-2.0 OR MIT
++# Copyright (c) Status Research & Development GmbH
++{.used.}
++
++# Proof for finding 20261209T015655-6d35b5/2.
++# Spec, message Ticket field 5:
++#   "Ed25519 signature over (TICKET_DOMAIN || SHA256(ad) || t_init || t_mod || t_wait_for)"
++# The code signs tickets with whatever scheme the registrar identity key has,
++# so a secp256k1 registrar issues tickets whose signature is not Ed25519.
++
++import chronos, results
++import ../../../libp2p/[crypto/crypto, crypto/ed25519/ed25519, protocols/kademlia/protobuf]
++import ../../tools/[crypto, unittest]
++import ./utils
++
++suite "20261209T015655-6d35b5/2 ticket signature scheme":
++  test "ticket signed by a secp256k1 registrar key is an Ed25519 signature":
++    let key = PrivateKey.random(PKScheme.Secp256k1)
++    var t = makeTicket()
++    let signed = t.sign(key)
++    # Either the ticket code refuses a non-Ed25519 key, or what it emits in
++    # field 5 is a 64-byte Ed25519 signature.
++    if signed.isOk():
++      check t.signature.get().len == EdSignatureSize
++    else:
++      check signed.isErr()
+diff --git a/tests/libp2p/service_discovery/test_20261209T015655_6d35b5_3.nim b/tests/libp2p/service_discovery/test_20261209T015655_6d35b5_3.nim
+new file mode 100644
+index 000000000..16c3758d1
+--- /dev/null
++++ b/tests/libp2p/service_discovery/test_20261209T015655_6d35b5_3.nim
+@@ -0,0 +1,68 @@
++# SPDX-License-Identifier: Apache-2.0 OR MIT
++# Copyright (c) Status Research & Development GmbH
++{.used.}
++
++# Proof for finding 20261209T015655-6d35b5/3.
++# Spec: "Each REGISTER request MUST register an advertisement against exactly one
++# service_id_hash"; a ticket tracks "accumulated waiting time for admission".
++# The ticket signing input (and isValidTicket) does not carry service_id_hash,
++# so a ticket earned while registering a multi-service ad for service A is
++# accepted as accumulated waiting time when the same ad is registered for B.
++
++from std/times import getTime, toUnix
++import chronos, results
++import
++  ../../../libp2p/[crypto/crypto, extended_peer_record, multiaddress, peerid, peerstore]
++import ../../../libp2p/protocols/kademlia/protobuf as kadprotobuf
++import ../../tools/[crypto, unittest]
++import ./utils
++
++suite "20261209T015655-6d35b5/3 ticket scope":
++  test "a ticket issued for service A is not redeemable for service B":
++    let conf = ServiceDiscoveryConfig.new(registrationWindow = 10.secs)
++    let disco = setupServiceDiscoveryNode(discoConfig = conf)
++    let serviceA = "service-a".hashServiceId()
++    let serviceB = "service-b".hashServiceId()
++    let advertiserKey = PrivateKey.random(PKScheme.Ed25519)
++    let advertiserId = PeerId.init(advertiserKey).get()
++    let maddr = makeMultiAddress("10.0.0.1")
++    disco.switch.peerStore[AddressBook][advertiserId] = @[maddr]
++
++    let rec = ExtendedPeerRecord(
++      peerId: advertiserId,
++      seqNo: 1,
++      addresses: @[AddressInfo(address: maddr)],
++      services: @[makeServiceInfo("service-a"), makeServiceInfo("service-b")],
++    )
++    let adBytes = SignedExtendedPeerRecord.init(advertiserKey, rec).get().encode().get()
++
++    # The ticket the registrar issued while the advertiser was registering
++    # this ad for service A (signed with the registrar key, retry now due).
++    let pastNow = getTime().toUnix() - 5
++    var ticketForA = Ticket(
++      advertisement: adBytes,
++      tInit: pastNow - 10_000,
++      tMod: pastNow,
++      tWaitFor: 1.secs,
++      signature: Opt.none(seq[byte]),
++    )
++    check ticketForA.sign(disco.switch.localPeerInfo.privateKey).isOk()
++
++    # Present it on a REGISTER for service B.
++    let inMsg = kadprotobuf.Message(
++      msgType: kadprotobuf.MessageType.register,
++      key: serviceB,
++      register: Opt.some(
++        kadprotobuf.RegisterMessage(
++          advertisement: adBytes,
++          status: Opt.none(kadprotobuf.RegistrationStatus),
++          ticket: Opt.some(ticketForA),
++        )
++      ),
++    )
++    let reply = disco.registration(advertiserId, inMsg).register.get()
++
++    # B never issued a ticket: the waiting time spent for A must not admit B.
++    check reply.status.get() == kadprotobuf.RegistrationStatus.Rejected
++    check disco.countAdsInCache(serviceB) == 0
++    discard serviceA
+diff --git a/tests/libp2p/service_discovery/test_20261209T015655_6d35b5_4.nim b/tests/libp2p/service_discovery/test_20261209T015655_6d35b5_4.nim
+new file mode 100644
+index 000000000..e7ebd02eb
+--- /dev/null
++++ b/tests/libp2p/service_discovery/test_20261209T015655_6d35b5_4.nim
+@@ -0,0 +1,41 @@
++# SPDX-License-Identifier: Apache-2.0 OR MIT
++# Copyright (c) Status Research & Development GmbH
++{.used.}
++
++# Evidence for finding 20261209T015655-6d35b5/4.
++# Spec: signature over (TICKET_DOMAIN || SHA256(ad) || t_init || t_mod || t_wait_for).
++# The spec fixes TICKET_DOMAIN and SHA256(ad) but not the width or byte order of
++# t_init, t_mod and t_wait_for in that input, nor what an absent field signs as.
++# This test records the layout the code chose (8/8/4 bytes big-endian, absent
++# fields signed as zero). It PASSES on the code as it stands: it is a record of
++# observed behaviour, not a failing test.
++
++import chronos, results
++import stew/byteutils
++import nimcrypto/sha2
++import ../../../libp2p/protocols/kademlia/protobuf
++import ../../tools/unittest
++import ./utils
++
++const domain = "logos-service-discovery-ticket-v1"
++
++suite "20261209T015655-6d35b5/4 ticket signing input layout":
++  test "signing input is DOMAIN || SHA256(ad) || u64be || u64be || u32be":
++    let t = makeTicket() # ad=[1,2,3,4], tInit=1_000_000, tMod=2_000_000, tWaitFor=3000s
++    let b = t.toBytes()
++    check b.len == domain.len + 32 + 8 + 8 + 4
++    check b[0 ..< domain.len] == domain.toBytes()
++    check b[domain.len ..< domain.len + 32] == @(sha256.digest(@[1'u8, 2, 3, 4]).data)
++    # 1_000_000 = 0x0F4240, 2_000_000 = 0x1E8480, 3000 = 0x0BB8
++    check b[domain.len + 32 ..< domain.len + 40] ==
++      @[0'u8, 0, 0, 0, 0, 0x0F, 0x42, 0x40]
++    check b[domain.len + 40 ..< domain.len + 48] ==
++      @[0'u8, 0, 0, 0, 0, 0x1E, 0x84, 0x80]
++    check b[domain.len + 48 ..< domain.len + 52] == @[0'u8, 0, 0x0B, 0xB8]
++
++  test "an absent timing field signs the same bytes as an explicit zero":
++    var absent = makeTicket()
++    absent.tWaitFor = Opt.none(Duration)
++    var zero = makeTicket()
++    zero.tWaitFor = Opt.some(ZeroDuration)
++    check absent.toBytes() == zero.toBytes()
