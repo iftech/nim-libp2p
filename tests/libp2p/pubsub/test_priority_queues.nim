@@ -4,7 +4,7 @@
 {.used.}
 
 import chronos
-import std/[deques, sets]
+import std/[deques, sets, importutils]
 import nimcrypto/sha2
 import ../../../libp2p/protocols/pubsub/pubsubpeer
 import ../../../libp2p/protocols/pubsub/gossipsub/types
@@ -13,6 +13,9 @@ import ../../../libp2p/peerid
 import ../../../libp2p/utils/future
 import ../../tools/[unittest, crypto]
 import ../../tools/stall_stream
+
+privateAccess(PubSubPeer)
+privateAccess(RpcMessageQueue)
 
 proc dummyGetConn(): Future[Stream] {.
     async: (raises: [CancelledError, GetStreamDialError])
@@ -326,7 +329,7 @@ suite "Priority queue behavior":
     check peer.cancelQueuedRelay(id) == 1
     check peer.slowPeerPenalty == 0
     check peer.queuedBytes(Low) == 2
-    check peer.outboundQueue.evictableBytes[Low] == 2
+    check peer.rpcmessagequeue.evictableBytes[Low] == 2
     conn.releasePendingWrites()
     checkUntilTimeout:
       conn.writes == @[@[0.byte], @[2.byte], @[4.byte]]
@@ -375,7 +378,7 @@ suite "Priority queue behavior":
     check peer.cancelQueuedRelay(c) == 3
     check:
       peer.queuedBytes(Low) == 2
-      peer.outboundQueue.evictableBytes[Low] == 2
+      peer.rpcmessagequeue.evictableBytes[Low] == 2
       peer.slowPeerPenalty == 0
     conn.releasePendingWrites()
     checkUntilTimeout:
