@@ -346,7 +346,7 @@ suite "NoiseHFS":
     let
       server = @[ma]
       serverPrivKey = PrivateKey.random()
-      serverInfo = PeerInfo.newSignedPeerInfoOrRaise(serverPrivKey, server)
+      serverInfo = PeerInfo.newSignedPeerInfo(serverPrivKey, server).get()
       serverNoise = NoiseHFS.new(rng(), serverPrivKey)
 
     let transport1: TcpTransport = TcpTransport.new(upgrade = Upgrade())
@@ -410,7 +410,7 @@ suite "NoiseHFS":
       transport2: TcpTransport = TcpTransport.new(upgrade = Upgrade())
       clientPrivKey = PrivateKey.random()
       clientNoise = NoiseHFS.new(rng(), clientPrivKey)
-      wrongPeer = PeerInfo.newSignedPeerInfoOrRaise(PrivateKey.random(), server)
+      wrongPeer = PeerInfo.newSignedPeerInfo(PrivateKey.random(), server).get()
       conn = await transport2.dial(transport1.addrs[0])
       timeoutBefore = conn.timeout
 

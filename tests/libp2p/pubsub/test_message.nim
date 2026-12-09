@@ -52,7 +52,7 @@ suite "Message":
   test "signing a completed message covers its fields":
     let
       key = PrivateKey.random(Ed25519)
-      peer = PeerInfo.newSignedPeerInfoOrRaise(key)
+      peer = PeerInfo.newSignedPeerInfo(key).get()
     var msg = Message.init(peer.peerId, @[1'u8], topic, 11'u64)
     check msg.signature.len == 0
     check msg.signMessage(key).isOk
@@ -64,7 +64,7 @@ suite "Message":
 
   test "failed signing preserves the existing signature":
     let key = PrivateKey.random(Ed25519)
-    let peer = PeerInfo.newSignedPeerInfoOrRaise(key)
+    let peer = PeerInfo.newSignedPeerInfo(key).get()
     var msg = signedMessage(peer, key, @[1'u8], topic, 11'u64)
     let signature = msg.signature
     let publicKey = msg.key
@@ -75,7 +75,7 @@ suite "Message":
 
   test "signing clears a pre-existing key from the signed payload":
     let key = PrivateKey.random(Ed25519)
-    let peer = PeerInfo.newSignedPeerInfoOrRaise(key)
+    let peer = PeerInfo.newSignedPeerInfo(key).get()
     var msg = Message.init(peer.peerId, @[1'u8], topic, 11'u64)
     msg.key = @[1'u8]
     check msg.signMessage(key).isOk
@@ -85,7 +85,7 @@ suite "Message":
     var seqno = 11'u64
     let
       seckey = PrivateKey.random()
-      peer = PeerInfo.newSignedPeerInfoOrRaise(seckey)
+      peer = PeerInfo.newSignedPeerInfo(seckey).get()
       msg = signedMessage(peer, seckey, @[], topic, seqno)
 
     check verify(msg)
@@ -94,7 +94,7 @@ suite "Message":
     let
       seqno = 11'u64
       seckey = PrivateKey.random(Ed25519)
-      peer = PeerInfo.newSignedPeerInfoOrRaise(seckey)
+      peer = PeerInfo.newSignedPeerInfo(seckey).get()
     check peer.peerId.hasPublicKey() == true
     var msg = signedMessage(peer, seckey, @[], topic, seqno)
     msg.key = @[]
@@ -105,7 +105,7 @@ suite "Message":
     let
       seqno = 11'u64
       seckey = PrivateKey.random(Ed25519)
-      peer = PeerInfo.newSignedPeerInfoOrRaise(seckey)
+      peer = PeerInfo.newSignedPeerInfo(seckey).get()
     var msg = signedMessage(peer, seckey, @[], topic, seqno)
     msg.fromPeer.data.add(0'u8)
     msg.key = @[]
@@ -118,7 +118,7 @@ suite "Message":
     let
       seqno = 11'u64
       seckey = PrivateKey.random(nonInlineKeyScheme)
-      peer = PeerInfo.newSignedPeerInfoOrRaise(seckey)
+      peer = PeerInfo.newSignedPeerInfo(seckey).get()
     var msg = signedMessage(peer, seckey, @[], topic, seqno)
     msg.key = @[]
     # shouldn't work since there's no key field
@@ -134,7 +134,7 @@ suite "Message":
       seckey = PrivateKey.init(crypto.fromHex(stripSpaces(pkHex))).expect(
           "valid private key bytes"
         )
-      peer = PeerInfo.newSignedPeerInfoOrRaise(seckey)
+      peer = PeerInfo.newSignedPeerInfo(seckey).get()
       msg = signedMessage(peer, seckey, @[], topic, seqno)
       msgIdResult = msg.defaultMsgIdProvider()
 
@@ -152,7 +152,7 @@ suite "Message":
       seckey = PrivateKey.init(crypto.fromHex(stripSpaces(pkHex))).expect(
           "valid private key bytes"
         )
-      peer = PeerInfo.newSignedPeerInfoOrRaise(seckey)
+      peer = PeerInfo.newSignedPeerInfo(seckey).get()
 
     var msg = signedMessage(peer, seckey, @[], topic, seqno)
     msg.fromPeer = PeerId()
@@ -170,7 +170,7 @@ suite "Message":
       seckey = PrivateKey.init(crypto.fromHex(stripSpaces(pkHex))).expect(
           "valid private key bytes"
         )
-      peer = PeerInfo.newSignedPeerInfoOrRaise(seckey)
+      peer = PeerInfo.newSignedPeerInfo(seckey).get()
     var msg = Message(fromPeer: peer.peerId, data: @[], topic: topic)
     msg.signMessage(seckey).expect("sign message")
     let msgIdResult = msg.defaultMsgIdProvider()
@@ -367,7 +367,7 @@ suite "Message":
 
   test "anonymize Message - anonymize=true strips identity fields":
     let seckey = PrivateKey.random(ECDSA)
-    let peer = PeerInfo.newSignedPeerInfoOrRaise(seckey)
+    let peer = PeerInfo.newSignedPeerInfo(seckey).get()
     let msg = signedMessage(peer, seckey, @[1'u8, 2, 3], topic, 1'u64)
     let anon = msg.anonymize(true)
     check:
@@ -380,7 +380,7 @@ suite "Message":
 
   test "anonymize Message - anonymize=false returns message unchanged":
     let seckey = PrivateKey.random(ECDSA)
-    let peer = PeerInfo.newSignedPeerInfoOrRaise(seckey)
+    let peer = PeerInfo.newSignedPeerInfo(seckey).get()
     let msg = signedMessage(peer, seckey, @[1'u8, 2, 3], topic, 1'u64)
     let anon = msg.anonymize(false)
     check:
@@ -393,7 +393,7 @@ suite "Message":
 
   test "anonymize RPCMsg - anonymize=true strips identity fields from all messages":
     let seckey = PrivateKey.random(ECDSA)
-    let peer = PeerInfo.newSignedPeerInfoOrRaise(seckey)
+    let peer = PeerInfo.newSignedPeerInfo(seckey).get()
     let msg1 = signedMessage(peer, seckey, @[1'u8], topic, 1'u64)
     let msg2 = signedMessage(peer, seckey, @[2'u8], topic, 2'u64)
     let rpc = RPCMsg(messages: @[msg1, msg2])
@@ -410,7 +410,7 @@ suite "Message":
 
   test "anonymize RPCMsg - anonymize=false returns RPCMsg unchanged":
     let seckey = PrivateKey.random(ECDSA)
-    let peer = PeerInfo.newSignedPeerInfoOrRaise(seckey)
+    let peer = PeerInfo.newSignedPeerInfo(seckey).get()
     let msg = signedMessage(peer, seckey, @[1'u8], topic, 1'u64)
     let rpc = RPCMsg(messages: @[msg])
     let anon = rpc.anonymize(false)

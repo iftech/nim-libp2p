@@ -106,14 +106,14 @@ proc rejectedHandshake(
 
   let
     serverKey = PrivateKey.random()
-    serverInfo = PeerInfo.newSignedPeerInfoOrRaise(serverKey, @[])
+    serverInfo = PeerInfo.newSignedPeerInfo(serverKey, @[]).get()
     expectedKey = PrivateKey.random()
     clientKey = PrivateKey.random()
     serverNoise = Noise.new(rng(), serverKey, outgoing = false)
     clientNoise = Noise.new(rng(), clientKey, outgoing = true)
     expectedPeerId =
       if wrongPeerId:
-        PeerInfo.newSignedPeerInfoOrRaise(expectedKey, @[]).peerId
+        PeerInfo.newSignedPeerInfo(expectedKey, @[]).get().peerId
       else:
         serverInfo.peerId
 
@@ -184,7 +184,7 @@ suite "Noise":
     let
       server = @[maddr]
       serverPrivKey = PrivateKey.random()
-      serverInfo = PeerInfo.newSignedPeerInfoOrRaise(serverPrivKey, server)
+      serverInfo = PeerInfo.newSignedPeerInfo(serverPrivKey, server).get()
       serverNoise = Noise.new(rng(), serverPrivKey, outgoing = false)
 
     let transport1: TcpTransport = TcpTransport.new(upgrade = Upgrade())
@@ -258,7 +258,7 @@ suite "Noise":
     let
       server = @[maddr]
       serverPrivKey = PrivateKey.random()
-      serverInfo = PeerInfo.newSignedPeerInfoOrRaise(serverPrivKey, server)
+      serverInfo = PeerInfo.newSignedPeerInfo(serverPrivKey, server).get()
       serverNoise = Noise.new(rng(), serverPrivKey, outgoing = false)
 
     let transport1: TcpTransport = TcpTransport.new(upgrade = Upgrade())
@@ -294,7 +294,7 @@ suite "Noise":
     let
       server = @[maddr]
       serverPrivKey = PrivateKey.random()
-      serverInfo = PeerInfo.newSignedPeerInfoOrRaise(serverPrivKey, server)
+      serverInfo = PeerInfo.newSignedPeerInfo(serverPrivKey, server).get()
       serverNoise = Noise.new(rng(), serverPrivKey, outgoing = false)
       readTask = newFuture[void]()
 

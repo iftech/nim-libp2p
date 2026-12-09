@@ -26,7 +26,7 @@ proc newTopicStreamsSwitch*(rng: Rng): Switch =
   # Keep optional protocols out of the standalone interop build.
   let
     key = PrivateKey.random(rng).get()
-    peerInfo = PeerInfo.newSignedPeerInfoOrRaise(key)
+    peerInfo = PeerInfo.newSignedPeerInfo(key).get()
     localPeerInfo = LocalPeerInfo.new(key, peerInfo).expect("create local peer info")
     addressManager = AddressManager.new()
     identify = Identify.new(localPeerInfo, addressManager = addressManager)

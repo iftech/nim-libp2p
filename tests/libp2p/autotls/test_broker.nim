@@ -37,7 +37,7 @@ suite "AutoTLS broker":
     client = PeerIDAuthClientStub.new()
     broker = AutotlsBroker.new(rng(), parseUri(RegistrationURL), client)
     let key = PrivateKey.random()
-    let snapshot = PeerInfo.newSignedPeerInfoOrRaise(key)
+    let snapshot = PeerInfo.newSignedPeerInfo(key).get()
     localPeerInfo = LocalPeerInfo.new(key, snapshot).expect("create local peer info")
     addrs = Addresses.mapIt(ma(it))
 

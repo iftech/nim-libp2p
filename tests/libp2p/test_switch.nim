@@ -564,7 +564,7 @@ suite "Switch":
     # use same private keys to emulate two connection from same peer
     let
       privateKey = PrivateKey.random()
-      peerInfo = PeerInfo.newSignedPeerInfoOrRaise(privateKey)
+      peerInfo = PeerInfo.newSignedPeerInfo(privateKey).get()
 
     var switches: seq[Switch]
     let onDisconnect = newWaitGroup(1)
@@ -598,7 +598,7 @@ suite "Switch":
 
   asyncTest "e2e should allow dropping multiple connections for peer from connection events":
     let privateKey = PrivateKey.random()
-    let peerInfo = PeerInfo.newSignedPeerInfoOrRaise(privateKey)
+    let peerInfo = PeerInfo.newSignedPeerInfo(privateKey).get()
 
     var switches: seq[Switch]
     let allDisconnected = newWaitGroup(5)
@@ -771,7 +771,7 @@ suite "Switch":
     await switch2.start()
     let someAddr = ma("/ip4/127.128.0.99")
     let seckey = PrivateKey.random()
-    let somePeer = PeerInfo.newSignedPeerInfoOrRaise(seckey, [someAddr])
+    let somePeer = PeerInfo.newSignedPeerInfo(seckey, [someAddr]).get()
     expect(DialFailedError):
       discard await switch2.dial(somePeer, TestCodec)
     await switch2.stop()

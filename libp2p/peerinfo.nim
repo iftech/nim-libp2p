@@ -151,18 +151,15 @@ proc newSignedPeerInfo*(
     )
   )
 
-proc newSignedPeerInfoOrRaise*(
+proc tryNew*(
     p: typedesc[PeerInfo],
     key: PrivateKey,
     addrs: openArray[MultiAddress] = [],
     protocols: openArray[ProtoCodec] = [],
     protoVersion = "",
     agentVersion = "",
-): PeerInfo {.raises: [LPError].} =
-  # newSignedPeerInfo variant that raises error, usefull for writing tests.
-  p.newSignedPeerInfo(key, addrs, protocols, protoVersion, agentVersion).valueOrRaise(
-    LPError
-  )
+): LPResult[PeerInfo] {.deprecated: "use newSignedPeerInfo".} =
+  p.newSignedPeerInfo(key, addrs, protocols, protoVersion, agentVersion)
 
 proc new*(
     p: typedesc[PeerInfo],
@@ -171,9 +168,7 @@ proc new*(
     protocols: openArray[ProtoCodec] = [],
     protoVersion = "",
     agentVersion = "",
-): PeerInfo {.
-    raises: [LPError], deprecated: "use newSignedPeerInfo or newSignedPeerInfoOrRaise"
-.} =
+): PeerInfo {.raises: [LPError], deprecated: "use newSignedPeerInfo".} =
   # In the future, `new` should construct a PeerInfo from the supplied values
   # without signing it.
   p.newSignedPeerInfo(key, addrs, protocols, protoVersion, agentVersion).valueOrRaise(
