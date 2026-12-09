@@ -49,6 +49,25 @@ suite "PeerInfo snapshot":
       original.signedPeerRecord.envelope.payloadType == PeerRecord.payloadType()
       original.signedPeerRecord.envelope.verify($multiCodec("libp2p-peer-record"))
 
+  test "constructs an unsigned peer snapshot":
+    let
+      key = PrivateKey.random()
+      peerId = PeerId.init(key).get()
+      publicKey = key.getPublicKey().get()
+      address = ma("/ip4/127.0.0.1/tcp/1234")
+      info = PeerInfo.new(
+        peerId, publicKey, [address], [ProtoCodec("/first"), ProtoCodec("/first")],
+        "v1", "agent",
+      )
+    check:
+      info.peerId == peerId
+      info.publicKey == publicKey
+      info.addrs == @[address]
+      info.protocols == @[ProtoCodec("/first")]
+      info.protoVersion == "v1"
+      info.agentVersion == "agent"
+      info.signedPeerRecord.envelope.signature.data.len == 0
+
   test "copy of nil remains nil":
     let original: PeerInfo = nil
     check original.copy().get().isNil
