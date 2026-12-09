@@ -1140,11 +1140,10 @@ proc libp2pServiceDiscoStopAdvertising*(
 proc libp2pServiceDiscoRegisterInterest*(
     lib: LibP2P, serviceId: string
 ): Future[Result[bool, string]] {.ffi.} =
-  ## Registers interest in `serviceId` so its providers are cached locally.
+  ## Registers interest in `serviceId`; false when it is already registered.
   let disco = runningServiceDiscovery(lib).valueOr:
     return err(error)
-  discard disco.registerInterest(serviceId)
-  ok(true)
+  ok(disco.registerInterest(serviceId))
 
 proc libp2pServiceDiscoUnregisterInterest*(
     lib: LibP2P, serviceId: string
