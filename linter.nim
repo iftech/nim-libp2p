@@ -52,13 +52,10 @@ runLint:
 
   # -------------------------------
   # library source linter
-
   step "Chronicles usage":
     # only for library code (disabled others)
-    ignoredPatterns = [
-      "./examples/**/*", "./tools/**/*", "./tests/benchmarks/**/*", "./tests/**/*",
-      "./interop/**/*",
-    ]
+    ignoredPatterns =
+      ["./examples/**/*", "./tools/**/*", "./tests/**/*", "./interop/**/*"]
     # messages
     check messageEndsWithPunctuation:
       severity = error
