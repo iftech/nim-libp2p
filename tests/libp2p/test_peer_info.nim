@@ -56,8 +56,12 @@ suite "PeerInfo snapshot":
       publicKey = key.getPublicKey().get()
       address = ma("/ip4/127.0.0.1/tcp/1234")
       info = PeerInfo.new(
-        peerId, publicKey, [address], [ProtoCodec("/first"), ProtoCodec("/first")],
-        "v1", "agent",
+        peerId,
+        publicKey,
+        [address],
+        [ProtoCodec("/first"), ProtoCodec("/first")],
+        "v1",
+        "agent",
       )
     check:
       info.peerId == peerId
