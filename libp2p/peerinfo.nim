@@ -53,8 +53,9 @@ proc copy*(p: PeerInfo): LPResult[PeerInfo] =
     signedPeerRecord: p.signedPeerRecord,
     publicKey: ?p.publicKey.copy(),
   )
-  snapshot.signedPeerRecord.envelope.publicKey =
-    ?p.signedPeerRecord.envelope.publicKey.copy()
+  if p.signedPeerRecord.envelope.signature.data.len > 0:
+    snapshot.signedPeerRecord.envelope.publicKey =
+      ?p.signedPeerRecord.envelope.publicKey.copy()
   ok(snapshot)
 
 proc uniqueProtocols*(protocols: openArray[ProtoCodec]): seq[ProtoCodec] =

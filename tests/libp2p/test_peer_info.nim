@@ -71,6 +71,20 @@ suite "PeerInfo snapshot":
       info.protoVersion == "v1"
       info.agentVersion == "agent"
       info.signedPeerRecord.envelope.signature.data.len == 0
+    let copied = info.copy().get()
+    check:
+      copied != info
+      copied[] == info[]
+    copied.addrs[0] = ma("/ip4/127.0.0.1/tcp/5678")
+    check info.addrs == @[address]
+
+  test "copies an unsigned peer snapshot from a private key":
+    let key = PrivateKey.random()
+    let info = PeerInfo.newUnsignedPeerInfo(key).get()
+    let copied = info.copy().get()
+    check:
+      copied != info
+      copied[] == info[]
 
   test "copy of nil remains nil":
     let original: PeerInfo = nil
