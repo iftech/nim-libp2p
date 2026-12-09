@@ -8,6 +8,14 @@ import lint
 
 type CheckUntilTimeoutSettings* = object
 
+func isCheckUntilTimeout(s: string): bool =
+  s == "checkUntilTimeout" or s == "checkUntilTimeoutCustom"
+
+const msg =
+  "Consider avoiding `checkUntilTimeout`: polling hides the event being awaited, adds latency, " &
+  "and can make tests depend on timing. Prefer awaiting a future, `AsyncEvent`, " &
+  "or `AsyncQueue` (or other future-based synchronization) that signals the expected outcome."
+
 proc runCheckUntilTimeout(
     source: string, ast: PNode, s: CheckUntilTimeoutSettings
 ): seq[Finding] =
@@ -17,11 +25,8 @@ proc runCheckUntilTimeout(
     if node == nil:
       continue
     if node.kind in {nkCall, nkCommand} and node.len > 0 and node[0].kind == nkIdent and
-        node[0].ident.s == "checkUntilTimeout":
-      result.add node.toFinding(
-        "prefer awaiting the event directly; `checkUntilTimeout` polls and " &
-          "hides what the test is actually waiting for"
-      )
+        node[0].ident.s.isCheckUntilTimeout():
+      result.add node.toFinding(msg)
     if node.kind in {nkNone .. nkNilLit}:
       continue
     for i in countdown(node.safeLen - 1, 0):
