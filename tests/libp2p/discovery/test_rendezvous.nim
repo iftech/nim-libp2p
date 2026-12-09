@@ -426,16 +426,11 @@ suite "RendezVous":
         )
       ).len == 5
 
-    # Overwrite register timeout loop interval
+    for reg in rendezvousNode.registered.mitems:
+      reg.expiration = rendezvousNode.expiredDT
     discard rendezvousNode.deletesRegister(1.seconds)
 
-    # Overwrite expiration times
-    let now = Moment.now()
-    for reg in rendezvousNode.registered.mitems:
-      reg.expiration = now
-
-    # Wait for the deletion
-    checkUntilTimeout:
+    check:
       rendezvousNode.registered.firstId() == 10
       rendezvousNode.registered.len == 0
 
@@ -484,13 +479,12 @@ suite "RendezVous":
       rendezvousNode.namespaces.len == 2
       rendezvousNode.registered.len == 2
 
+    rendezvousNode.registered[1].expiration = rendezvousNode.expiredDT
     let deletionLoop = rendezvousNode.deletesRegister(1.seconds)
     defer:
       await deletionLoop.cancelAndWait()
 
-    rendezvousNode.registered[1].expiration = Moment.now()
-
-    checkUntilTimeout:
+    check:
       # The live entry at id 0 does not keep the expired id 1.
       rendezvousNode.registered.len == 1
       1 notin rendezvousNode.registered
@@ -541,12 +535,11 @@ suite "RendezVous":
     await allFutures(peerNodes[0 ..< 4].mapIt(it.advertise(namespace)))
 
     # Expire all and flush to advance registered.offset
-    discard rendezvousNode.deletesRegister(1.seconds)
-    let now = Moment.now()
     for reg in rendezvousNode.registered.mitems:
-      reg.expiration = now
+      reg.expiration = rendezvousNode.expiredDT
+    discard rendezvousNode.deletesRegister(1.seconds)
 
-    checkUntilTimeout:
+    check:
       rendezvousNode.registered.len == 0
       rendezvousNode.registered.firstId() == 4
 
@@ -810,15 +803,11 @@ suite "RendezVous":
     await peerNode.advertise("foo0")
     check rendezvousNode.namespaces.len == 1
 
-    # Overwrite register timeout loop interval
+    for reg in rendezvousNode.registered.mitems:
+      reg.expiration = rendezvousNode.expiredDT
     discard rendezvousNode.deletesRegister(100.milliseconds)
 
-    let now = Moment.now()
-    for reg in rendezvousNode.registered.mitems:
-      reg.expiration = now
-
-    checkUntilTimeout:
-      rendezvousNode.namespaces.len == 0
+    check len(rendezvousNode.namespaces) == 0
 
     await peerNode.advertise("foo1")
     check:
@@ -837,15 +826,14 @@ suite "RendezVous":
     await peerNode.advertise("foo1")
     check rendezvousNode.namespaces.len == 2
 
-    # Overwrite register timeout loop interval
+    # Only the entry behind the live one expires
+    rendezvousNode.registered[1].expiration = rendezvousNode.expiredDT
     discard rendezvousNode.deletesRegister(100.milliseconds)
 
-    # Only the entry behind the live one expires
-    rendezvousNode.registered[1].expiration = Moment.now()
+    check:
+      len(rendezvousNode.namespaces) == 1
+      len(rendezvousNode.registered) == 1
 
-    checkUntilTimeout:
-      rendezvousNode.namespaces.len == 1
-    check rendezvousNode.registered.len == 1
   asyncTest "Registration count follows the registrations held for a peer":
     let (rendezvousNode, peerNodes) = setupRendezvousNodeWithPeerNodes(1)
     startAndDeferStop(rendezvousNode & peerNodes)
@@ -871,7 +859,7 @@ suite "RendezVous":
     defer:
       await deletionLoop.cancelAndWait()
 
-    checkUntilTimeout:
+    check:
       rendezvousNode.registered.len == 0
       rendezvousNode.countRegister(peerId) == 0
 
