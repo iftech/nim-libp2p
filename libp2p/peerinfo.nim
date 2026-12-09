@@ -179,6 +179,16 @@ proc new*(
     agentVersion: agentVersion,
   )
 
+proc newUnsignedPeerInfo*(
+    p: typedesc[PeerInfo], key: PrivateKey, addrs: openArray[MultiAddress] = []
+): LPResult[PeerInfo] =
+  ## Construct a peer snapshot without signing a peer record.
+  let publicKey = key.getPublicKey().valueOr:
+    return err(error, ErrPeerInfoInvalidPrivateKey)
+  let peerId = PeerId.init(publicKey).valueOr:
+    return err(error, ErrPeerInfoPeerIdDerivationFailed)
+  ok(p.new(peerId, publicKey, addrs))
+
 proc new*(
     p: typedesc[PeerInfo],
     key: PrivateKey,

@@ -51,7 +51,7 @@ suite "Identify":
 
   test "makeIdentifyMsg sends at most the cap of addresses and protocols":
     for extra in [0, 1]:
-      let pi = PeerInfo.newSignedPeerInfo(PrivateKey.random()).get()
+      let pi = PeerInfo.newUnsignedPeerInfo(PrivateKey.random()).get()
       pi.addEntries(MaxIdentifyAddrs + extra, MaxIdentifyProtos + extra)
 
       let msg = makeIdentifyMsg(pi, Opt.none(MultiAddress), sign = false)
@@ -64,7 +64,7 @@ suite "Identify":
     for extra in [0, 1]:
       let
         key = PrivateKey.random()
-        pi = PeerInfo.newSignedPeerInfo(key).get()
+        pi = PeerInfo.newUnsignedPeerInfo(key).get()
       pi.addEntries(MaxIdentifyAddrs + extra, MaxIdentifyProtos + extra)
       let record =
         SignedPeerRecord.init(key, PeerRecord.init(pi.peerId, pi.addrs, 1)).tryGet()
@@ -257,7 +257,7 @@ suite "Identify":
       conn = await transport2.dial(transport1.addrs[0])
 
       expect IdentityNoMatchError:
-        let pi2 = PeerInfo.newSignedPeerInfo(PrivateKey.random()).get()
+        let pi2 = PeerInfo.newUnsignedPeerInfo(PrivateKey.random()).get()
         discard await msDial.select(conn, IdentifyCodec)
         discard await identifyProto2.identify(conn, pi2.peerId)
 
