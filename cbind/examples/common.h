@@ -42,13 +42,14 @@ typedef struct {
   atomic_int done;
   int err_code;
   char err[256];
+  bool value;
 } BoolWaiter;
 
 static inline void on_bool(int ec, const bool *reply, const char *em,
                            void *ud) {
-  (void)reply;
   BoolWaiter *w = (BoolWaiter *)ud;
   w->err_code = ec;
+  w->value = reply && *reply;
   if (em)
     snprintf(w->err, sizeof(w->err), "%s", em);
   atomic_store(&w->done, 1);
