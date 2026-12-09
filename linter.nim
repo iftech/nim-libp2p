@@ -48,7 +48,7 @@ runLint:
       settings:
         forbidden = [r"\bsleepAsync\s+\S+\b", r"\bsleepAsync\(\S+\)"]
         findingMsg =
-          "Consider avoiding `sleepAsync`. However in cases where it must be used add explanation with #nolint."
+          "Avoid `sleepAsync`, especially to work around races. If it is necessary, explain why and use #nolint."
 
   # -------------------------------
   # library source linter
@@ -92,7 +92,7 @@ runLint:
       severity = error
       settings:
         forbidden = [r"\becho\s+\S+\b", r"\becho\(\S+\)"]
-        findingMsg = "Use chronicles library for logs."
+        findingMsg = "Use Chronicles for logging instead of `echo`."
 
   # -------------------------------
   # test source linters
@@ -117,13 +117,17 @@ runLint:
           r"\bwait\s+\d+\.\w+\b", r"\bwait\(\s*\d+\.\w+\s*\)",
           r"\bwait\(\s*\w+\s*,\s*\d+\.\w+\s*\)",
         ]
+        findingMsg =
+          "Avoid `wait` with a timeout; `asyncTest` already has an execution timeout. If needed to cancel a future that would otherwise never finish, explain why and use #nolint."
     check patterns:
       severity = error
       settings:
         forbidden = [r"\bwithTimeout\s+\S+\b", r"\bwithTimeout\(\S+\)"]
+        findingMsg =
+          "Avoid `withTimeout`; `asyncTest` already has an execution timeout. If needed to cancel a future that would otherwise never finish, explain why and use #nolint."
     check patterns:
       severity = error
       settings:
         forbidden = [r"\becho\s+\S+\b", r"\becho\(\S+\)"]
         findingMsg =
-          "std output in tests should not be commited. all debugging output should use `checkpoint` or be propagated via errors"
+          "Do not commit test output to stdout; use `checkpoint` for debugging or propagate errors."
