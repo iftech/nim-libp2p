@@ -229,6 +229,19 @@ func currentRequest(peer: Peer): ChunkSet =
     request.incl(index)
   request
 
+func holdsEverything(peer: Peer): bool =
+  ## The peer is known to hold every chunk, so it has nothing to request or push.
+  peer.announced + peer.sent + peer.received == AllChunks
+
+func metadataDue(peer: Peer, have: ChunkSet): bool =
+  ## Whether our `have` or our requests changed since we last told the peer. A
+  ## peer that holds every chunk is not told about `have`, only about requests.
+  let request = peer.currentRequest()
+  if peer.holdsEverything():
+    not request.isEmpty and request != peer.toldRequest
+  else:
+    not peer.told or peer.toldHave != have or peer.toldRequest != request
+
 func pendingRequests(agg: Aggregate): ChunkSet =
   var pending: ChunkSet
   for peer in agg.peers.values:
@@ -298,10 +311,9 @@ proc send(
     return false
   var msg = ObjectPieces(objectId: agg.id.encode())
   let request = peer.currentRequest()
-  let metadataChanged =
-    not peer.told or peer.toldHave != agg.have or peer.toldRequest != request
   let announce =
-    (metadataChanged or withMetadata) and not (agg.have.isEmpty and request.isEmpty)
+    (peer.metadataDue(agg.have) or withMetadata) and
+    not (agg.have.isEmpty and request.isEmpty)
   if announce:
     msg.piecesMetadata =
       Opt.some(ProofChunkMetadata(have: agg.have, request: request).encode())
@@ -389,14 +401,14 @@ proc scheduleAnnounce(w: Woof, agg: Aggregate, now: Moment) =
     w.wake.fire()
 
 proc announce(w: Woof, topic: Topic, agg: Aggregate) =
-  ## Tell every subscriber whose view of our `have` is stale.
+  ## Tell every subscriber whose view of our `have` is stale, except the peers
+  ## that hold every chunk.
   agg.announceAt = Opt.none(Moment)
   if agg.invalid or agg.have.isEmpty:
     return
   for (connectionId, peerId) in w.subscribers(topic):
     let peer = agg.peer(connectionId, peerId)
-    if not peer.told or peer.toldHave != agg.have or
-        peer.toldRequest != peer.currentRequest():
+    if peer.metadataDue(agg.have):
       discard w.send(topic, agg, connectionId, peer)
 
 proc scheduleRequests(w: Woof, topic: Topic, agg: Aggregate, now: Moment) =

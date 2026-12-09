@@ -212,13 +212,13 @@ suite "WOOF dissemination":
       b.woof.held(topic, f.id) == AllChunks
       # the header travelled with the first chunk only
       b.headersReceived() == 1
-    # b announces its chunks back, so a learns b holds everything
-    checkUntilTimeout:
-      a.received.anyIt(
-        it.message.piecesMetadata.isSome and
-          ProofChunkMetadata.decode(it.message.piecesMetadata.get()).get().have ==
-          AllChunks
-      )
+    # a told b it holds every chunk, so b never announces its own back
+    await sleepAsync(DefaultAnnounceInterval * 3)
+    check not a.received.anyIt(
+      it.message.piecesMetadata.isSome and
+        ProofChunkMetadata.decode(it.message.piecesMetadata.get()).get().have ==
+        AllChunks
+    )
     check:
       a.woof.publish(topic, f.id, f.header, f.proof).isErr
       b.events.len == 0
@@ -415,6 +415,63 @@ suite "WOOF dissemination":
     # a timer loop spinning on the stale deadline never yields, so this hangs
     await sleepAsync(300.milliseconds)
     check b.events.len == 0
+
+  asyncTest "a peer that holds every chunk is not told about new chunks":
+    let n = setupWoofNode()
+    let full = setupWaggleNode()
+    let source = setupWaggleNode()
+    let empty = setupWaggleNode()
+    let raws = @[full, source, empty]
+    await n.start()
+    for raw in raws:
+      await raw.switch.start()
+    defer:
+      await n.stop()
+      for raw in raws:
+        await raw.switch.stop()
+    check n.woof.subscribe(topic).get().added
+    for raw in raws:
+      discard raw.waggle.subscribe(topic).get()
+      await connect(raw, n)
+      await raw.waitForSubscribers()
+    await n.waitForSubscribers(raws.len)
+    let target = n.switch.peerInfo.peerId
+    let f = fixture()
+
+    proc nextMetadata(raw: WaggleNode): Future[ProofChunkMetadata] {.async.} =
+      while true:
+        let msg = await raw.nextReceived()
+        if msg.piecesMetadata.isSome:
+          return ProofChunkMetadata.decode(msg.piecesMetadata.get()).get()
+
+    # requests still reach a peer that holds every chunk; this one never serves
+    check (
+      await full.waggle.send(
+        target, topic, message(f.id, metadata = metadata(AllChunks, EmptyChunks))
+      )
+    ).get()
+    let request = await full.nextMetadata()
+    check:
+      request.have.isEmpty
+      request.request.card == 1
+
+    let index = if 7 in request.request: 8 else: 7
+    check (
+      await source.waggle.send(
+        target, topic, message(f.id, Opt.some(f.piece(index, true)))
+      )
+    ).get()
+    # a peer holding the same chunks as us still hears of them, so it does not
+    # push them back, and so does a peer holding none
+    for raw in [source, empty]:
+      check (await raw.nextMetadata()).have == chunkSet([index])
+    await sleepAsync(DefaultAnnounceInterval * 3)
+    while not full.events.empty():
+      let event = await full.events.popFirst()
+      check not (
+        event.kind == WaggleEventKind.Received and event.message.piecesMetadata.isSome
+      )
+    check n.events.len == 0
 
 suite "WOOF validation":
   var

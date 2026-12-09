@@ -168,7 +168,8 @@ The parameters follow the EIP's recommended values and can be changed in
 
 With the defaults, only the aggregator pushes; every other node announces what
 it holds and pulls what it lacks. Pushes prefer the connections with the fewest
-queued messages. Requests go rarest-first to peers that announced the chunk, and
+queued messages. A node announces new chunks to every peer except one known to
+hold all 64, which only receives metadata that carries a request. Requests go rarest-first to peers that announced the chunk, and
 move to another peer after a timeout. Requested chunks are served at once,
 unless the peer already received them. The header goes with the first chunk a
 peer receives from us, unless the peer showed it holds a chunk.
