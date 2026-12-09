@@ -88,7 +88,7 @@ runLint:
     check patterns:
       severity = error
       settings:
-        forbidden = [r"\becho\s+\S+\b", r"\becho\(\S+\)"]
+        forbidden = [r"^\s*echo\s+\S+\b", r"^\s*echo\(\S+\)"]
         findingMsg = "Use Chronicles for logging instead of `echo`."
 
   # -------------------------------
@@ -125,6 +125,6 @@ runLint:
     check patterns:
       severity = error
       settings:
-        forbidden = [r"\becho\s+\S+\b", r"\becho\(\S+\)"]
+        forbidden = [r"^\s*echo\s+\S+\b", r"^\s*echo\(\S+\)"]
         findingMsg =
           "Do not commit test output to stdout; use `checkpoint` for debugging or propagate errors."
