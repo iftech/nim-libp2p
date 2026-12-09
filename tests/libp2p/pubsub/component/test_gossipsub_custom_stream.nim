@@ -8,18 +8,10 @@ import chronos, stew/byteutils
 import ../../../../libp2p/stream/connection
 import
   ../../../../libp2p/protocols/pubsub/[gossipsub, peertable, pubsubpeer, rpc/messages]
-import ../../../tools/[lifecycle, topology, unittest]
+import ../../../tools/[bufferstream, lifecycle, topology, unittest]
 import ../../../../libp2p/protocols/pubsub/gossipsub/extensions
 import ../../../../libp2p/protocols/pubsub/rpc/message
 import ../utils
-
-type DummyStream* = ref object of Connection
-  data: seq[byte]
-
-method write*(
-    self: DummyStream, msg: sink seq[byte]
-): Future[void] {.async: (raises: [CancelledError, LPStreamError]).} =
-  self.data.add(msg)
 
 suite "GossipSub Component - Custom Stream Support":
   const topic = "foobar"
@@ -30,9 +22,10 @@ suite "GossipSub Component - Custom Stream Support":
   asyncTest "publish with useCustomStream triggers custom stream and peer selection":
     let nodes = generateNodes(2, gossip = true).toGossipSub()
 
-    var
-      dummyStream = DummyStream()
-      peerSelectionCalled = false
+    let dummyStream = RecordingStream.new()
+    defer:
+      await dummyStream.close()
+    var peerSelectionCalled = false
 
     nodes[0].customStreamCallbacks = Opt.some(
       CustomStreamCallbacks(
@@ -65,7 +58,7 @@ suite "GossipSub Component - Custom Stream Support":
 
     check:
       peerSelectionCalled
-      dummyStream.data.len > 0
+      len(dummyStream.writes) > 0
 
   asyncTest "custom topic streams preserve routing and framing":
     for withObserver in [false, true]:

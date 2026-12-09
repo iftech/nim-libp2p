@@ -85,18 +85,12 @@ suite "Circuit Relay V2":
     const limit = 10'u64
 
     proc recordingRelayConn(
-        sent: ref seq[seq[byte]], limitData: uint64 = limit
+        sent: RecordingStream, limitData: uint64 = limit
     ): RelayConnection =
-      let wrapped = TestBufferStream.new(
-        proc(
-            data: sink seq[byte]
-        ) {.async: (raises: [CancelledError, LPStreamError]).} =
-          sent[].add(data)
-      )
-      RelayConnection.new(wrapped, limitDuration = 0, limitData = limitData)
+      RelayConnection.new(sent, limitDuration = 0, limitData = limitData)
 
     asyncTest "writes up to the data limit reach the wrapped stream":
-      let sent = new seq[seq[byte]]
+      let sent = RecordingStream.new()
       let conn = recordingRelayConn(sent)
       let msgs = @[newSeq[byte](limit - 1), newSeq[byte](1)]
 
@@ -104,29 +98,29 @@ suite "Circuit Relay V2":
         await conn.write(msg)
 
       check:
-        sent[] == msgs
+        sent.writes == msgs
         not conn.closed()
       await conn.close()
       check not conn.stream.wasResetLocally()
 
     asyncTest "write past the data limit raises, resets and blocks later writes":
-      let sent = new seq[seq[byte]]
+      let sent = RecordingStream.new()
       let conn = recordingRelayConn(sent)
 
       expect LPStreamLimitError:
         await conn.write(newSeq[byte](limit + 1))
 
       check:
-        sent[].len == 0
+        len(sent.writes) == 0
         conn.closed()
         conn.stream.wasResetLocally()
 
       expect LPStreamClosedError:
         await conn.write(newSeq[byte](1))
-      check sent[].len == 0
+      check len(sent.writes) == 0
 
     asyncTest "writes that add up past the data limit raise":
-      let sent = new seq[seq[byte]]
+      let sent = RecordingStream.new()
       let conn = recordingRelayConn(sent)
       await conn.write(newSeq[byte](limit))
 
@@ -134,12 +128,12 @@ suite "Circuit Relay V2":
         await conn.write(newSeq[byte](1))
 
       check:
-        sent[].len == 1
+        len(sent.writes) == 1
         conn.closed()
         conn.stream.wasResetLocally()
 
     asyncTest "write after close raises LPStreamClosedError and sends nothing":
-      let sent = new seq[seq[byte]]
+      let sent = RecordingStream.new()
       let conn = recordingRelayConn(sent)
       await conn.close()
 
@@ -147,13 +141,13 @@ suite "Circuit Relay V2":
         await conn.write(newSeq[byte](1))
 
       check:
-        sent[].len == 0
+        len(sent.writes) == 0
         conn.dataSent == 0
 
     asyncTest "duration limit resets the wrapped stream":
       const limitDuration = 1'u32
       let conn = RelayConnection.new(
-        TestBufferStream.new(nil), limitDuration = limitDuration, limitData = 0
+        TestBufferStream.new(), limitDuration = limitDuration, limitData = 0
       )
 
       checkUntilTimeout:
@@ -161,13 +155,13 @@ suite "Circuit Relay V2":
       await conn.close()
 
     asyncTest "limitData 0 means no limit":
-      let sent = new seq[seq[byte]]
+      let sent = RecordingStream.new()
       let conn = recordingRelayConn(sent, limitData = 0)
 
       await conn.write(newSeq[byte](limit * 100))
 
       check:
-        sent[].len == 1
+        len(sent.writes) == 1
         not conn.closed()
       await conn.close()
 
