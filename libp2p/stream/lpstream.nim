@@ -275,9 +275,11 @@ proc write*(
 method closeImpl*(s: LPStream): Future[void] {.async: (raises: [], raw: true), base.} =
   ## Implementation of close - called only once
   trace "Closing stream", stream = s, objName = s.objName, dir = $s.dir
-  libp2p_open_streams.dec(labelValues = [s.objName, metricLabel(s.dir)])
-  untrackCounter(s.objName)
-  s.closeEvent.fire()
+  # Subtypes that skip initStream() never registered these counters.
+  if not s.closeEvent.isNil:
+    libp2p_open_streams.dec(labelValues = [s.objName, metricLabel(s.dir)])
+    untrackCounter(s.objName)
+    s.closeEvent.fire()
   trace "Closed stream", stream = s, objName = s.objName, dir = $s.dir
   newFutureCompleted[void]()
 
