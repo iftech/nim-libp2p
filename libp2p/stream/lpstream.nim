@@ -302,7 +302,7 @@ method close*(s: LPStream): Future[void] {.async: (raises: [], raw: true), base.
 proc resetStream(s: LPStream): Future[void] {.async: (raises: [], raw: true).} =
   ## Abort the stream and best-effort notify the remote peer, if supported.
   ## A stream that is only closed for writing (still open for reading) is aborted too.
-  if s.isResetLocally or s.closeEvent.isSet():
+  if s.isResetLocally or (not s.closeEvent.isNil and s.closeEvent.isSet()):
     trace "Already closed", stream = s
     return newFutureCompleted[void]()
 
