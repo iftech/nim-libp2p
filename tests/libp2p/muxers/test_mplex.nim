@@ -24,11 +24,6 @@ import ../../tools/[unittest, trackers, futures, bufferstream, compare, multiadd
 
 privateAccess(LPChannel)
 
-proc noopWriteHandler(
-    data: sink seq[byte]
-) {.async: (raises: [CancelledError, LPStreamError]).} =
-  discard
-
 proc encodeMessage(id: uint64, msgType: MessageType, data: seq[byte]): seq[byte] =
   var buf = initVBuffer()
   buf.writePBVarint(id shl 3 or ord(msgType).uint64)
@@ -41,44 +36,28 @@ suite "Mplex":
 
   suite "channel encoding":
     asyncTest "encode header with channel id 0":
-      proc encHandler(
-          msg: sink seq[byte]
-      ) {.async: (raises: [CancelledError, LPStreamError]).} =
-        check msg == fromHex("000873747265616d2031")
-
-      let conn = TestBufferStream.new(encHandler)
+      let conn = RecordingStream.new()
       await conn.writeMsg(0, MessageType.New, ("stream 1").toBytes)
       await conn.close()
+      check conn.writes == @[fromHex("000873747265616d2031")]
 
     asyncTest "encode header with channel id other than 0":
-      proc encHandler(
-          msg: sink seq[byte]
-      ) {.async: (raises: [CancelledError, LPStreamError]).} =
-        check msg == fromHex("88010873747265616d2031")
-
-      let conn = TestBufferStream.new(encHandler)
+      let conn = RecordingStream.new()
       await conn.writeMsg(17, MessageType.New, ("stream 1").toBytes)
       await conn.close()
+      check conn.writes == @[fromHex("88010873747265616d2031")]
 
     asyncTest "encode header and body with channel id 0":
-      proc encHandler(
-          msg: sink seq[byte]
-      ) {.async: (raises: [CancelledError, LPStreamError]).} =
-        check msg == fromHex("020873747265616d2031")
-
-      let conn = TestBufferStream.new(encHandler)
+      let conn = RecordingStream.new()
       await conn.writeMsg(0, MessageType.MsgOut, ("stream 1").toBytes)
       await conn.close()
+      check conn.writes == @[fromHex("020873747265616d2031")]
 
     asyncTest "encode header and body with channel id other than 0":
-      proc encHandler(
-          msg: sink seq[byte]
-      ) {.async: (raises: [CancelledError, LPStreamError]).} =
-        check msg == fromHex("8a010873747265616d2031")
-
-      let conn = TestBufferStream.new(encHandler)
+      let conn = RecordingStream.new()
       await conn.writeMsg(17, MessageType.MsgOut, ("stream 1").toBytes)
       await conn.close()
+      check conn.writes == @[fromHex("8a010873747265616d2031")]
 
     asyncTest "decode header with channel id 0":
       let stream = BufferStream.new()
@@ -117,7 +96,7 @@ suite "Mplex":
   suite "channel half-closed":
     asyncTest "(local close) - should close for write":
       let
-        conn = TestBufferStream.new(noopWriteHandler)
+        conn = TestBufferStream.new()
         chann = LPChannel.init(1, conn, true)
 
       await chann.close()
@@ -129,7 +108,7 @@ suite "Mplex":
 
     asyncTest "(local close) - should allow reads until remote closes":
       let
-        conn = TestBufferStream.new(noopWriteHandler)
+        conn = TestBufferStream.new()
         chann = LPChannel.init(1, conn, true)
 
       await chann.pushData(("Hello!").toBytes)
@@ -153,7 +132,7 @@ suite "Mplex":
 
     asyncTest "(remote close) - channel should close for reading by remote":
       let
-        conn = TestBufferStream.new(noopWriteHandler)
+        conn = TestBufferStream.new()
         chann = LPChannel.init(1, conn, true)
 
       await chann.pushData(("Hello!").toBytes)
@@ -173,7 +152,7 @@ suite "Mplex":
     asyncTest "(remote close) - channel should allow writing on remote close":
       let
         testData = "Hello!".toBytes
-        conn = TestBufferStream.new(noopWriteHandler)
+        conn = TestBufferStream.new()
         chann = LPChannel.init(1, conn, true)
 
       await chann.pushEof() # closing channel
@@ -185,7 +164,7 @@ suite "Mplex":
 
     asyncTest "should not allow pushing data to channel when remote end closed":
       let
-        conn = TestBufferStream.new(noopWriteHandler)
+        conn = TestBufferStream.new()
         chann = LPChannel.init(1, conn, true)
       await chann.pushEof()
       var buf: array[1, byte]
@@ -201,7 +180,7 @@ suite "Mplex":
 
     asyncTest "(connection down) - should read buffered data and EOF":
       let
-        conn = TestBufferStream.new(noopWriteHandler)
+        conn = TestBufferStream.new()
         chann = LPChannel.init(1, conn, true)
 
       await chann.pushData(("Hello!").toBytes)
@@ -220,7 +199,7 @@ suite "Mplex":
 
     asyncTest "(connection down) - canceled EOF push should not stall reads":
       let
-        conn = TestBufferStream.new(noopWriteHandler)
+        conn = TestBufferStream.new()
         chann = LPChannel.init(1, conn, true)
 
       await chann.pushData(("Hello!").toBytes)
@@ -241,7 +220,7 @@ suite "Mplex":
 
     asyncTest "(connection down) - should drain a partial read buffer":
       let
-        conn = TestBufferStream.new(noopWriteHandler)
+        conn = TestBufferStream.new()
         chann = LPChannel.init(1, conn, true)
 
       await chann.pushData(("Hello!").toBytes)
@@ -298,7 +277,7 @@ suite "Mplex":
 
     asyncTest "channel should fail reading":
       let
-        conn = TestBufferStream.new(noopWriteHandler)
+        conn = TestBufferStream.new()
         chann = LPChannel.init(1, conn, true)
 
       await chann.reset()
@@ -310,7 +289,7 @@ suite "Mplex":
 
     asyncTest "reset should complete read":
       let
-        conn = TestBufferStream.new(noopWriteHandler)
+        conn = TestBufferStream.new()
         chann = LPChannel.init(1, conn, true)
 
       var data = newSeq[byte](1)
@@ -324,7 +303,7 @@ suite "Mplex":
 
     asyncTest "reset should complete pushData":
       let
-        conn = TestBufferStream.new(noopWriteHandler)
+        conn = TestBufferStream.new()
         chann = LPChannel.init(1, conn, true)
 
       proc pushes() {.async.} = # pushes don't hang on reset
@@ -342,7 +321,7 @@ suite "Mplex":
 
     asyncTest "reset should complete both read and push":
       let
-        conn = TestBufferStream.new(noopWriteHandler)
+        conn = TestBufferStream.new()
         chann = LPChannel.init(1, conn, true)
 
       var data = newSeq[byte](1)
@@ -353,7 +332,7 @@ suite "Mplex":
 
     asyncTest "reset should complete both read and pushes":
       let
-        conn = TestBufferStream.new(noopWriteHandler)
+        conn = TestBufferStream.new()
         chann = LPChannel.init(1, conn, true)
 
       var data = newSeq[byte](1)
@@ -377,7 +356,7 @@ suite "Mplex":
 
     asyncTest "reset should complete both read and push with cancel":
       let
-        conn = TestBufferStream.new(noopWriteHandler)
+        conn = TestBufferStream.new()
         chann = LPChannel.init(1, conn, true)
 
       var data = newSeq[byte](1)
@@ -390,7 +369,7 @@ suite "Mplex":
 
     asyncTest "should complete both read and push after reset":
       let
-        conn = TestBufferStream.new(noopWriteHandler)
+        conn = TestBufferStream.new()
         chann = LPChannel.init(1, conn, true)
 
       var data = newSeq[byte](1)
@@ -407,7 +386,7 @@ suite "Mplex":
 
     asyncTest "reset should complete ongoing push without reader":
       let
-        conn = TestBufferStream.new(noopWriteHandler)
+        conn = TestBufferStream.new()
         chann = LPChannel.init(1, conn, true)
 
       await chann.pushData(@[0'u8])
@@ -418,7 +397,7 @@ suite "Mplex":
 
     asyncTest "reset should complete ongoing read without a push":
       let
-        conn = TestBufferStream.new(noopWriteHandler)
+        conn = TestBufferStream.new()
         chann = LPChannel.init(1, conn, true)
 
       var data = newSeq[byte](1)
@@ -429,7 +408,7 @@ suite "Mplex":
 
     asyncTest "reset should allow all reads and pushes to complete":
       let
-        conn = TestBufferStream.new(noopWriteHandler)
+        conn = TestBufferStream.new()
         chann = LPChannel.init(1, conn, true)
 
       var data = newSeq[byte](1)
@@ -454,7 +433,7 @@ suite "Mplex":
 
     asyncTest "channel should fail writing":
       let
-        conn = TestBufferStream.new(noopWriteHandler)
+        conn = TestBufferStream.new()
         chann = LPChannel.init(1, conn, true)
       await chann.reset()
 
@@ -465,7 +444,7 @@ suite "Mplex":
 
     asyncTest "reset should clear buffered data":
       let
-        conn = TestBufferStream.new(noopWriteHandler)
+        conn = TestBufferStream.new()
         chann = LPChannel.init(1, conn, true)
 
       await chann.pushData(@[0'u8, 1, 2, 3, 4])
@@ -482,7 +461,7 @@ suite "Mplex":
 
     asyncTest "channel should reset on timeout":
       let
-        conn = TestBufferStream.new(noopWriteHandler)
+        conn = TestBufferStream.new()
         chann = LPChannel.init(1, conn, true, timeout = 100.millis)
 
       await chann.join()
@@ -491,7 +470,7 @@ suite "Mplex":
   suite "mplex limits":
     asyncTest "does not retain remote stream names":
       let
-        conn = TestBufferStream.new(noopWriteHandler)
+        conn = TestBufferStream.new()
         mplex = Mplex.new(conn)
         handleFut = mplex.handle()
         remoteName = "attacker-controlled-name"
@@ -508,7 +487,7 @@ suite "Mplex":
 
     asyncTest "resets a stream that exceeds the connection buffer limit":
       let
-        conn = TestBufferStream.new(noopWriteHandler)
+        conn = TestBufferStream.new()
         mplex = Mplex.new(conn, maxBufferedBytes = 4)
 
       mplex.streamHandler = proc(stream: MuxedStream) {.async: (raises: []).} =
@@ -608,7 +587,7 @@ suite "Mplex":
 
     asyncTest "drops data left unread when the stream handler returns":
       let
-        conn = TestBufferStream.new(noopWriteHandler)
+        conn = TestBufferStream.new()
         mplex = Mplex.new(conn)
         gate = Future[void].Raising([]).init(
             "test_mplex.gate", {FutureFlag.OwnCancelSchedule}
@@ -659,7 +638,7 @@ suite "Mplex":
 
     asyncTest "does not limit negotiated stream buffers":
       let
-        conn = TestBufferStream.new(noopWriteHandler)
+        conn = TestBufferStream.new()
         mplex = Mplex.new(conn, maxBufferedBytes = 4)
 
       mplex.streamHandler = proc(stream: MuxedStream) {.async: (raises: []).} =

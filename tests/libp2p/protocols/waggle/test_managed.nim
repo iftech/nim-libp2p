@@ -813,12 +813,7 @@ suite "Waggle managed dissemination":
       maxStreams = 2
       subscribeCount = 10
 
-    proc write(
-        data: sink seq[byte]
-    ) {.async: (raises: [CancelledError, LPStreamError]).} =
-      discard
-
-    let stream = TestBufferStream.new(write)
+    let stream = TestBufferStream.new()
     stream.peerId = PeerId.random()
     let mux = StalledMuxer(connection: stream, gate: newAsyncEvent())
     var rejected = 0
@@ -836,7 +831,7 @@ suite "Waggle managed dissemination":
     checkUntilTimeout:
       mux.opened == maxStreams
     check rejected == subscribeCount - maxStreams
-    let incoming = TestBufferStream.new(write)
+    let incoming = TestBufferStream.new()
     incoming.peerId = stream.peerId
     await p.handler(incoming, WaggleCodec)
     check incoming.closed

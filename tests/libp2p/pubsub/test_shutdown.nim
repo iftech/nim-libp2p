@@ -78,7 +78,7 @@ suite "PubSub shutdown":
       flood.peers.len == 0
     flood.subscribePeer(PeerId.random())
     check flood.peers.len == 0
-    let lateStream = TestBufferStream.new(noop)
+    let lateStream = TestBufferStream.new()
     await flood.handleConn(lateStream, FloodSubCodec)
     check:
       lateStream.closed

@@ -250,7 +250,7 @@ suite "PubSubPeer send stream":
           await peer.waitForSendStream()
         else:
           dialer.failures = dialer.attempts + 2
-          dialer.stream = TestBufferStream.new(noop)
+          dialer.stream = TestBufferStream.new()
           sw.peerStore[ProtoBook][remoteId] = gossip.codecs
           await peer.waitForSendStream()
           check dialer.attempts == dialer.failures + 1
@@ -265,7 +265,7 @@ suite "PubSubPeer send stream":
       if attempts == 6:
         sixthAttempt.fire()
       if attempts == 4:
-        let stream = TestBufferStream.new(noop)
+        let stream = TestBufferStream.new()
         await stream.close()
         return stream
       raise newException(GetStreamDialError, "unreachable")
@@ -288,7 +288,7 @@ suite "PubSubPeer send stream":
     check attempts == 6
 
   asyncTest "retries failed send stream opens until one succeeds":
-    let dialer = FlakyDialer(failures: 5, stream: TestBufferStream.new(noop))
+    let dialer = FlakyDialer(failures: 5, stream: TestBufferStream.new())
     let peer = newPeer(dialer.getStream(), 1.milliseconds, 4.milliseconds)
     peer.connect()
 
@@ -407,14 +407,14 @@ suite "PubSubPeer send stream":
 
   asyncTest "short-lived send streams back off and recover":
     var attempts: seq[Moment]
-    let survivor = TestBufferStream.new(noop)
+    let survivor = TestBufferStream.new()
     let connected = Future[void].Raising([CancelledError]).init()
     proc dial(): Future[Stream] {.
         async: (raises: [CancelledError, GetStreamDialError])
     .} =
       attempts.add(Moment.now())
       if attempts.len <= 4:
-        let stream = TestBufferStream.new(noop)
+        let stream = TestBufferStream.new()
         await stream.close()
         return stream
       return survivor
@@ -437,8 +437,8 @@ suite "PubSubPeer send stream":
 
   asyncTest "a stable stream resets backoff after earlier failures":
     var attempts = 0
-    let stable = TestBufferStream.new(noop)
-    let recovered = TestBufferStream.new(noop)
+    let stable = TestBufferStream.new()
+    let recovered = TestBufferStream.new()
     let stableOpened = Future[void].Raising([CancelledError]).init()
     let recoveredOpened = Future[void].Raising([CancelledError]).init()
     proc dial(): Future[Stream] {.
@@ -450,7 +450,7 @@ suite "PubSubPeer send stream":
       if attempts == 4:
         return stable
       if attempts == 5:
-        let shortLived = TestBufferStream.new(noop)
+        let shortLived = TestBufferStream.new()
         await shortLived.close()
         return shortLived
       return recovered
@@ -613,7 +613,7 @@ suite "PubSubPeer receive streams":
     var streams: seq[TestBufferStream]
     var readers: seq[Future[void]]
     for i in 0 ..< 3 * MaxInboundStreamsPerPeer:
-      let stream = TestBufferStream.new(noop)
+      let stream = TestBufferStream.new()
       streams.add(stream)
       readers.add(peer.handleRecvStream(stream))
       # Declare 1024 bytes and leave the body incomplete.
@@ -642,7 +642,7 @@ suite "PubSubPeer receive streams":
     var streams: seq[TestBufferStream]
     var readers: seq[Future[void]]
     for i in 0 ..< MaxInboundStreamsPerPeer * 10:
-      let stream = TestBufferStream.new(noop)
+      let stream = TestBufferStream.new()
       streams.add(stream)
       readers.add(peer.handleRecvStream(stream))
 
@@ -656,7 +656,7 @@ suite "PubSubPeer receive streams":
     await allFutures(readers)
     check received == MaxInboundStreamsPerPeer
 
-    let reopened = TestBufferStream.new(noop)
+    let reopened = TestBufferStream.new()
     let reader = peer.handleRecvStream(reopened)
     await reopened.pushData(@[byte 1, 42])
     await reopened.pushEof()
@@ -689,13 +689,13 @@ suite "PubSubPeer receive streams":
       PubSubPeer.new(PeerId.random(), nil, nil, GossipSubCodec_12, 1024, handler)
     var readers: seq[Future[void]]
     for i in 0 ..< MaxInboundStreamsPerPeer:
-      let stream = TestBufferStream.new(noop)
+      let stream = TestBufferStream.new()
       readers.add(peer.handleRecvStream(stream))
       await stream.pushData(@[byte 1, byte i])
       checkUntilTimeout:
         active == i + 1
 
-    let replacement = TestBufferStream.new(noop)
+    let replacement = TestBufferStream.new()
     readers.add(peer.handleRecvStream(replacement))
     await cleanupStarted
     check:
@@ -720,7 +720,7 @@ suite "PubSubPeer receive streams":
     var streams: seq[ResetGateStream]
     var readers: seq[Future[void]]
     for i in 0 ..< MaxInboundStreamsPerPeer:
-      let stream = ResetGateStream(writeHandler: noop, allowReset: allowReset)
+      let stream = ResetGateStream(writeHandler: noopWrite, allowReset: allowReset)
       stream.initStream()
       streams.add(stream)
       readers.add(peer.handleRecvStream(stream))
@@ -737,7 +737,7 @@ suite "PubSubPeer receive streams":
   asyncTest "stopped peers reject inbound streams":
     let peer = newPeer(nil, 1.milliseconds, 2.milliseconds)
     await peer.stopTasks()
-    let stream = TestBufferStream.new(noop)
+    let stream = TestBufferStream.new()
     await peer.handleRecvStream(stream)
     check stream.closed
 
@@ -749,7 +749,7 @@ suite "PubSubPeer receive streams":
       received.add(data)
 
     let peer = PubSubPeer.new(PeerId.random(), nil, nil, GossipSubCodec_12, 16, handler)
-    let stream = TestBufferStream.new(noop)
+    let stream = TestBufferStream.new()
     let reader = peer.handleRecvStream(stream)
 
     # Declare 1024 bytes, over the 16-byte limit; the body never has to arrive.
@@ -760,7 +760,7 @@ suite "PubSubPeer receive streams":
       received.len == 0
 
     # The peer is still live: a re-opened stream delivers.
-    let reopened = TestBufferStream.new(noop)
+    let reopened = TestBufferStream.new()
     let reopenedReader = peer.handleRecvStream(reopened)
     await reopened.pushData(@[byte 1, 42])
     await reopened.pushEof()

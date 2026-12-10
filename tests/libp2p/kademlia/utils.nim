@@ -9,7 +9,7 @@ import
   ]
 import ../../../libp2p/protocols/kademlia/memory_store
 import ../../../libp2p/varint
-import ../../tools/[crypto, unittest, switch_builder, multiaddress, bufferstream]
+import ../../tools/[crypto, unittest, switch_builder, multiaddress]
 import std/importutils
 import ./mock_kademlia
 
@@ -618,18 +618,6 @@ proc mountedKad*(switch: Switch): Opt[KadDHT] {.raises: [].} =
     if KadCodec in handler.protos and handler.protocol of KadDHT:
       return Opt.some(KadDHT(handler.protocol))
   Opt.none(KadDHT)
-
-type RecordingStream* = ref object
-  stream*: TestBufferStream
-  replies*: seq[seq[byte]]
-
-proc new*(T: typedesc[RecordingStream]): T =
-  let recording = T()
-  recording.stream = TestBufferStream.new(
-    proc(data: sink seq[byte]) {.async: (raises: [CancelledError, LPStreamError]).} =
-      recording.replies.add(data)
-  )
-  recording
 
 proc getMessage*(frame: openArray[byte]): Result[seq[byte], string] =
   var prefixLen: int

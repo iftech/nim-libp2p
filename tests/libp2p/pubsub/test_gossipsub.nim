@@ -430,7 +430,7 @@ suite "GossipSub":
     var streams: seq[TestBufferStream]
     for peer in peers:
       for i in 0 ..< MaxInboundStreamsPerPeer + 1:
-        let stream = TestBufferStream.new(noop)
+        let stream = TestBufferStream.new()
         stream.peerId = peer.peerId
         streams.add(stream)
         readers.add(gossipSub.handleConn(stream, GossipSubCodec_12))
@@ -460,7 +460,7 @@ suite "GossipSub":
       handled = data == @[byte 0]
 
     let
-      stream = TestBufferStream.new(noop)
+      stream = TestBufferStream.new()
       peer = PubSubPeer.new(
         PeerId.random(), nil, nil, GossipSubCodec_12, 1024 * 1024, handler = handler
       )
@@ -709,7 +709,7 @@ suite "GossipSub":
       tooManyTopics &= topic & $i
     let lotOfSubs = RPCMsg.withSubs(tooManyTopics, true)
 
-    let conn = TestBufferStream.new(noop)
+    let conn = TestBufferStream.new()
     let peerId = PeerId.random()
     conn.peerId = peerId
     let peer = gossipSub.getPubSubPeer(peerId)
@@ -726,7 +726,7 @@ suite "GossipSub":
     let gossipSub = TestGossipSub.init(makeStandardSwitch(), rng = rng())
     gossipSub.topicsHigh = 10
 
-    let conn = TestBufferStream.new(noop)
+    let conn = TestBufferStream.new()
     let peerId = PeerId.random()
     conn.peerId = peerId
     let peer = gossipSub.getPubSubPeer(peerId)
