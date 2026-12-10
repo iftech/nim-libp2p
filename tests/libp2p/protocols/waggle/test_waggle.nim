@@ -517,10 +517,15 @@ suite "Waggle direct streams":
       stream.wasResetLocally
 
   asyncTest "handler rejects malformed, oversized, and trailing subscription data":
-    waggle =
-      Waggle.new(config = WaggleConfig(maxMessageSize: 16, maxTopicSize: topic.len))
+    var events: seq[WaggleEvent]
+    waggle = Waggle.new(
+      config = WaggleConfig(maxMessageSize: 16, maxTopicSize: topic.len),
+      onEvent = proc(event: WaggleEvent) {.gcsafe, raises: [].} =
+        events.add(event),
+    )
     let valid = frame(TopicSubscription(topicId: topic).encode())
-    let peer = PeerId.random()
+    let connection = registeredConnection()
+    let peer = connection.peerId
     for data in [
       frame(@[]),
       newSeqWith(10, byte 0x80),
@@ -528,11 +533,14 @@ suite "Waggle direct streams":
       frame(TopicSubscription(topicId: @[byte 1, 2, 3, 4]).encode()),
       valid & @[byte 1],
     ]:
-      let stream = openStream(peer)
+      events.setLen(0)
+      let stream = openStream(peer, wrapped = connection)
       let handling = handle(stream)
       await stream.pushData(data)
       await handling
       check:
+        events.countIt(it.kind == WaggleEventKind.InvalidData) == 1
+        events.countIt(it.kind == WaggleEventKind.StreamFailed) == 0
         stream.wasResetLocally
         waggle.subscribers(topic).len == 0
 
@@ -716,7 +724,9 @@ suite "Waggle direct streams":
     await truncated.pushData(@[byte 5])
     await truncated.pushEof()
     await truncatedHandling
-    check events.countIt(it.kind == WaggleEventKind.InvalidData) == 3
+    check:
+      events.countIt(it.kind == WaggleEventKind.InvalidData) == 2
+      events[^1].kind == WaggleEventKind.StreamFailed
     await first.reset()
     await firstHandling
     check waggle.subscribers(topic).len == 0
@@ -975,23 +985,32 @@ suite "Waggle direct streams":
       # the message creates no state for the unsubscribed topic
       not waggle.state.topics.hasKey(topic)
 
-  asyncTest "a stream reset before its handshake is reported as invalid data":
-    # TODO: iftech/nim-libp2p#3539
-    let events = recordEvents()
-    let connection = registeredConnection()
-    let stream = openStream(connection.peerId, wrapped = connection)
-    let handling = handle(stream)
+  asyncTest "transport failures before the handshake are reported as stream failures":
+    let failures: array[5, ref LPStreamError] = [
+      newLPStreamResetError(),
+      newLPStreamRemoteClosedError(),
+      newLPStreamClosedError(),
+      newLPStreamConnDownError(),
+      newException(LPStreamError, "read failed"),
+    ]
+    for failure in failures:
+      let events = recordEvents()
+      let connection = registeredConnection()
+      let stream = openStream(connection.peerId, wrapped = connection)
+      let handling = handle(stream)
 
-    # the remote resets the stream before it sends its TopicSubscription
-    let remoteReset = newLPStreamResetError()
-    stream.readFailure = remoteReset
-    await stream.pushEof()
-    await handling
-    check:
-      events[].len == 1
-      events[][0].kind == WaggleEventKind.InvalidData
-      events[][0].peerId == connection.peerId
-      events[][0].reason == remoteReset.msg
+      stream.readFailure = failure
+      await stream.pushEof()
+      await handling
+      check:
+        events[].len == 1
+        events[][0].kind == WaggleEventKind.StreamFailed
+        events[][0].peerId == connection.peerId
+        events[][0].connectionId == waggle.links[0].id
+        events[][0].topicId.len == 0
+        events[][0].reason == failure.msg
+        stream.wasResetLocally
+        waggle.streams.len == 0
 
   asyncTest "a stream arriving after stop is refused with no event":
     let events = recordEvents()
