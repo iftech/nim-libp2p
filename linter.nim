@@ -12,18 +12,56 @@ import tools/linters/peer_id_random_linter
 import tools/linters/todo_linter
 import tools/linters/code_style_linter
 
+const fileHeader = """# SPDX-License-Identifier: Apache-2.0 OR MIT
+# Copyright (c) Status Research & Development GmbH
+"""
+
 runLint:
   sources = ["."]
   ignoredPatterns =
     ["**/nimbledeps/**/*", "**/nimcache*/**", "./build/**/*", "./nim_runtime/**/*"]
 
-  step "Check chronicles messages":
+  step "License headers":
+    ignoredPatterns = ["./examples/**/*"]
+    check header:
+      severity = error
+      settings:
+        header = fileHeader
+        findingMsg = "missing or incorrect license header"
+
+  step "Check TODO issue references":
+    check todoWithIssue:
+      severity = error
+
+  step "Check future cancellation":
+    check completedCancel:
+      severity = hint
+
+  step "Check code style":
+    ignoredPatterns = ["./tools/**/*"]
+    check implicitResult:
+      severity = hint
+
+  step "Forbidden patterns across project":
+    check patterns:
+      severity = hint
+      settings:
+        forbidden = [r"\bsleepAsync\s+\S+\b", r"\bsleepAsync\(\S+\)"]
+        findingMsg =
+          "Avoid `sleepAsync`, especially to work around races. If it is necessary, explain why and use #nolint."
+
+  # -------------------------------
+  # library source linter
+  step "Chronicles usage":
+    # only for library code (disabled others)
+    ignoredPatterns =
+      ["./examples/**/*", "./tools/**/*", "./tests/**/*", "./interop/**/*"]
+    # messages
     check messageEndsWithPunctuation:
       severity = error
     check messageMaxSentences:
       severity = error
-
-  step "Check chronicles fields":
+    # fields
     check fieldNameLength:
       severity = error
       settings:
@@ -42,68 +80,28 @@ runLint:
           "msg", "message", "buffer", "record", "reply", "response", "rpcMsg", "data",
           "encoded", "certificate", "ticket", "key",
         ]
-
-  step "Check polling assertions":
-    check checkUntilTimeout:
-      severity = hint
-
-  step "Check future cancellation":
-    check completedCancel:
-      severity = hint
-
-  step "Check license headers":
-    ignoredPatterns = ["./examples/**/*"]
-    check header:
-      severity = error
-      settings:
-        header = """# SPDX-License-Identifier: Apache-2.0 OR MIT
-# Copyright (c) Status Research & Development GmbH
-"""
-        findingMsg = "missing or incorrect license header"
-
-  step "Check TODO issue references":
-    check todoWithIssue:
-      severity = error
-
-  step "Check code style":
-    ignoredPatterns = ["./tools/**/*"]
-    check implicitResult:
-      severity = hint
-
-  step "Unbounded log payloads":
     semCheck boundedLogPayloads:
       severity = error
       settings:
         ignoredTypes =
           @["Duration", "MultiAddress", "IpAddress", "GroupId", "RateLimit"]
-
-  step "PeerId.random usage":
-    ignoredPatterns = ["./libp2p/**/*"]
-    semCheck peerIdRandom:
-      severity = error
-
-  step "Forbidden patterns across project":
-    check patterns:
-      severity = hint
-      settings:
-        forbidden = [r"\bsleepAsync\s+\S+\b", r"\bsleepAsync\(\S+\)"]
-        findingMsg = "Avoid using `sleepAsync`, especially as a way to solve races"
-
-  step "Forbidden patterns across project":
-    ignoredPatterns = [
-      "./examples/**/*", "./tools/**/*", "./tests/benchmarks/**/*",
-      "./tests/interop/**/*", "./interop/**/*",
-    ]
     check patterns:
       severity = error
       settings:
-        forbidden = [r"\becho\s+\S+\b", r"\becho\(\S+\)"]
+        forbidden = [r"^\s*echo\s+\S+\b", r"^\s*echo\(\S+\)"]
+        findingMsg = "Use Chronicles for logging instead of `echo`."
 
-  step "Forbidden patterns in tests":
+  # -------------------------------
+  # test source linters
+  step "Tests lints":
     ignoredPatterns = [
       "./libp2p/**/*", "./examples/**/*", "./tools/**/*", "./interop/**/*",
-      "./linter.nim",
+      "./linter.nim", "./tests/benchmarks/**/*",
     ]
+    check checkUntilTimeout:
+      severity = hint
+    semCheck peerIdRandom:
+      severity = error
     check patterns:
       severity = error
       settings:
@@ -116,7 +114,17 @@ runLint:
           r"\bwait\s+\d+\.\w+\b", r"\bwait\(\s*\d+\.\w+\s*\)",
           r"\bwait\(\s*\w+\s*,\s*\d+\.\w+\s*\)",
         ]
+        findingMsg =
+          "Avoid `wait` with a timeout; `asyncTest` already has an execution timeout. If needed to cancel a future that would otherwise never finish, explain why and use #nolint."
     check patterns:
       severity = error
       settings:
         forbidden = [r"\bwithTimeout\s+\S+\b", r"\bwithTimeout\(\S+\)"]
+        findingMsg =
+          "Avoid `withTimeout`; `asyncTest` already has an execution timeout. If needed to cancel a future that would otherwise never finish, explain why and use #nolint."
+    check patterns:
+      severity = error
+      settings:
+        forbidden = [r"^\s*echo\s+\S+\b", r"^\s*echo\(\S+\)"]
+        findingMsg =
+          "Do not commit test output to stdout; use `checkpoint` for debugging or propagate errors."
