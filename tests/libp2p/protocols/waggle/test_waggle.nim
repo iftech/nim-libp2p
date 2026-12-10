@@ -1046,8 +1046,7 @@ suite "Waggle direct streams":
       ).get()
       pending.writes.empty()
 
-  asyncTest "a queued send returns false after the write fails while the peer is subscribed on another connection":
-    # TODO: iftech/nim-libp2p#3559
+  asyncTest "a queued send uses another subscription after the active write fails":
     let events = queueEvents()
     let peer = PeerId.random()
     # the peer subscribes to topic on two connections
@@ -1080,13 +1079,10 @@ suite "Waggle direct streams":
 
     check:
       (await active).isOfError("write failed")
-      # the failed write reset the first connection's stream, which the queued
-      # send then finds closed
-      not (await queued).get()
-      # the peer stays subscribed through its second connection
+      (await queued).get()
       waggle.subscribers(topic) == @[peer]
-      # the second connection gets nothing
-      second.writes.empty()
+    require second.writes.len == 1
+    check (await second.writes.popFirst()) == frame(msg.encode())
 
   asyncTest "subscribe applies backpressure while its handler runs":
     let
