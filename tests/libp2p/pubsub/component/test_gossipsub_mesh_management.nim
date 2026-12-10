@@ -269,8 +269,8 @@ suite "GossipSub Component - Mesh Management":
     subscribeAllNodes(nodes, topic, voidTopicHandler)
     waitSubscribeHub(nodes[0], nodes[1 .. ^1], topic)
 
-    checkUntilTimeout:
-      node0.mesh.getOrDefault(topic).len == numberOfNodes - 1
+    let meshNodes =
+      nodes[1 .. ^1].filterIt(node0.mesh.hasPeerId(topic, it.switch.peerInfo.peerId))
 
     # When DValues of Node0 are updated to lower than initial dValues
     const newDValues = Opt.some(
@@ -284,14 +284,14 @@ suite "GossipSub Component - Mesh Management":
       )
     )
     node0.parameters.applyDValues(newDValues)
+    check meshNodes.len > node0.parameters.dHigh
 
     # Observe pruning before remote GRAFTs can grow the mesh again.
     node0.rebalanceMesh(topic)
     check node0.mesh.getOrDefault(topic).len == newDValues.get.d.get
 
-    let prunedNodes = nodes[1 .. ^1].filterIt(
-      not node0.mesh.hasPeerId(topic, it.switch.peerInfo.peerId)
-    )
+    let prunedNodes =
+      meshNodes.filterIt(not node0.mesh.hasPeerId(topic, it.switch.peerInfo.peerId))
     checkUntilTimeout:
       prunedNodes.allIt(
         it.backingOff.getOrDefault(topic).hasKey(node0.switch.peerInfo.peerId)
