@@ -116,7 +116,7 @@ it is supported. Events identify the peer, connection, and topic:
 | `Subscribed` / `Unsubscribed` | A remote subscription opened or ended. |
 | `InvalidData` | A malformed message or unexpected subscriber write closed the offending stream. |
 | `FullQueue` | A transmission could not enter a bounded queue. |
-| `StreamFailed` | A stream operation failed, including protocol negotiation rejection. |
+| `StreamFailed` | A stream operation failed, including local stream admission refusal or protocol negotiation rejection. |
 
 Failed stream opens are reported, but are not retried automatically. Peer
 penalties and retry policy belong to the application.
@@ -193,7 +193,9 @@ views have expired. If all slots are still in use, `subscribe` or `publish`
 returns an error; a failed subscription leaves registration unchanged.
 
 Pending stream opens and incoming handshakes count against stream limits. An
-optional topic whitelist rejects disallowed local and remote subscriptions.
+incoming subscription refused at admission is reset and emits `StreamFailed`,
+with an empty topic because its handshake has not been read. An optional topic
+whitelist rejects disallowed local and remote subscriptions.
 
 These limits bound entry and queue counts. Your application must also bound
 snapshot sizes and the work done by callbacks.
