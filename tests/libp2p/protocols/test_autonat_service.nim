@@ -285,6 +285,7 @@ suite "Autonat Service":
     check switch1.peerAddrs ==
       switch1.peerAddrs.mapIt(switch1.addressManager.externalAddrFor(it))
 
+    let addrsBeforeStop = switch1.peerAddrs
     await allFuturesRaising(
       stopAutonatSwitch(switch1, autonatService),
       switch2.stop(),
@@ -292,7 +293,7 @@ suite "Autonat Service":
       switch4.stop(),
     )
 
-    check switch1.peerAddrs == switch1.peerAddrs
+    check switch1.peerAddrs == addrsBeforeStop
 
   asyncTest "Peer must be not reachable and then reachable":
     let autonatClientStub = AutonatClientStub.new(expectedDials = 6)
