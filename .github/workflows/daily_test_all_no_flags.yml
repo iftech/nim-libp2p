@@ -37,7 +37,7 @@ jobs:
           submodules: true
 
       - name: Setup Nim
-        uses: "./.github/actions/install_nim"
+        uses: iftech/action-install-nim@main
         with:
           shell: bash
           os: macos-15
