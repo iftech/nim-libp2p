@@ -44,6 +44,9 @@ proc current*(p: LocalPeerInfo): PeerInfo =
 proc peerId*(p: LocalPeerInfo): PeerId =
   p.snapshot.peerId
 
+proc peerAddrs*(p: LocalPeerInfo): seq[MultiAddress] =
+  p.snapshot.addrs
+
 proc publicKey*(p: LocalPeerInfo): PublicKey =
   # Construction checks that the snapshot's public key can be copied.
   p.snapshot.publicKey.copy().expect("failed to copy public key")

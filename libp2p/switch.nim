@@ -97,6 +97,12 @@ method stop*(
 proc peerInfo*(s: Switch): PeerInfo =
   s.localPeerInfo.current()
 
+proc peerId*(s: Switch): PeerId =
+  s.localPeerInfo.peerId()
+
+proc peerAddrs*(s: Switch): seq[MultiAddress] =
+  s.localPeerInfo.peerAddrs()
+
 proc observedAddrManager*(
     s: Switch
 ): AddressManager {.deprecated: "use switch.addressManager".} =
