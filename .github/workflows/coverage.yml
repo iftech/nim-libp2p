@@ -30,7 +30,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Nim
-        uses: "./.github/actions/install_nim"
+        uses: iftech/action-install-nim@v0.1
         with:
           os: linux-gcc-14
           cpu: amd64
