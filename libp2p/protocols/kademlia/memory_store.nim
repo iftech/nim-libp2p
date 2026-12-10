@@ -3,7 +3,7 @@
 
 ## The default ``KadStore``: plain tables in memory. A ``none`` capacity means no limit.
 
-import std/[heapqueue, sequtils, tables]
+import std/[algorithm, heapqueue, sequtils, tables]
 import ../../[peerid, results]
 import ../../utils/opt
 import ./[key_value, protobuf, store, types]
@@ -14,6 +14,10 @@ const MinExpirySlack = 16
   ## stale heap slots tolerated before a compaction on a small store
 
 type
+  ProviderRecord* = object ## One provider of one key.
+    key*: Key
+    stored*: StoredProvider
+
   ProviderSlot = object
     key: Key
     peerId: PeerId
@@ -373,3 +377,21 @@ method stats*(
       providedKeys: store.provided.stamps.len,
     )
   )
+
+iterator providerRecords*(store: MemoryKadStore): ProviderRecord =
+  ## Every stored provider, expired ones included, in no fixed order.
+  for key, stored in store.providers.byKey:
+    for p in stored.values():
+      yield ProviderRecord(key: key, stored: p)
+
+iterator providedByAge*(store: MemoryKadStore): ProvidedKey =
+  ## The provided keys, the least recently provided first.
+  var byStamp: Table[uint64, ProvidedKey]
+  var stamps: seq[uint64]
+  for key, stamp in store.provided.stamps:
+    byStamp[stamp] = key
+    stamps.add(stamp)
+  stamps.sort()
+  for stamp in stamps:
+    byStamp.withValue(stamp, key):
+      yield key[]

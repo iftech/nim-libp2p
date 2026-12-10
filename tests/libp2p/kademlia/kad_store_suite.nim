@@ -11,7 +11,7 @@ import ../../tools/[unittest, crypto]
 export sequtils, chronos, results, peerid, kademlia, unittest, crypto
 
 const
-  Now: UnixTimestamp = 1_000
+  Now*: UnixTimestamp = 1_000 ## The time of the calls in the suite.
   Later: UnixTimestamp = Now + 60
   Unlimited = high(int)
   PageSize = 3
@@ -28,7 +28,8 @@ type
 func recordKey(b: byte): RecordKey =
   RecordKey.init(Key.fromBytes(@[b])).get()
 
-proc providedKey(b: byte): ProvidedKey =
+proc providedKey*(b: byte): ProvidedKey =
+  ## The provided key of a raw CID over ``b``.
   let cid =
     Cid.init(CIDv1, multiCodec("raw"), MultiHash.digest("sha2-256", [b]).get()).get()
   ProvidedKey.init(cid).tryGet()
@@ -40,7 +41,8 @@ proc storedValue(b: byte, expiresAt = Later): StoredValue =
     expiresAt: expiresAt,
   )
 
-proc storedProvider(peerId: PeerId, expiresAt = Later): StoredProvider =
+proc storedProvider*(peerId: PeerId, expiresAt = Later): StoredProvider =
+  ## A provider with no addresses.
   StoredProvider(
     provider: Peer(id: Opt.some(peerId.getBytes())),
     expiresAt: expiresAt,

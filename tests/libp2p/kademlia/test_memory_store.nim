@@ -40,3 +40,28 @@ suite "MemoryKadStore default limits":
     let kad = setupKad(config)
 
     check kad.store == KadStore(store)
+
+suite "MemoryKadStore iterators":
+  test "providedByAge yields the keys from the least to the most recently provided":
+    let store = MemoryKadStore.new()
+    for b in 1'u8 .. 3'u8:
+      check store.addProvided(providedKey(b)) == true
+    check:
+      store.addProvided(providedKey(1)) == true
+      store.delProvided(providedKey(3)).isOk()
+      toSeq(store.providedByAge()) == @[providedKey(2), providedKey(1)]
+
+  test "providerRecords yields every stored provider of every key":
+    let store = MemoryKadStore.new()
+    let records = @[
+      ProviderRecord(key: Key.init([1'u8]), stored: storedProvider(PeerId.random())),
+      ProviderRecord(key: Key.init([2'u8]), stored: storedProvider(PeerId.random())),
+    ]
+    for record in records:
+      check store.addProvider(record.key, record.stored, Now, high(int)) ==
+        AddProviderOutcome.added
+
+    let yielded = toSeq(store.providerRecords())
+    check:
+      len(yielded) == len(records)
+      yielded.allIt(it in records)
