@@ -7,27 +7,7 @@ permissions:
   contents: read
 
 jobs:
-  delete_cache:
-    name: Delete github action cache
-    runs-on: ubuntu-latest
-    continue-on-error: true
-    permissions:
-      actions: write
-    steps:
-      - name: Delete caches for this ref
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REF: ${{ github.ref }}
-          REPO: ${{ github.repository }}
-        run: |
-          set -u
-          gh cache list -R "$REPO" --ref "$REF" --limit 100 --json id --jq '.[].id' \
-            | while read -r id; do
-                gh cache delete -R "$REPO" "$id" || echo "skipped $id (already gone)"
-              done
-
   test:
-    needs: [delete_cache]
     env:
       NIMBLE_COMMIT: aa8e6ea09ecac774b6fad42552569ce07bef37ec # v0.24.1
     timeout-minutes: 70
