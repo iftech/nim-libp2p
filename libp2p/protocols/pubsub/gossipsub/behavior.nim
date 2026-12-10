@@ -601,7 +601,7 @@ proc rebalanceMesh*(g: GossipSub, topic: string, metrics: ptr MeshMetrics = nil)
           inbound &= peer
 
       let
-        meshOutbound = prunes.countIt(it.outbound)
+        meshOutbound = g.mesh.outboundPeers(topic)
         maxOutboundPrunes = meshOutbound - g.parameters.dOut
 
       # ensure that there are at least D_out peers first and rebalance to g.d after that
@@ -610,12 +610,9 @@ proc rebalanceMesh*(g: GossipSub, topic: string, metrics: ptr MeshMetrics = nil)
       # concat remaining outbound peers
       prunes = inbound & outbound
 
-      let pruneLen = prunes.len - g.parameters.d
-      if pruneLen > 0:
-        # Ok we got some peers to prune,
-        # for this heartbeat let's prune those
-        g.rng.shuffle(prunes)
-        prunes.setLen(pruneLen)
+      # Protected peers can prevent reaching d.
+      g.rng.shuffle(prunes)
+      prunes.setLen(min(prunes.len, max(0, npeers - g.parameters.d)))
 
       trace "pruning", prunes = prunes.len
       for peer in prunes:
