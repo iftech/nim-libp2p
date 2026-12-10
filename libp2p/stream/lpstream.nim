@@ -179,7 +179,7 @@ method readLine*(
     s: LPStream, limit = 0, sep = "\r\n"
 ): Future[string] {.base, async: (raises: [CancelledError, LPStreamError]).} =
   ## Reads up to `limit` bytes are read, or a `sep` is found
-  # TODO replace with something that exploits buffering better
+  # TODO:3660 replace with something that exploits buffering better
   var lim = if limit <= 0: -1 else: limit
   var state = 0
   var line: string
@@ -275,9 +275,11 @@ proc write*(
 method closeImpl*(s: LPStream): Future[void] {.async: (raises: [], raw: true), base.} =
   ## Implementation of close - called only once
   trace "Closing stream", stream = s, objName = s.objName, dir = $s.dir
-  libp2p_open_streams.dec(labelValues = [s.objName, metricLabel(s.dir)])
-  untrackCounter(s.objName)
-  s.closeEvent.fire()
+  # Subtypes that skip initStream() never registered these counters.
+  if not s.closeEvent.isNil:
+    libp2p_open_streams.dec(labelValues = [s.objName, metricLabel(s.dir)])
+    untrackCounter(s.objName)
+    s.closeEvent.fire()
   trace "Closed stream", stream = s, objName = s.objName, dir = $s.dir
   newFutureCompleted[void]()
 
@@ -302,7 +304,7 @@ method close*(s: LPStream): Future[void] {.async: (raises: [], raw: true), base.
 proc resetStream(s: LPStream): Future[void] {.async: (raises: [], raw: true).} =
   ## Abort the stream and best-effort notify the remote peer, if supported.
   ## A stream that is only closed for writing (still open for reading) is aborted too.
-  if s.isResetLocally or s.closeEvent.isSet():
+  if s.isResetLocally or (not s.closeEvent.isNil and s.closeEvent.isSet()):
     trace "Already closed", stream = s
     return newFutureCompleted[void]()
 
