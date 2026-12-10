@@ -131,7 +131,7 @@ proc responderError(messageA: seq[byte]): Future[string] {.async.} =
   ## Sends `messageA` to a NoiseHFS responder as the first handshake message
   ## and returns the message of the error its handshake raises.
   let
-    serverNoise = NoiseHFS.new(rng(), PrivateKey.random(ECDSA, rng()).get())
+    serverNoise = NoiseHFS.new(rng(), PrivateKey.random())
     transport1: TcpTransport = TcpTransport.new(upgrade = Upgrade())
     transport2: TcpTransport = TcpTransport.new(upgrade = Upgrade())
   await transport1.start(@[TcpWildcardAddress])
@@ -164,7 +164,7 @@ proc initiatorError(makeMessageB: MessageBFactory): Future[string] {.async.} =
   ## ended: `Completed`, the message of the error it raised, or the type name
   ## when the handshake cipher rejects the message.
   let
-    clientNoise = NoiseHFS.new(rng(), PrivateKey.random(ECDSA, rng()).get())
+    clientNoise = NoiseHFS.new(rng(), PrivateKey.random())
     transport1: TcpTransport = TcpTransport.new(upgrade = Upgrade())
     transport2: TcpTransport = TcpTransport.new(upgrade = Upgrade())
   await transport1.start(@[TcpWildcardAddress])
@@ -226,7 +226,7 @@ proc responderMessageB(messageA: seq[byte], fault: ResponderFault): seq[byte] =
   ## initiator must complete its handshake against it.
   check messageA.len == DhLen + MLKEM768PublicKeyLen
   let
-    identity = PrivateKey.random(ECDSA, rng()).get()
+    identity = PrivateKey.random()
     identityBytes = identity.getPublicKey().get().getBytes().get()
     s = genKeyPair(rng())
     e = genKeyPair(rng())
@@ -276,8 +276,8 @@ proc tamperedHandshake(
   ## flips one bit of byte `offset` of the `target` message, or of nothing
   ## for `Opt.none`. Returns how each side's handshake ended.
   let
-    serverNoise = NoiseHFS.new(rng(), PrivateKey.random(ECDSA, rng()).get())
-    clientNoise = NoiseHFS.new(rng(), PrivateKey.random(ECDSA, rng()).get())
+    serverNoise = NoiseHFS.new(rng(), PrivateKey.random())
+    clientNoise = NoiseHFS.new(rng(), PrivateKey.random())
     serverTransport: TcpTransport = TcpTransport.new(upgrade = Upgrade())
     relayTransport: TcpTransport = TcpTransport.new(upgrade = Upgrade())
     clientTransport: TcpTransport = TcpTransport.new(upgrade = Upgrade())
@@ -333,7 +333,7 @@ suite "NoiseHFS":
     check ProtocolXXHFSName == "Noise_XXhfs_25519+MLKEM768_ChaChaPoly_SHA256"
 
   test "NoiseHFS is redacted via `$`, Chronicles and Json.encode":
-    let noiseHFS = NoiseHFS.new(rng(), PrivateKey.random(ECDSA, rng()).get())
+    let noiseHFS = NoiseHFS.new(rng(), PrivateKey.random())
     check:
       $noiseHFS == Redacted
       Json.encode(noiseHFS) == jsonMarker
@@ -345,8 +345,8 @@ suite "NoiseHFS":
     # that is what catches the two transport cipher states being swapped.
     let
       server = @[ma]
-      serverPrivKey = PrivateKey.random(ECDSA, rng()).get()
-      serverInfo = PeerInfo.new(serverPrivKey, server)
+      serverPrivKey = PrivateKey.random()
+      serverInfo = PeerInfo.newUnsignedPeerInfo(serverPrivKey).get()
       serverNoise = NoiseHFS.new(rng(), serverPrivKey)
 
     let transport1: TcpTransport = TcpTransport.new(upgrade = Upgrade())
@@ -367,7 +367,7 @@ suite "NoiseHFS":
     let
       acceptFut = acceptHandler()
       transport2: TcpTransport = TcpTransport.new(upgrade = Upgrade())
-      clientPrivKey = PrivateKey.random(ECDSA, rng()).get()
+      clientPrivKey = PrivateKey.random()
       clientNoise = NoiseHFS.new(rng(), clientPrivKey)
       conn = await transport2.dial(transport1.addrs[0])
 
@@ -389,7 +389,7 @@ suite "NoiseHFS":
   asyncTest "e2e: rejects a peer id mismatch and restores the connection timeout":
     let
       server = @[ma]
-      serverPrivKey = PrivateKey.random(ECDSA, rng()).get()
+      serverPrivKey = PrivateKey.random()
       serverNoise = NoiseHFS.new(rng(), serverPrivKey)
 
     let transport1: TcpTransport = TcpTransport.new(upgrade = Upgrade())
@@ -408,9 +408,9 @@ suite "NoiseHFS":
     let
       handlerWait = acceptHandler()
       transport2: TcpTransport = TcpTransport.new(upgrade = Upgrade())
-      clientPrivKey = PrivateKey.random(ECDSA, rng()).get()
+      clientPrivKey = PrivateKey.random()
       clientNoise = NoiseHFS.new(rng(), clientPrivKey)
-      wrongPeer = PeerInfo.new(PrivateKey.random(ECDSA, rng()).get(), server)
+      wrongPeer = PeerInfo.newUnsignedPeerInfo(PrivateKey.random()).get()
       conn = await transport2.dial(transport1.addrs[0])
       timeoutBefore = conn.timeout
 
@@ -508,7 +508,7 @@ suite "NoiseHFS":
 
   asyncTest "e2e: cancelling a handshake midway restores the connection timeout":
     let
-      clientNoise = NoiseHFS.new(rng(), PrivateKey.random(ECDSA, rng()).get())
+      clientNoise = NoiseHFS.new(rng(), PrivateKey.random())
       transport1: TcpTransport = TcpTransport.new(upgrade = Upgrade())
       transport2: TcpTransport = TcpTransport.new(upgrade = Upgrade())
       gotMessageA = newFuture[void]()
