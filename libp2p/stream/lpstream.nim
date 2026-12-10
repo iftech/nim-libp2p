@@ -179,7 +179,7 @@ method readLine*(
     s: LPStream, limit = 0, sep = "\r\n"
 ): Future[string] {.base, async: (raises: [CancelledError, LPStreamError]).} =
   ## Reads up to `limit` bytes are read, or a `sep` is found
-  # TODO replace with something that exploits buffering better
+  # TODO:3660 replace with something that exploits buffering better
   var lim = if limit <= 0: -1 else: limit
   var state = 0
   var line: string
