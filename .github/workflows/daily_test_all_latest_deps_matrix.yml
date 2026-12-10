@@ -77,7 +77,7 @@ jobs:
           submodules: true
 
       - name: Setup Nim
-        uses: iftech/action-install-nim@main
+        uses: iftech/action-install-nim@v0.1
         with:
           os: ${{ matrix.config.os }}
           shell: ${{ matrix.config.shell }}
