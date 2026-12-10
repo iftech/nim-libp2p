@@ -83,8 +83,8 @@ suite "GossipSub Component - Topic streams lifecycle":
     # without this header, an accepted stream would also end at the header timeout
     await stream.writeLp(TopicRPCHeader(topic: topic).encode())
     var data: byte
-    # nodes[0] never writes on this stream, so reading 0 bytes means it ended its side
-    check (await stream.readOnce(addr data, 1)) == 0
+    expect LPStreamResetError:
+      discard await stream.readOnce(addr data, 1)
 
   asyncTest "peer that closes a topic stream the node opened gets the next message on a new stream":
     let nodes = generateNodes(

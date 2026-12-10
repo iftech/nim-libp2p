@@ -345,9 +345,9 @@ suite "GossipSub Component - Topic streams violations and penalties":
     # nodes[0] drops the frame before it reads the end of the stream and ends its side
     await graylistedStream.closeWrite()
     var data: byte
-    check:
-      (await graylistedStream.readOnce(addr data, 1)) == 0
-      currentGraylistedRpcs() == ignored + 1
+    expect LPStreamResetError:
+      discard await graylistedStream.readOnce(addr data, 1)
+    check currentGraylistedRpcs() == ignored + 1
 
     nodes[0].parameters.graylistThreshold = originalGraylistThreshold
     const secondMsg = "second"
@@ -384,11 +384,10 @@ suite "GossipSub Component - Topic streams violations and penalties":
       for data in writes:
         await stream.writeLp(data)
       var data: byte
-      check:
-        # nodes[0] ends the stream right after it penalizes nodes[1]
-        (await stream.readOnce(addr data, 1)) == 0
-        # TODO: iftech/nim-libp2p#3307
-        peer.behaviourPenalty == 0.1
+      expect LPStreamResetError:
+        discard await stream.readOnce(addr data, 1)
+      # TODO: iftech/nim-libp2p#3307
+      check peer.behaviourPenalty == 0.1
 
     for writes in [
       # header over maxMessageSize
@@ -436,9 +435,9 @@ suite "GossipSub Component - Topic streams violations and penalties":
       # nodes[0] charges the frame before it reads the end of the stream and ends its side
       await stream.closeWrite()
       var data: byte
-      check:
-        (await stream.readOnce(addr data, 1)) == 0
-        bucket.getAvailableCapacity() == budget - charged
+      expect LPStreamResetError:
+        discard await stream.readOnce(addr data, 1)
+      check bucket.getAvailableCapacity() == budget - charged
 
     for (graylistThreshold, charged) in [
       # below nodes[1]'s score of 0: everything except the payload
