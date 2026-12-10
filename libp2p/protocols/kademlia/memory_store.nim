@@ -49,7 +49,8 @@ type
     providers: Providers
     provided: ProvidedKeys
 
-func new*(T: typedesc[MemoryKadStore], limits = KadStoreLimits.new()): T =
+func new*[T: MemoryKadStore](_: typedesc[T], limits = KadStoreLimits.new()): T =
+  ## An empty store that enforces ``limits``.
   T(
     values: Values(cap: limits.maxValues),
     providers:

@@ -25,7 +25,8 @@ type
     provider: Peer
     cause: string
 
-func recordKey(b: byte): RecordKey =
+func recordKey*(b: byte): RecordKey =
+  ## A one-byte record key.
   RecordKey.init(Key.fromBytes(@[b])).get()
 
 proc providedKey*(b: byte): ProvidedKey =
@@ -34,7 +35,8 @@ proc providedKey*(b: byte): ProvidedKey =
     Cid.init(CIDv1, multiCodec("raw"), MultiHash.digest("sha2-256", [b]).get()).get()
   ProvidedKey.init(cid).tryGet()
 
-proc storedValue(b: byte, expiresAt = Later): StoredValue =
+proc storedValue*(b: byte, expiresAt = Later): StoredValue =
+  ## A value whose key and bytes are ``b``.
   StoredValue(
     key: recordKey(b),
     record: EntryRecord(value: Value.init([b]), time: Timestamp.now()),
