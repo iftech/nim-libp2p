@@ -39,7 +39,7 @@ suite "Service Discovery - XPR key binding":
     startAndDeferStop(discos)
     await connectStar(discos)
 
-    let servedKey = discos[2].switch.peerInfo.peerId
+    let servedKey = discos[2].switch.peerId
     check discos[2].seedLocalValue(servedKey, foreignXpr())
 
     check (await discos[1].lookupRandom()).len == 0
@@ -75,7 +75,7 @@ suite "Service Discovery Component - Find Random":
     let records = await discos[1].lookupRandom()
 
     check records.len == 4
-    let peerIds = discos.mapIt(it.switch.peerInfo.peerId)
+    let peerIds = discos.mapIt(it.switch.peerId)
     for record in records:
       check record.peerId in peerIds
 

@@ -147,8 +147,8 @@ suite "AutonatV2 Service":
     checkUntilTimeout:
       service.networkReachability == NotReachable
       switch.addressManager.confirmedAddrs().len == 0
-      publicAddr notin switch.peerInfo.addrs
-      switch.peerInfo.addrs.len > 0
+      publicAddr notin switch.peerAddrs
+      switch.peerAddrs.len > 0
 
   asyncTest "a configured quorum of one allows one server to mark addresses unreachable":
     let
@@ -169,7 +169,7 @@ suite "AutonatV2 Service":
 
     checkUntilTimeout:
       service.networkReachability == NotReachable
-      publicAddr notin switch.peerInfo.addrs
+      publicAddr notin switch.peerAddrs
 
   asyncTest "one negative server cannot withdraw a confirmed public address":
     let
@@ -186,7 +186,7 @@ suite "AutonatV2 Service":
 
     checkUntilTimeout:
       publicAddr in switch.addressManager.confirmedAddrs()
-      publicAddr in switch.peerInfo.addrs
+      publicAddr in switch.peerAddrs
 
     let previousDials = client.dials
     client.response = mockResponse(NotReachable)
@@ -197,7 +197,7 @@ suite "AutonatV2 Service":
     check:
       service.networkReachability == Reachable
       publicAddr in switch.addressManager.confirmedAddrs()
-      publicAddr in switch.peerInfo.addrs
+      publicAddr in switch.peerAddrs
 
   asyncTest "an unknown verdict changes nothing and notifies nobody":
     let

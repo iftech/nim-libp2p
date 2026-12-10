@@ -65,7 +65,7 @@ suite "Connection Manager Watermark/Scoring Component":
     checkUntilTimeout:
       node.peerCount == lowWater
 
-    check not node.isConnected(peers[0].peerInfo.peerId)
+    check not node.isConnected(peers[0].peerId)
 
   asyncTest "grace period exempts newly connected peers":
     const
@@ -112,9 +112,9 @@ suite "Connection Manager Watermark/Scoring Component":
       node.peerCount == 2
 
     check:
-      not node.isConnected(peers[0].peerInfo.peerId)
-      node.isConnected(peers[1].peerInfo.peerId)
-      node.isConnected(peers[2].peerInfo.peerId)
+      not node.isConnected(peers[0].peerId)
+      node.isConnected(peers[1].peerId)
+      node.isConnected(peers[2].peerId)
 
   asyncTest "silence period throttles back-to-back trims":
     # the first trim settles the node at lowWater and starts the silence period.
@@ -163,7 +163,7 @@ suite "Connection Manager Watermark/Scoring Component":
       await connect(peer, node)
 
     # protect peers[0] before the trim-triggering dial
-    node.connManager.protect(peers[0].peerInfo.peerId, "keep")
+    node.connManager.protect(peers[0].peerId, "keep")
 
     await connect(peers[^1], node)
 
@@ -172,7 +172,7 @@ suite "Connection Manager Watermark/Scoring Component":
       node.peerCount == lowWater
 
     check:
-      node.isConnected(peers[0].peerInfo.peerId)
+      node.isConnected(peers[0].peerId)
 
   asyncTest "higher-scored peer survives trim":
     # peers[0] is the oldest peer, the first to be trimmed.
@@ -188,7 +188,7 @@ suite "Connection Manager Watermark/Scoring Component":
 
     await connect(peers[0], node)
     # give peers[0] a high static score before the trim-triggering dial
-    node.connManager.tagPeer(peers[0].peerInfo.peerId, "important", 500)
+    node.connManager.tagPeer(peers[0].peerId, "important", 500)
     for peer in peers[1 .. ^1]:
       await connect(peer, node)
 
@@ -196,7 +196,7 @@ suite "Connection Manager Watermark/Scoring Component":
     checkUntilTimeout:
       node.peerCount == lowWater
 
-    check node.isConnected(peers[0].peerInfo.peerId)
+    check node.isConnected(peers[0].peerId)
 
   asyncTest "outbound peer survives trim over inbound peers":
     # peers[0] is the oldest peer, the first to be trimmed.
@@ -220,7 +220,7 @@ suite "Connection Manager Watermark/Scoring Component":
     checkUntilTimeout:
       node.peerCount == lowWater
 
-    check node.isConnected(peers[0].peerInfo.peerId)
+    check node.isConnected(peers[0].peerId)
 
   asyncTest "unprotect re-exposes a peer to trimming":
     # peers[0] is the oldest peer, the first to be trimmed.
@@ -240,17 +240,17 @@ suite "Connection Manager Watermark/Scoring Component":
       await connect(peer, node)
 
     # protect peers[0] before the trim-triggering dial
-    node.connManager.protect(peers[0].peerInfo.peerId, "keep")
+    node.connManager.protect(peers[0].peerId, "keep")
 
     await connect(peers[highWater], node)
 
     # the first trim settles at lowWater with protected peers[0] still connected
     checkUntilTimeout:
       node.peerCount == lowWater
-    check node.isConnected(peers[0].peerInfo.peerId)
+    check node.isConnected(peers[0].peerId)
 
     # remove the protection, then drive a second trim with the remaining peers
-    check node.connManager.unprotect(peers[0].peerInfo.peerId, "keep") == false
+    check node.connManager.unprotect(peers[0].peerId, "keep") == false
     for peer in peers[highWater + 1 ..< peers.len]:
       await connect(peer, node)
 
@@ -258,7 +258,7 @@ suite "Connection Manager Watermark/Scoring Component":
     checkUntilTimeout:
       node.peerCount == lowWater
 
-    check not node.isConnected(peers[0].peerInfo.peerId)
+    check not node.isConnected(peers[0].peerId)
 
   asyncTest "multi-tag protection holds until all tags are removed":
     # peers[0] is the oldest peer, the first to be trimmed.
@@ -278,7 +278,7 @@ suite "Connection Manager Watermark/Scoring Component":
     for peer in peers[0 ..< highWater]:
       await connect(peer, node)
 
-    let protectedId = peers[0].peerInfo.peerId
+    let protectedId = peers[0].peerId
     node.connManager.protect(protectedId, tagA)
     node.connManager.protect(protectedId, tagB)
 
@@ -326,7 +326,7 @@ suite "Connection Manager Watermark/Scoring Component":
       await connect(peer, node)
 
     # the tag value decays by 20 every 100ms
-    let taggedId = peers[0].peerInfo.peerId
+    let taggedId = peers[0].peerId
     node.connManager.tagPeerDecaying(taggedId, "boost", 100, 100.millis, decayFixed(20))
 
     await connect(peers[highWater], node)
@@ -366,7 +366,7 @@ suite "Connection Manager Watermark/Scoring Component":
     # protect before connecting so the trigger-dial peers are already exempt when the trim runs
     let protectedPeers = peers[2 .. ^1]
     for peer in protectedPeers:
-      node.connManager.protect(peer.peerInfo.peerId, "keep")
+      node.connManager.protect(peer.peerId, "keep")
 
     for peer in peers:
       await connect(peer, node)
@@ -418,7 +418,7 @@ suite "Connection Manager Watermark/Scoring Component":
 
     # protect every peer so the trim has no candidates to prune
     for peer in peers:
-      node.connManager.protect(peer.peerInfo.peerId, "keep")
+      node.connManager.protect(peer.peerId, "keep")
     for peer in peers:
       await connect(peer, node)
 
@@ -459,7 +459,7 @@ suite "Connection Manager Watermark/Scoring Component":
       node.connManager.availableSlots(Direction.In) == 0
 
     await sleepAsync(gracePeriod + 200.millis)
-    let rejectedDial = peers[^1].connect(node.peerInfo.peerId, node.peerInfo.addrs)
+    let rejectedDial = peers[^1].connect(node.peerId, node.peerAddrs)
     defer:
       await rejectedDial.cancelAndWait()
 
@@ -481,7 +481,7 @@ suite "Connection Manager Watermark/Scoring Component":
     # protect peers[0] so it is the only peer the trim is allowed to keep
     await connect(peers[0], node)
     await connect(peers[1], node)
-    node.connManager.protect(peers[0].peerInfo.peerId, "keep")
+    node.connManager.protect(peers[0].peerId, "keep")
 
     # peers[2] triggers the trim, but reaching lowWater forces it to drop both unprotected peers
     # that includes peers[2]'s own just-stored connection
@@ -498,7 +498,7 @@ suite "Connection Manager Watermark/Scoring Component":
       GossipSub.init(switch = node, rng = rng(), parameters = GossipSubParams.init())
     node.mount(gossip)
     let peers = newSwitches(highWater + 1)
-    let prunedId = peers[2].peerInfo.peerId
+    let prunedId = peers[2].peerId
     let all = @[node] & peers
 
     startAndDeferStop(all)
@@ -524,7 +524,7 @@ suite "Connection Manager Watermark/Scoring Component":
     # protect peers[0] so it is the only peer the trim is allowed to keep
     await connect(peers[0], node)
     await connect(peers[1], node)
-    node.connManager.protect(peers[0].peerInfo.peerId, "keep")
+    node.connManager.protect(peers[0].peerId, "keep")
 
     # the prune can land before the dialer finishes identify
     try:
@@ -546,7 +546,7 @@ suite "Connection Manager Watermark/Scoring Component":
 
     await connect(node, peer)
 
-    let peerId = peer.peerInfo.peerId
+    let peerId = peer.peerId
     const value = 500
     node.connManager.tagPeer(peerId, "important", value)
     node.connManager.protect(peerId, "keep")

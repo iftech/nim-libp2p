@@ -22,9 +22,8 @@ suite "System resolver switch integration":
       await resolver.stop()
     await destination.start()
     await source.start()
-    let address =
-      ma("/dns4/localhost") & destination.peerInfo.addrs[0][1 ..^ 1].tryGet()
-    await source.connect(destination.peerInfo.peerId, @[address])
-    check source.isConnected(destination.peerInfo.peerId)
+    let address = ma("/dns4/localhost") & destination.peerAddrs[0][1 ..^ 1].tryGet()
+    await source.connect(destination.peerId, @[address])
+    check source.isConnected(destination.peerId)
     await source.stop()
     check (await resolver.resolveIp("localhost", 4001.Port)).len > 0

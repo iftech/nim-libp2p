@@ -119,7 +119,7 @@ suite "PubSub shutdown":
     let connecting = client.connect(server)
     await registered.wait()
     await connecting
-    let peer = gossip.getOrCreatePeer(client.peerInfo.peerId, @[GossipSubCodec_12])
+    let peer = gossip.getOrCreatePeer(client.peerId, @[GossipSubCodec_12])
     peer.connect()
     checkUntilTimeout:
       peer.connected
@@ -133,7 +133,7 @@ suite "PubSub shutdown":
     let latePeer = PeerId.random()
     gossip.subscribePeer(latePeer)
     check latePeer notin gossip.peers
-    let directDial = gossip.addDirectPeer(latePeer, client.peerInfo.addrs)
+    let directDial = gossip.addDirectPeer(latePeer, client.peerAddrs)
     check directDial.completed
     await noCancel directDial.cancelAndWait()
 

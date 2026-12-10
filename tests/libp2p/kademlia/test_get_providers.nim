@@ -322,14 +322,13 @@ suite "KadDHT - Get Providers":
     let key = @[1.byte, 2, 3, 4, 5]
 
     # Directly call dispatchGetProviders to capture the raw response
-    let response =
-      await kads[1].dispatchGetProviders(kads[0].switch.peerInfo.peerId, key)
+    let response = await kads[1].dispatchGetProviders(kads[0].switch.peerId, key)
 
     let
       hasher = kads[0].rtable.config.hasher
       expected = kads[0]
         .getPeersFromRoutingTable()
-        .filterIt(it != kads[1].switch.peerInfo.peerId)
+        .filterIt(it != kads[1].switch.peerId)
         .sortPeers(key, hasher)[0 ..< k]
 
     # kads[0] knows more than k peers but should only return the k closest ones
@@ -370,14 +369,13 @@ suite "KadDHT - Get Providers":
     startAndDeferStop(@[a, b, c])
 
     let
-      bId = b.switch.peerInfo.peerId
-      bListenAddrs = b.switch.peerInfo.addrs
+      bId = b.switch.peerId
+      bListenAddrs = b.switch.peerAddrs
       providerKey = @[1.byte, 2, 3, 4, 5]
 
     await b.switch.connect(a.switch)
-    discard (await b.dispatchFindNode(a.switch.peerInfo.peerId, bId.toKey())).expect(
-      "FIND_NODE reply"
-    )
+    discard
+      (await b.dispatchFindNode(a.switch.peerId, bId.toKey())).expect("FIND_NODE reply")
     check a.switch.peerStore[AddressBook][bId].allIt(it in bListenAddrs)
 
     discard (await sendAddProviderAndGetStatus(b, a, providerKey)).expect(
@@ -387,8 +385,7 @@ suite "KadDHT - Get Providers":
       bListenAddrs.allIt(it in a.switch.peerStore[AddressBook][bId])
 
     await c.switch.connect(a.switch)
-    let reply =
-      (await c.dispatchGetProviders(a.switch.peerInfo.peerId, providerKey)).value()
+    let reply = (await c.dispatchGetProviders(a.switch.peerId, providerKey)).value()
     let bProvider = reply.providerPeers.filterIt(it.id == bId.getBytes())
     let bCloser = reply.closerPeers.filterIt(it.id == bId.getBytes())
     check:

@@ -37,8 +37,8 @@ suite "GossipSub Component - Topic streams":
     await connect(nodes[0], nodes[1])
     waitSubscribeStar(nodes, topic)
     checkUntilTimeout:
-      nodes[0].extensionsState.peerHasTopicStreams(nodes[1].switch.peerInfo.peerId) and
-        nodes[1].extensionsState.peerHasTopicStreams(nodes[0].switch.peerInfo.peerId)
+      nodes[0].extensionsState.peerHasTopicStreams(nodes[1].switch.peerId) and
+        nodes[1].extensionsState.peerHasTopicStreams(nodes[0].switch.peerId)
 
     discard await nodes[0].publish(topic, "first")
     discard await nodes[1].publish(topic, "second")
@@ -83,20 +83,19 @@ suite "GossipSub Component - Topic streams":
     for i in 0 .. streamLimit:
       waitSubscribeStar(nodes, "topic-" & $i)
     checkUntilTimeout:
-      nodes[0].extensionsState.peerHasTopicStreams(nodes[1].switch.peerInfo.peerId) and
-        nodes[1].extensionsState.peerHasTopicStreams(nodes[0].switch.peerInfo.peerId)
+      nodes[0].extensionsState.peerHasTopicStreams(nodes[1].switch.peerId) and
+        nodes[1].extensionsState.peerHasTopicStreams(nodes[0].switch.peerId)
 
     for i in 0 ..< streamLimit:
       discard await nodes[1].publish("topic-" & $i, "incoming")
     checkUntilTimeout:
       received[0] == streamLimit
-    check nodes[0].inboundTopicStreams(nodes[1].switch.peerInfo.peerId).len ==
-      streamLimit
+    check nodes[0].inboundTopicStreams(nodes[1].switch.peerId).len == streamLimit
 
     discard await nodes[0].publish("topic-" & $streamLimit, "outgoing")
     checkUntilTimeout:
       received[1] == 1
-    check nodes[1].inboundTopicStreams(nodes[0].switch.peerInfo.peerId).len == 1
+    check nodes[1].inboundTopicStreams(nodes[0].switch.peerId).len == 1
 
   asyncTest "forwarded message travels on topic streams":
     let nodes = generateNodes(
@@ -116,12 +115,12 @@ suite "GossipSub Component - Topic streams":
     await connectChain(nodes)
     waitSubscribeChain(nodes, topic)
     checkUntilTimeout:
-      nodes[0].mesh.hasPeerId(topic, nodes[1].switch.peerInfo.peerId)
-      nodes[1].mesh.hasPeerId(topic, nodes[2].switch.peerInfo.peerId)
+      nodes[0].mesh.hasPeerId(topic, nodes[1].switch.peerId)
+      nodes[1].mesh.hasPeerId(topic, nodes[2].switch.peerId)
 
     discard await nodes[0].publish(topic, "forwarded")
     await received
-    check nodes[2].inboundTopicStreams(nodes[1].switch.peerInfo.peerId).len == 1
+    check nodes[2].inboundTopicStreams(nodes[1].switch.peerId).len == 1
 
   asyncTest "publish counts a topic stream peer that never receives a message with empty data":
     let nodes = generateNodes(
@@ -181,7 +180,7 @@ suite "GossipSub Component - Topic streams":
     waitSubscribe(nodes[0], nodes[1], topic)
 
     checkUntilTimeout:
-      nodes[0].extensionsState.peerHasTopicStreams(nodes[1].switch.peerInfo.peerId)
+      nodes[0].extensionsState.peerHasTopicStreams(nodes[1].switch.peerId)
     customStream = await nodes[0].switch.dial(nodes[1].switch, TopicStreamsCodec)
 
     const msg = "data"
@@ -220,8 +219,8 @@ suite "GossipSub Component - Topic streams":
         nodes[1].gossipsub.getOrDefault(topic).len == 1 and
         nodes[2].gossipsub.getOrDefault(topic).len == 1
 
-    let modern = nodes[0].peers.getOrDefault(nodes[1].switch.peerInfo.peerId)
-    let legacy = nodes[0].peers.getOrDefault(nodes[2].switch.peerInfo.peerId)
+    let modern = nodes[0].peers.getOrDefault(nodes[1].switch.peerId)
+    let legacy = nodes[0].peers.getOrDefault(nodes[2].switch.peerId)
     check modern.extensionsState.peerHasTopicStreams(modern.peerId)
     check not legacy.extensionsState.peerHasTopicStreams(legacy.peerId)
 
@@ -229,11 +228,11 @@ suite "GossipSub Component - Topic streams":
     checkUntilTimeout:
       received[1] == 1 and received[2] == 1
 
-    await nodes[0].switch.disconnect(nodes[1].switch.peerInfo.peerId)
-    await nodes[1].switch.disconnect(nodes[0].switch.peerInfo.peerId)
+    await nodes[0].switch.disconnect(nodes[1].switch.peerId)
+    await nodes[1].switch.disconnect(nodes[0].switch.peerId)
     checkUntilTimeout:
-      not nodes[0].peers.hasKey(nodes[1].switch.peerInfo.peerId) and
-        not nodes[1].peers.hasKey(nodes[0].switch.peerInfo.peerId)
+      not nodes[0].peers.hasKey(nodes[1].switch.peerId) and
+        not nodes[1].peers.hasKey(nodes[0].switch.peerId)
 
     await connect(nodes[0], nodes[1])
     checkUntilTimeout:
@@ -290,7 +289,7 @@ suite "GossipSub Component - Topic streams":
     check:
       incoming[0].topicID == topic
       incoming[0].partialMessage.isNone
-      nodes[0].inboundTopicStreams(nodes[1].switch.peerInfo.peerId).len == 1
+      nodes[0].inboundTopicStreams(nodes[1].switch.peerId).len == 1
 
     let response =
       MyPartialMessage(groupId: request.groupId, data: {1: "one".toBytes}.toTable)
@@ -300,7 +299,7 @@ suite "GossipSub Component - Topic streams":
       incoming.anyIt(it.partialMessage.isSome)
     check:
       incoming[^1].partialMessage == "one".toBytes
-      nodes[1].inboundTopicStreams(nodes[0].switch.peerInfo.peerId).len == 1
+      nodes[1].inboundTopicStreams(nodes[0].switch.peerId).len == 1
 
   asyncTest "mixed RPC keeps subscription control separate from application response":
     let nodes = generateNodes(
@@ -320,9 +319,9 @@ suite "GossipSub Component - Topic streams":
     await connect(nodes[0], nodes[1])
     waitSubscribeStar(nodes, topic)
 
-    var msg = Message.init(nodes[0].switch.peerInfo.peerId, "reply", topic, 10'u64)
+    var msg = Message.init(nodes[0].switch.peerId, "reply", topic, 10'u64)
     check msg.signMessage(nodes[0].localPeerInfo.privateKey).isOk
-    let peer = nodes[0].peers.getOrDefault(nodes[1].switch.peerInfo.peerId)
+    let peer = nodes[0].peers.getOrDefault(nodes[1].switch.peerId)
     const additionalTopic = "additional"
     nodes[0].sendResponse(
       peer,

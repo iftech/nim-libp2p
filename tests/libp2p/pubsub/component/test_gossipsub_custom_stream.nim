@@ -102,7 +102,7 @@ suite "GossipSub Component - Custom Stream Support":
       await connectStar(nodes)
       waitSubscribe(nodes[0], nodes[1], topic)
       checkUntilTimeout:
-        nodes[0].extensionsState.peerHasTopicStreams(nodes[1].switch.peerInfo.peerId)
+        nodes[0].extensionsState.peerHasTopicStreams(nodes[1].switch.peerId)
 
       check (await nodes[0].publish(topic, "direct")) == 1
       check (await received.popFirst()) == "direct"
@@ -121,7 +121,7 @@ suite "GossipSub Component - Custom Stream Support":
       check:
         opened == 1
         requestedCodec == TopicStreamsCodec
-        nodes[0].extensionsState.peerHasTopicStreams(nodes[1].switch.peerInfo.peerId)
+        nodes[0].extensionsState.peerHasTopicStreams(nodes[1].switch.peerId)
 
   asyncTest "custom broadcast response recovers after nil stream creation":
     let nodes = generateNodes(
@@ -150,9 +150,9 @@ suite "GossipSub Component - Custom Stream Support":
     await connectStar(nodes)
     waitSubscribe(nodes[0], nodes[1], topic)
     checkUntilTimeout:
-      nodes[0].extensionsState.peerHasTopicStreams(nodes[1].switch.peerInfo.peerId)
-    let peer = nodes[0].peers.getOrDefault(nodes[1].switch.peerInfo.peerId)
-    var message = Message.init(nodes[0].switch.peerInfo.peerId, "reply", topic, 10'u64)
+      nodes[0].extensionsState.peerHasTopicStreams(nodes[1].switch.peerId)
+    let peer = nodes[0].peers.getOrDefault(nodes[1].switch.peerId)
+    var message = Message.init(nodes[0].switch.peerId, "reply", topic, 10'u64)
     check message.signMessage(nodes[0].localPeerInfo.privateKey).isOk
     let rpc = RPCMsg(messages: @[message])
     nodes[0].broadcastResponse(

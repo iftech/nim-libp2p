@@ -54,11 +54,11 @@ suite "WildcardAddressResolverService":
       @[ma("/ip4/127.0.0.1/tcp/0/"), ma("/ip4/0.0.0.0/tcp/0/"), ma("/ip6/::/tcp/0/")]
     )
     await startResolverSwitch(switch, svc)
-    let tcpIp4Locahost = switch.peerInfo.addrs[0][multiCodec("tcp")].get
-    let tcpIp4Wildcard = switch.peerInfo.addrs[1][multiCodec("tcp")].get
-    let tcpIp6 = switch.peerInfo.addrs[3][multiCodec("tcp")].get # tcp port for ip6
+    let tcpIp4Locahost = switch.peerAddrs[0][multiCodec("tcp")].get
+    let tcpIp4Wildcard = switch.peerAddrs[1][multiCodec("tcp")].get
+    let tcpIp6 = switch.peerAddrs[3][multiCodec("tcp")].get # tcp port for ip6
 
-    check switch.peerInfo.addrs ==
+    check switch.peerAddrs ==
       @[
         ma("/ip4/127.0.0.1" & $tcpIp4Locahost),
         ma("/ip4/127.0.0.1" & $tcpIp4Wildcard),
@@ -70,7 +70,7 @@ suite "WildcardAddressResolverService":
         ma("/ip4/192.168.1.22" & $tcpIp6),
       ]
     await stopResolverSwitch(switch, svc)
-    check switch.peerInfo.addrs ==
+    check switch.peerAddrs ==
       @[
         ma("/ip4/127.0.0.1" & $tcpIp4Locahost),
         ma("/ip4/0.0.0.0" & $tcpIp4Wildcard),

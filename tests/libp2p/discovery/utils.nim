@@ -81,7 +81,7 @@ proc createCorruptedSignedPeerRecord*(peerId: PeerId): SignedPeerRecord =
 proc sendRdvMessage*(
     node: RendezVous, target: RendezVous, buffer: seq[byte]
 ): Future[seq[byte]] {.async.} =
-  let conn = await node.switch.dial(target.switch.peerInfo.peerId, RendezVousCodec)
+  let conn = await node.switch.dial(target.switch.peerId, RendezVousCodec)
   defer:
     await conn.close()
 

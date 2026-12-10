@@ -113,7 +113,7 @@ suite "Discovery tracker":
     let serviceId = service.hashServiceId()
 
     check disco.registerInterest(service)
-    disco.tracker.recordProvider(serviceId, disco.switch.peerInfo.peerId, FromLookup)
+    disco.tracker.recordProvider(serviceId, disco.switch.peerId, FromLookup)
 
     check disco.tracker.discoveries(serviceId).len == 0
 

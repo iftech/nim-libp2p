@@ -181,7 +181,7 @@ suite "RendezVous":
     await connect(peerNodes[0], rendezvousNode)
 
     peerNodes[0].switch.localPeerInfo.setTestSignedPeerRecord(
-      createCorruptedSignedPeerRecord(peerNodes[0].switch.peerInfo.peerId)
+      createCorruptedSignedPeerRecord(peerNodes[0].switch.peerId)
     )
 
     const namespace = "foo"
@@ -494,7 +494,7 @@ suite "RendezVous":
       # The live entry at id 0 does not keep the expired id 1.
       rendezvousNode.registered.len == 1
       1 notin rendezvousNode.registered
-      rendezvousNode.countRegister(peerNodes[1].switch.peerInfo.peerId) == 0
+      rendezvousNode.countRegister(peerNodes[1].switch.peerId) == 0
       rendezvousNode.namespaces.len == 1
 
   asyncTest "Cookie offset is reset to end (returns empty) then new peers are discoverable":
@@ -510,9 +510,7 @@ suite "RendezVous":
     # Build and inject overflow cookie: offset past current high()+1
     let offset = rendezvousNode.registered.nextId() + 1000
     let cookie = buildProtobufCookie(offset, namespace)
-    peerNodes[0].injectCookieForPeer(
-      rendezvousNode.switch.peerInfo.peerId, namespace, cookie
-    )
+    peerNodes[0].injectCookieForPeer(rendezvousNode.switch.peerId, namespace, cookie)
 
     # First request should return empty due to clamping to high()+1
     check (
@@ -556,9 +554,7 @@ suite "RendezVous":
     # Build and inject underflow cookie: offset behind current low
     let offset = 0'u64
     let cookie = buildProtobufCookie(offset, namespace)
-    peerNodes[0].injectCookieForPeer(
-      rendezvousNode.switch.peerInfo.peerId, namespace, cookie
-    )
+    peerNodes[0].injectCookieForPeer(rendezvousNode.switch.peerId, namespace, cookie)
 
     check (
       await rendezvous.request(
@@ -578,9 +574,7 @@ suite "RendezVous":
     # Build and inject cookie with wrong namespace
     let offset = 10.uint64
     let cookie = buildProtobufCookie(offset, "other")
-    peerNodes[0].injectCookieForPeer(
-      rendezvousNode.switch.peerInfo.peerId, namespace, cookie
-    )
+    peerNodes[0].injectCookieForPeer(rendezvousNode.switch.peerId, namespace, cookie)
 
     check (
       await rendezvous.request(
@@ -784,7 +778,7 @@ suite "RendezVous":
     await peerNode.advertise("second")
     check:
       rendezvousNode.registered.len == 1
-      rendezvousNode.countRegister(peerNode.switch.peerInfo.peerId) == 1
+      rendezvousNode.countRegister(peerNode.switch.peerId) == 1
       "second" & rendezvousNode.salt in rendezvousNode.namespaces
 
   test "A config built with an object literal keeps the default namespace limit":
@@ -853,7 +847,7 @@ suite "RendezVous":
     await connect(peerNodes[0], rendezvousNode)
 
     const namespace = "foo"
-    let peerId = peerNodes[0].switch.peerInfo.peerId
+    let peerId = peerNodes[0].switch.peerId
 
     await peerNodes[0].advertise(namespace)
     await peerNodes[0].advertise(namespace)
@@ -900,7 +894,7 @@ suite "RendezVous":
 
     let
       peerRdv = peerNodes[0]
-      peerId = peerRdv.switch.peerInfo.peerId
+      peerId = peerRdv.switch.peerId
       signedPeerRecord = peerRdv.switch.peerInfo.signedPeerRecord.encode()
     await connect(peerRdv, rendezvousNode)
 
@@ -1070,7 +1064,7 @@ suite "RendezVous":
     await peerNode.switch.connect(rendezvousNode.switch)
 
     const namespace = "foo"
-    let custRecord = CustomPeerRecord.init(peerNode.switch.peerInfo.peerId, 1)
+    let custRecord = CustomPeerRecord.init(peerNode.switch.peerId, 1)
     await peerNode.advertise(namespace, custRecord)
     let peerRecords = await rendezvous.request[CustomPeerRecord](
       peerNode, Opt.some(namespace), Opt.none(int), Opt.none(seq[PeerId])

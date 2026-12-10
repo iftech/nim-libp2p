@@ -54,7 +54,7 @@ proc mdnsInteropTest*(
     address = ?MultiAddress.init("/ip4/0.0.0.0/tcp/0")
 
   proc onPeerFound(node: Switch, peer: MdnsPeer) {.async: (raises: [CancelledError]).} =
-    discovery.observe(node.peerInfo.peerId, peer.peerId)
+    discovery.observe(node.peerId, peer.peerId)
 
   let node =
     try:

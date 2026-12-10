@@ -33,12 +33,11 @@ proc stopAutorelaySwitch(switch: Switch, service: AutoRelayService) {.async.} =
 
 proc buildRelayMA(switchRelay: Switch, switchClient: Switch): seq[MultiAddress] =
   var addrs: seq[MultiAddress]
-  for i in 0 ..< switchRelay.peerInfo.addrs.len():
+  for i in 0 ..< switchRelay.peerAddrs.len():
     addrs.add(
       MultiAddress
         .init(
-          $switchRelay.peerInfo.addrs[i] & "/p2p/" & $switchRelay.peerInfo.peerId &
-            "/p2p-circuit"
+          $switchRelay.peerAddrs[i] & "/p2p/" & $switchRelay.peerId & "/p2p-circuit"
         )
         .get()
     )
@@ -95,7 +94,7 @@ suite "Autorelay":
     check:
       addresses == buildRelayMA(switchRelay, switchClient)
     for address in addresses:
-      check address in switchClient.peerInfo.addrs
+      check address in switchClient.peerAddrs
 
     await allFutures(stopAutorelaySwitch(switchClient, autorelay), switchRelay.stop())
 
@@ -118,31 +117,31 @@ suite "Autorelay":
       directPrivate = ma("/ip4/192.168.1.20/tcp/1")
 
     checkUntilTimeout:
-      relayMAs.allIt(it in switchClient.peerInfo.addrs)
+      relayMAs.allIt(it in switchClient.peerAddrs)
 
     manager.add(directIp6, AddrSource.Upnp)
     manager.update(directIp6, AddrState.Confirmed)
     await switchClient.refreshAddresses()
     for relayMA in relayMAs:
-      check relayMA in switchClient.peerInfo.addrs
+      check relayMA in switchClient.peerAddrs
 
     # a confirmed private address proves only LAN reachability: the relay stays
     manager.add(directPrivate, AddrSource.Upnp)
     manager.update(directPrivate, AddrState.Confirmed)
     await switchClient.refreshAddresses()
     for relayMA in relayMAs:
-      check relayMA in switchClient.peerInfo.addrs
+      check relayMA in switchClient.peerAddrs
 
     manager.add(directIp4, AddrSource.Upnp)
     manager.update(directIp4, AddrState.Confirmed)
     await switchClient.refreshAddresses()
     for relayMA in relayMAs:
-      check relayMA notin switchClient.peerInfo.addrs
+      check relayMA notin switchClient.peerAddrs
 
     manager.update(directIp4, AddrState.Unreachable)
     await switchClient.refreshAddresses()
     for relayMA in relayMAs:
-      check relayMA in switchClient.peerInfo.addrs
+      check relayMA in switchClient.peerAddrs
 
   asyncTest "an expired confirmed mapping restores the relay immediately":
     switchRelay = createSwitch(Relay.new())
@@ -170,16 +169,16 @@ suite "Autorelay":
     let relayMAs = buildRelayMA(switchRelay, switchClient)
 
     checkUntilTimeout:
-      relayMAs.allIt(it in switchClient.peerInfo.addrs)
+      relayMAs.allIt(it in switchClient.peerAddrs)
 
     manager.update(directAddr, AddrState.Confirmed)
     await switchClient.refreshAddresses()
-    check relayMAs.allIt(it notin switchClient.peerInfo.addrs)
+    check relayMAs.allIt(it notin switchClient.peerAddrs)
 
     # the candidate stays confirmed until this pass ends, so AutoRelay reads the pass
     mappingAvailable = false
     await switchClient.refreshAddresses()
-    check relayMAs.allIt(it in switchClient.peerInfo.addrs)
+    check relayMAs.allIt(it in switchClient.peerAddrs)
 
   asyncTest "stopping cancels an in-flight reservation":
     let
@@ -236,17 +235,17 @@ suite "Autorelay":
 
     let relayMAs = buildRelayMA(switchRelay, switchClient)
     checkUntilTimeout:
-      relayMAs.allIt(it in switchClient.peerInfo.addrs)
+      relayMAs.allIt(it in switchClient.peerAddrs)
 
     await autorelay.stop(switchClient)
     check:
-      relayMAs.allIt(it notin switchClient.peerInfo.addrs)
+      relayMAs.allIt(it notin switchClient.peerAddrs)
       autorelay.getAddresses().len == 0
 
     # the relay is gone, so this cycle reserves nothing of its own
     await switchRelay.stop()
     await autorelay.start(switchClient)
-    check relayMAs.allIt(it notin switchClient.peerInfo.addrs)
+    check relayMAs.allIt(it notin switchClient.peerAddrs)
 
     check autorelay.getAddresses().len == 0
 
@@ -265,7 +264,7 @@ suite "Autorelay":
     await switchRelay.stop()
     checkUntilTimeout:
       autorelay.getAddresses().len == 0
-      relayMAs.allIt(it notin switchClient.peerInfo.addrs)
+      relayMAs.allIt(it notin switchClient.peerAddrs)
 
   asyncTest "Three relays connections":
     type RelayReservationState = enum

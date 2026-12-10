@@ -88,13 +88,12 @@ proc hybridSwitch(hfsFirst = true): Switch =
 proc securedWith(dialer, listener: Switch): Future[ProtoCodec] {.async.} =
   ## Dials `listener` from `dialer`, exchanges one message, and returns the
   ## secure channel codec multistream-select settled on for the connection.
-  let conn =
-    await dialer.dial(listener.peerInfo.peerId, listener.peerInfo.addrs, TestCodec)
+  let conn = await dialer.dial(listener.peerId, listener.peerAddrs, TestCodec)
   await conn.writeLp("Hello!")
   check string.fromBytes(await conn.readLp(1024)) == "Hello!"
   await conn.close()
 
-  let muxer = dialer.connManager.getConnections()[listener.peerInfo.peerId][0]
+  let muxer = dialer.connManager.getConnections()[listener.peerId][0]
   SecureConn(muxer.connection).stream.protocol
 
 proc hsFrame(body: seq[byte]): seq[byte] =
@@ -603,8 +602,7 @@ suite "NoiseHFS":
     await dialer.start()
 
     expect DialFailedError:
-      discard
-        await dialer.dial(listener.peerInfo.peerId, listener.peerInfo.addrs, TestCodec)
+      discard await dialer.dial(listener.peerId, listener.peerAddrs, TestCodec)
 
     await allFuturesRaising(listener.stop(), dialer.stop())
 
@@ -619,8 +617,8 @@ suite "NoiseHFS":
     check (await dialer.securedWith(listener)) == NoiseHFSCodec
 
     let
-      initiatorMuxer = dialer.connManager.getConnections()[listener.peerInfo.peerId][0]
-      responderMuxer = listener.connManager.getConnections()[dialer.peerInfo.peerId][0]
+      initiatorMuxer = dialer.connManager.getConnections()[listener.peerId][0]
+      responderMuxer = listener.connManager.getConnections()[dialer.peerId][0]
     check SecureConn(initiatorMuxer.connection).earlyMuxer == MplexCodec
     check SecureConn(responderMuxer.connection).earlyMuxer == MplexCodec
 

@@ -454,7 +454,7 @@ suite "mDNS discovery":
       responses[0].answers.allIt(not it.cacheFlush)
       responses[0].additionals.allIt(not it.cacheFlush)
       service.peers(responses[0], PeerId.random()) ==
-        @[MdnsPeer(peerId: local.peerInfo.peerId, addrs: @[address])]
+        @[MdnsPeer(peerId: local.peerId, addrs: @[address])]
 
   asyncTest "multicast query responses are rate limited independently per interface":
     let
@@ -471,9 +471,7 @@ suite "mDNS discovery":
       try:
         let message = parseMessage(packet)
         if not context.isIpv6 and message.response and
-            service.peers(message, PeerId.random()).anyIt(
-              it.peerId == local.peerInfo.peerId
-            ):
+            service.peers(message, PeerId.random()).anyIt(it.peerId == local.peerId):
           responses.mgetOrPut(context.interfaceIndex, 0).inc
       except ValueError:
         raiseAssert "Unexpected error: " & getCurrentExceptionMsg()
@@ -553,7 +551,7 @@ suite "mDNS discovery":
     ) {.async: (raises: []).} =
       try:
         for peer in service.peers(parseMessage(packet), other):
-          if peer.peerId == node.peerInfo.peerId:
+          if peer.peerId == node.peerId:
             found.completeOnce(peer)
       except ValueError:
         raiseAssert "Unexpected error: " & getCurrentExceptionMsg()
@@ -810,12 +808,12 @@ suite "mDNS discovery":
       secondFound = newFuture[void]()
       firstService = MdnsService.new(
         proc(switch: Switch, peer: MdnsPeer) {.async: (raises: [CancelledError]).} =
-          if peer.peerId == second.peerInfo.peerId:
+          if peer.peerId == second.peerId:
             firstFound.completeOnce()
       )
       secondService = MdnsService.new(
         proc(switch: Switch, peer: MdnsPeer) {.async: (raises: [CancelledError]).} =
-          if peer.peerId == first.peerInfo.peerId:
+          if peer.peerId == first.peerId:
             secondFound.completeOnce()
       )
     defer:

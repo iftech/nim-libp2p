@@ -86,10 +86,10 @@ suite "KadDHT Ping":
 
     let stopped = makeStandardSwitch(TcpAutoAddress)
     await stopped.start()
-    let addrs = stopped.peerInfo.addrs
+    let addrs = stopped.peerAddrs
     await stopped.stop()
 
-    let res = await kads[0].ping(stopped.peerInfo.peerId, addrs)
+    let res = await kads[0].ping(stopped.peerId, addrs)
     # Windows retries a refused connect past the 1 s test timeout.
     check res.isOfError($refusedStage) or res.isOfError($dialStage)
 

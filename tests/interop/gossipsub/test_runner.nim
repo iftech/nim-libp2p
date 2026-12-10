@@ -18,7 +18,7 @@ import
 import ../../tools/[unittest, multiaddress]
 
 proc getAddr(node: GossipSub): MultiAddress =
-  node.switch.peerInfo.addrs[0]
+  node.switch.peerAddrs[0]
 
 suite "GossipSub Interop - Script runner - Component":
   asyncTest "script runs connect + subscribe + publish":
@@ -281,12 +281,10 @@ suite "GossipSub Interop - Script runner - Component":
       await receiver.stop()
       await sender.switch.stop()
 
-    await sender.switch.connect(
-      receiver.node.switch.peerInfo.peerId, @[receiver.node.getAddr()]
-    )
+    await sender.switch.connect(receiver.node.switch.peerId, @[receiver.node.getAddr()])
 
     checkUntilTimeout:
-      receiver.node.switch.peerInfo.peerId in sender.peers
+      receiver.node.switch.peerId in sender.peers
 
     const topic = "foobar"
     await receiver.executeInstruction(
@@ -297,7 +295,7 @@ suite "GossipSub Interop - Script runner - Component":
     data[0 ..< sizeof(uint64)] = toBytesBE(123'u64)
 
     let duplicateRpc = RPCMsg.withMessages(Message(topic: topic, data: data))
-    let peer = sender.peers[receiver.node.switch.peerInfo.peerId]
+    let peer = sender.peers[receiver.node.switch.peerId]
 
     sender.broadcast(@[peer], duplicateRpc, MessagePriority.High)
     sender.broadcast(@[peer], duplicateRpc, MessagePriority.High)

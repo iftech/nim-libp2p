@@ -191,7 +191,7 @@ suite "KadDHT dynamic mode":
 
     # The pusher tracks the peer only after the server identifies it.
     let identified = Future[void].Raising([CancelledError]).init("test_mode.identified")
-    let peerId = peer.switch.peerInfo.peerId
+    let peerId = peer.switch.peerId
     proc onIdentified(
         id: PeerId, event: PeerEvent
     ) {.async: (raises: [CancelledError]).} =
@@ -204,7 +204,7 @@ suite "KadDHT dynamic mode":
     await peer.switch.connect(server.switch)
     await identified
 
-    let serverId = server.switch.peerInfo.peerId
+    let serverId = server.switch.peerId
     template advertised(): bool =
       server.codec in peer.switch.peerStore[ProtoBook][serverId]
 

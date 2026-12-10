@@ -44,8 +44,8 @@ suite "GossipSub Component - Fanout Management":
 
     check:
       topic in nodes[0].gossipsub
-      nodes[0].fanout.hasPeerId(topic, nodes[1].switch.peerInfo.peerId)
-      not nodes[0].mesh.hasPeerId(topic, nodes[1].switch.peerInfo.peerId)
+      nodes[0].fanout.hasPeerId(topic, nodes[1].switch.peerId)
+      not nodes[0].mesh.hasPeerId(topic, nodes[1].switch.peerId)
 
     check observed == 2
 

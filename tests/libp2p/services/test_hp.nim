@@ -187,8 +187,8 @@ suite "Hole Punching":
       await hpservice.start(privatePeerSwitch)
 
     publicPeerSwitch.addressManager.setAnnouncedAddrs(
-      publicPeerSwitch.peerInfo.addrs &
-        @[ma("/dns4/localhost/") & publicPeerSwitch.peerInfo.addrs[0][1].tryGet()]
+      publicPeerSwitch.peerAddrs &
+        @[ma("/dns4/localhost/") & publicPeerSwitch.peerAddrs[0][1].tryGet()]
     )
     await publicPeerSwitch.refreshAddresses()
 
@@ -196,13 +196,13 @@ suite "Hole Punching":
     await privatePeerSwitch.connect(peerSwitch) # for autonat
 
     await publicPeerSwitch.connect(
-      privatePeerSwitch.peerInfo.peerId, (await privatePeerRelayAddr)
+      privatePeerSwitch.peerId, (await privatePeerRelayAddr)
     )
 
     checkUntilTimeoutCustom(10.seconds, 100.milliseconds):
-      privatePeerSwitch.connManager.connCount(publicPeerSwitch.peerInfo.peerId) == 1
+      privatePeerSwitch.connManager.connCount(publicPeerSwitch.peerId) == 1
       not isRelayed(
-        privatePeerSwitch.connManager.selectMuxer(publicPeerSwitch.peerInfo.peerId).connection
+        privatePeerSwitch.connManager.selectMuxer(publicPeerSwitch.peerId).connection
       )
 
     await allFuturesRaising(
@@ -248,8 +248,8 @@ suite "Hole Punching":
       peerSwitch.start(),
     )
     publicPeerSwitch.addressManager.setAnnouncedAddrs(
-      publicPeerSwitch.peerInfo.addrs &
-        @[ma("/dns4/localhost/") & publicPeerSwitch.peerInfo.addrs[0][1].tryGet()]
+      publicPeerSwitch.peerAddrs &
+        @[ma("/dns4/localhost/") & publicPeerSwitch.peerAddrs[0][1].tryGet()]
     )
     await publicPeerSwitch.refreshAddresses()
 
@@ -257,13 +257,13 @@ suite "Hole Punching":
     await privatePeerSwitch.connect(peerSwitch) # for autonat
 
     await publicPeerSwitch.connect(
-      privatePeerSwitch.peerInfo.peerId, (await privatePeerRelayAddr)
+      privatePeerSwitch.peerId, (await privatePeerRelayAddr)
     )
 
     checkUntilTimeoutCustom(10.seconds, 100.milliseconds):
-      privatePeerSwitch.connManager.connCount(publicPeerSwitch.peerInfo.peerId) == 1
+      privatePeerSwitch.connManager.connCount(publicPeerSwitch.peerId) == 1
       not isRelayed(
-        privatePeerSwitch.connManager.selectMuxer(publicPeerSwitch.peerInfo.peerId).connection
+        privatePeerSwitch.connManager.selectMuxer(publicPeerSwitch.peerId).connection
       )
 
     await allFuturesRaising(
@@ -340,7 +340,7 @@ suite "Hole Punching":
 
     privatePeerSwitch1.connectStub = initiatorConnectStub
     await privatePeerSwitch2.connect(
-      privatePeerSwitch1.peerInfo.peerId, (await privatePeerRelayAddr1)
+      privatePeerSwitch1.peerId, (await privatePeerRelayAddr1)
     )
     privatePeerSwitch2.connectStub = rcvConnectStub
 

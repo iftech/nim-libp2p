@@ -191,7 +191,7 @@ suite "Waggle switch integration":
     let received = await nodes[0].events.popFirst()
     check:
       received.kind == WaggleEventKind.Received
-      received.peerId == nodes[1].switch.peerInfo.peerId
+      received.peerId == nodes[1].switch.peerId
       received.topicId == topic
       received.message.objectId == objectId
       nodes[0].events.len == 0
@@ -246,7 +246,7 @@ suite "Waggle switch integration":
       let rejected = nodes[0].events.popFirstNoWait()
       check:
         rejected.kind == WaggleEventKind.InvalidData
-        rejected.peerId == nodes[1].switch.peerInfo.peerId
+        rejected.peerId == nodes[1].switch.peerId
         rejected.connectionId == received.connectionId
         rejected.topicId == topic
         rejected.message == ObjectPieces(objectId: objectId)
@@ -345,5 +345,5 @@ suite "Waggle switch integration":
     discard nodes[1].waggle.subscribe(topic).get()
     let refused = await nodes[0].waitForEvent(WaggleEventKind.InvalidData)
     check:
-      refused.peerId == nodes[1].switch.peerInfo.peerId
+      refused.peerId == nodes[1].switch.peerId
       refused.reason == "Waggle stream limit reached"

@@ -139,7 +139,7 @@ suite "Circuit Relay":
       Opt.some(RelayType.Stop),
       Opt.none(StatusV1),
       Opt.none(RelayPeer),
-      Opt.some(RelayPeer(peerId: dst.peerInfo.peerId, addrs: dst.peerInfo.addrs)),
+      Opt.some(RelayPeer(peerId: dst.peerId, addrs: dst.peerAddrs)),
     )
     await stream.writeLp(msg)
     rcv = Opt.some(RelayMessage.decode(await stream.readLp(1024)).get())
@@ -149,7 +149,7 @@ suite "Circuit Relay":
     msg = createMsg(
       Opt.some(RelayType.Stop),
       Opt.none(StatusV1),
-      Opt.some(RelayPeer(peerId: src.peerInfo.peerId, addrs: src.peerInfo.addrs)),
+      Opt.some(RelayPeer(peerId: src.peerId, addrs: src.peerAddrs)),
       Opt.none(RelayPeer),
     )
     await stream.writeLp(msg)
@@ -160,8 +160,8 @@ suite "Circuit Relay":
     msg = createMsg(
       Opt.some(RelayType.Stop),
       Opt.none(StatusV1),
-      Opt.some(RelayPeer(peerId: dst.peerInfo.peerId, addrs: dst.peerInfo.addrs)),
-      Opt.some(RelayPeer(peerId: src.peerInfo.peerId, addrs: src.peerInfo.addrs)),
+      Opt.some(RelayPeer(peerId: dst.peerId, addrs: dst.peerAddrs)),
+      Opt.some(RelayPeer(peerId: src.peerId, addrs: src.peerAddrs)),
     )
     await stream.writeLp(msg)
     rcv = Opt.some(RelayMessage.decode(await stream.readLp(1024)).get())
@@ -180,7 +180,7 @@ suite "Circuit Relay":
       Opt.some(RelayType.Hop),
       Opt.none(StatusV1),
       Opt.none(RelayPeer),
-      Opt.some(RelayPeer(peerId: dst.peerInfo.peerId, addrs: dst.peerInfo.addrs)),
+      Opt.some(RelayPeer(peerId: dst.peerId, addrs: dst.peerAddrs)),
     )
     await stream.writeLp(msg)
     rcv = Opt.some(RelayMessage.decode(await stream.readLp(1024)).get())
@@ -190,8 +190,8 @@ suite "Circuit Relay":
     msg = createMsg(
       Opt.some(RelayType.Hop),
       Opt.none(StatusV1),
-      Opt.some(RelayPeer(peerId: dst.peerInfo.peerId, addrs: dst.peerInfo.addrs)),
-      Opt.some(RelayPeer(peerId: dst.peerInfo.peerId, addrs: dst.peerInfo.addrs)),
+      Opt.some(RelayPeer(peerId: dst.peerId, addrs: dst.peerAddrs)),
+      Opt.some(RelayPeer(peerId: dst.peerId, addrs: dst.peerAddrs)),
     )
     await stream.writeLp(msg)
     rcv = Opt.some(RelayMessage.decode(await stream.readLp(1024)).get())
@@ -201,7 +201,7 @@ suite "Circuit Relay":
     msg = createMsg(
       Opt.some(RelayType.Hop),
       Opt.none(StatusV1),
-      Opt.some(RelayPeer(peerId: src.peerInfo.peerId, addrs: src.peerInfo.addrs)),
+      Opt.some(RelayPeer(peerId: src.peerId, addrs: src.peerAddrs)),
       Opt.none(RelayPeer),
     )
     await stream.writeLp(msg)
@@ -212,8 +212,8 @@ suite "Circuit Relay":
     msg = createMsg(
       Opt.some(RelayType.Hop),
       Opt.none(StatusV1),
-      Opt.some(RelayPeer(peerId: src.peerInfo.peerId, addrs: src.peerInfo.addrs)),
-      Opt.some(RelayPeer(peerId: srelay.peerInfo.peerId, addrs: srelay.peerInfo.addrs)),
+      Opt.some(RelayPeer(peerId: src.peerId, addrs: src.peerAddrs)),
+      Opt.some(RelayPeer(peerId: srelay.peerId, addrs: srelay.peerAddrs)),
     )
     await stream.writeLp(msg)
     rcv = Opt.some(RelayMessage.decode(await stream.readLp(1024)).get())
@@ -223,8 +223,8 @@ suite "Circuit Relay":
     msg = createMsg(
       Opt.some(RelayType.Hop),
       Opt.none(StatusV1),
-      Opt.some(RelayPeer(peerId: src.peerInfo.peerId, addrs: src.peerInfo.addrs)),
-      Opt.some(RelayPeer(peerId: srelay.peerInfo.peerId, addrs: srelay.peerInfo.addrs)),
+      Opt.some(RelayPeer(peerId: src.peerId, addrs: src.peerAddrs)),
+      Opt.some(RelayPeer(peerId: srelay.peerId, addrs: srelay.peerAddrs)),
     )
     await stream.writeLp(msg)
     rcv = Opt.some(RelayMessage.decode(await stream.readLp(1024)).get())
@@ -234,8 +234,8 @@ suite "Circuit Relay":
     msg = createMsg(
       Opt.some(RelayType.Hop),
       Opt.none(StatusV1),
-      Opt.some(RelayPeer(peerId: src.peerInfo.peerId, addrs: src.peerInfo.addrs)),
-      Opt.some(RelayPeer(peerId: dst.peerInfo.peerId, addrs: dst.peerInfo.addrs)),
+      Opt.some(RelayPeer(peerId: src.peerId, addrs: src.peerAddrs)),
+      Opt.some(RelayPeer(peerId: dst.peerId, addrs: dst.peerAddrs)),
     )
     await stream.writeLp(msg)
     rcv = Opt.some(RelayMessage.decode(await stream.readLp(1024)).get())
@@ -269,8 +269,8 @@ suite "Circuit Relay":
     msg = createMsg(
       Opt.some(RelayType.Hop),
       Opt.none(StatusV1),
-      Opt.some(RelayPeer(peerId: src.peerInfo.peerId, addrs: src.peerInfo.addrs)),
-      Opt.some(RelayPeer(peerId: dst2.peerInfo.peerId, addrs: dst2.peerInfo.addrs)),
+      Opt.some(RelayPeer(peerId: src.peerId, addrs: src.peerAddrs)),
+      Opt.some(RelayPeer(peerId: dst2.peerId, addrs: dst2.peerAddrs)),
     )
     await stream.writeLp(msg)
     rcv = Opt.some(RelayMessage.decode(await stream.readLp(1024)).get())
@@ -303,11 +303,11 @@ suite "Circuit Relay":
 
       for typ in [RelayType.CanHop, RelayType.Hop]:
         checkpoint "type = " & $typ
-        stream = await src.dial(hop.peerInfo.peerId, RelayV1Codec)
+        stream = await src.dial(hop.peerId, RelayV1Codec)
         msg = createMsg(
           msgType = typ,
-          src = RelayPeer(peerId: src.peerInfo.peerId, addrs: src.peerInfo.addrs),
-          dst = RelayPeer(peerId: dst.peerInfo.peerId, addrs: dst.peerInfo.addrs),
+          src = RelayPeer(peerId: src.peerId, addrs: src.peerAddrs),
+          dst = RelayPeer(peerId: dst.peerId, addrs: dst.peerAddrs),
         )
         await stream.writeLp(msg)
         rcv = Opt.some(RelayMessage.decode(await stream.readLp(1024)).get())
@@ -315,12 +315,11 @@ suite "Circuit Relay":
         await stream.close()
 
   asyncTest "Dial Peer":
-    let maStr =
-      $srelay.peerInfo.addrs[0] & "/p2p/" & $srelay.peerInfo.peerId & "/p2p-circuit"
+    let maStr = $srelay.peerAddrs[0] & "/p2p/" & $srelay.peerId & "/p2p-circuit"
     let maddr = ma(maStr)
     await src.connect(srelay)
     await srelay.connect(dst)
-    stream = await src.dial(dst.peerInfo.peerId, @[maddr], protos[0])
+    stream = await src.dial(dst.peerId, @[maddr], protos[0])
 
     await stream.writeLp("line1")
     check string.fromBytes(await stream.readLp(1024)) == "line2"
@@ -333,20 +332,19 @@ suite "Circuit Relay":
     await srelay.connect(dst)
     expect DialFailedError:
       let maStr =
-        $srelay.peerInfo.addrs[0] & "/p2p/" & $srelay.peerInfo.peerId & "/p2p/" &
-        $dst.peerInfo.peerId
+        $srelay.peerAddrs[0] & "/p2p/" & $srelay.peerId & "/p2p/" & $dst.peerId
       let maddr = ma(maStr)
-      stream = await src.dial(dst.peerInfo.peerId, @[maddr], protos[0])
+      stream = await src.dial(dst.peerId, @[maddr], protos[0])
 
     expect DialFailedError:
-      let maStr = $srelay.peerInfo.addrs[0] & "/p2p/" & $srelay.peerInfo.peerId
+      let maStr = $srelay.peerAddrs[0] & "/p2p/" & $srelay.peerId
       let maddr = ma(maStr)
-      stream = await src.dial(dst.peerInfo.peerId, @[maddr], protos[0])
+      stream = await src.dial(dst.peerId, @[maddr], protos[0])
 
     expect DialFailedError:
       let maStr = "/ip4/127.0.0.1"
       let maddr = ma(maStr)
-      stream = await src.dial(dst.peerInfo.peerId, @[maddr], protos[0])
+      stream = await src.dial(dst.peerId, @[maddr], protos[0])
 
   asyncTest "tryDial rejects an address that does not name a relay":
     let transport = RelayTransport.new(clSrc, src.transports[0].upgrader)
@@ -355,23 +353,19 @@ suite "Circuit Relay":
     check:
       tooShort.isOfError(InvalidDialAddressCause)
 
-    let noRelay = await transport.tryDial(
-      ma("/ip4/127.0.0.1/tcp/1/p2p-circuit/p2p/" & $dst.peerInfo.peerId)
-    )
+    let noRelay =
+      await transport.tryDial(ma("/ip4/127.0.0.1/tcp/1/p2p-circuit/p2p/" & $dst.peerId))
     check:
       noRelay.isOfError(NoRelayCause)
 
     let noCircuit = await transport.tryDial(
-      ma(
-        "/ip4/127.0.0.1/tcp/1/p2p/" & $srelay.peerInfo.peerId & "/p2p/" &
-          $dst.peerInfo.peerId
-      )
+      ma("/ip4/127.0.0.1/tcp/1/p2p/" & $srelay.peerId & "/p2p/" & $dst.peerId)
     )
     check:
       noCircuit.isOfError(MissingCircuitCause)
 
     let noDestination = await transport.tryDial(
-      ma($srelay.peerInfo.addrs[0] & "/p2p/" & $srelay.peerInfo.peerId & "/p2p-circuit"),
+      ma($srelay.peerAddrs[0] & "/p2p/" & $srelay.peerId & "/p2p-circuit"),
       Opt.none(PeerId),
     )
     check:

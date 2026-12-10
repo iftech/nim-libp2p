@@ -116,7 +116,7 @@ suite "Advertiser - addProvidedService":
     let cached = disco.advertiser.providedAdverts[serviceId].bytes
     let ad = Advertisement.decode(cached).get()
     check:
-      ad.data.peerId == disco.switch.peerInfo.peerId
+      ad.data.peerId == disco.switch.peerId
       ad.advertisesService(serviceId)
 
     disco.switch.publishTestAddresses(@[makeMultiAddress("10.0.0.2")])

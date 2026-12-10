@@ -53,9 +53,8 @@ suite "Service Discovery Component - Lookup Get Ads":
       .encode()
       .get()
 
-    let regResult = await advertiserNode.sendRegister(
-      registrarNode.switch.peerInfo.peerId, serviceId, adBytes
-    )
+    let regResult =
+      await advertiserNode.sendRegister(registrarNode.switch.peerId, serviceId, adBytes)
     check regResult.isOk()
     check regResult.get().status == kad_protobuf.RegistrationStatus.Confirmed
 
@@ -82,14 +81,13 @@ suite "Service Discovery Component - Lookup Get Ads":
       )
       .encode()
       .get()
-    let regResult = await advertiserNode.sendRegister(
-      holderNode.switch.peerInfo.peerId, serviceId, adBytes
-    )
+    let regResult =
+      await advertiserNode.sendRegister(holderNode.switch.peerId, serviceId, adBytes)
     check regResult.isOk()
     check regResult.get().status == kad_protobuf.RegistrationStatus.Confirmed
 
     # Only the relay's reply can tell the discoverer about the holder.
-    check not discovererNode.rtable.hasPeer(holderNode.switch.peerInfo.peerId.toKey())
+    check not discovererNode.rtable.hasPeer(holderNode.switch.peerId.toKey())
 
     let found = await discovererNode.lookup(serviceId)
     check found.isOk()
@@ -242,7 +240,7 @@ suite "Service Discovery Component - Lookup Get Ads":
 
     let
       serviceId = "service".hashServiceId()
-      otherKey = otherNode.switch.peerInfo.peerId.toKey()
+      otherKey = otherNode.switch.peerId.toKey()
 
     check:
       not discovererNode.rtable.hasPeer(otherKey)
@@ -282,7 +280,7 @@ suite "Service Discovery Component - Lookup Get Ads":
     await connect(registrarNode, discovererNode)
 
     let serviceId = serviceName.hashServiceId()
-    let sharedBucketKeys = sharedBucketNodes.mapIt(it.switch.peerInfo.peerId.toKey())
+    let sharedBucketKeys = sharedBucketNodes.mapIt(it.switch.peerId.toKey())
 
     # Only the registrar's reply can name them.
     check:
@@ -373,7 +371,7 @@ suite "Service Discovery Component - Lookup Get Ads":
     startAndDeferStop(registrars & discovererNode)
     for registrar in registrars:
       await connect(registrar, discovererNode)
-      check table.insert(registrar.switch.peerInfo.peerId)
+      check table.insert(registrar.switch.peerId)
 
     let found = await discovererNode.lookup(serviceId, LookupTimeout)
     check found.get() == @[ad]

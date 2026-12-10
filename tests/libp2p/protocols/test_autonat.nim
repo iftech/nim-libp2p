@@ -104,9 +104,8 @@ suite "Autonat":
     await dst.start()
 
     await src.connect(dst)
-    let maddr =
-      await AutonatClient.new().dialMe(src, dst.peerInfo.peerId, dst.peerInfo.addrs)
-    check maddr in src.peerInfo.addrs
+    let maddr = await AutonatClient.new().dialMe(src, dst.peerId, dst.peerAddrs)
+    check maddr in src.peerAddrs
     await allFutures(src.stop(), dst.stop())
 
   asyncTest "dialMe handles dial error msg":
@@ -119,8 +118,7 @@ suite "Autonat":
 
     await src.connect(dst)
     expect AutonatUnreachableError:
-      discard
-        await AutonatClient.new().dialMe(src, dst.peerInfo.peerId, dst.peerInfo.addrs)
+      discard await AutonatClient.new().dialMe(src, dst.peerId, dst.peerAddrs)
     await allFutures(src.stop(), dst.stop())
 
   asyncTest "Timeout is triggered in autonat handle":
@@ -136,9 +134,9 @@ suite "Autonat":
     await doesNothingListener.start(@[TcpWildcardAddress])
 
     await src.connect(dst)
-    let stream = await src.dial(dst.peerInfo.peerId, @[AutonatCodec])
+    let stream = await src.dial(dst.peerId, @[AutonatCodec])
     # we ask to be dialed in the does nothing listener instead
-    await stream.writeLp(dialRequest(src.peerInfo.peerId, doesNothingListener.addrs))
+    await stream.writeLp(dialRequest(src.peerId, doesNothingListener.addrs))
     let response = AutonatMsg.decode(await stream.readLp(1024)).get().response.get()
     check:
       response.status == DialError
@@ -250,14 +248,12 @@ suite "Autonat":
     await doesNothingListener.start(@[TcpWildcardAddress])
 
     await src.connect(dst)
-    let stream = await src.dial(dst.peerInfo.peerId, @[AutonatCodec])
+    let stream = await src.dial(dst.peerId, @[AutonatCodec])
     let buffer = AutonatMsg(
       dial: Opt.some(
         AutonatDial(
           peerInfo: Opt.some(
-            AutonatPeerInfo(
-              id: Opt.some(src.peerInfo.peerId), addrs: doesNothingListener.addrs
-            )
+            AutonatPeerInfo(id: Opt.some(src.peerId), addrs: doesNothingListener.addrs)
           )
         )
       )
@@ -276,10 +272,10 @@ suite "Autonat":
     await src.start()
     await dst.start()
 
-    let testAddr = ma("/dns4/localhost/") & dst.peerInfo.addrs[0][1].tryGet()
+    let testAddr = ma("/dns4/localhost/") & dst.peerAddrs[0][1].tryGet()
 
     await src.connect(dst)
-    let maddr = await AutonatClient.new().dialMe(src, dst.peerInfo.peerId, @[testAddr])
+    let maddr = await AutonatClient.new().dialMe(src, dst.peerId, @[testAddr])
 
-    check maddr in src.peerInfo.addrs
+    check maddr in src.peerAddrs
     await allFutures(src.stop(), dst.stop())

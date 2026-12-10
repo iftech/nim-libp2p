@@ -291,7 +291,7 @@ suite "KadDHT - Limits":
       record: Opt.some(Record(key: newKey, value: Value.init(newValue))),
     )
     let conn = await kads[1].switch.dial(
-      kads[0].switch.peerInfo.peerId, kads[0].switch.peerInfo.addrs, kads[0].codec
+      kads[0].switch.peerId, kads[0].switch.peerAddrs, kads[0].codec
     )
     await kads[0].handlePutValue(conn, request)
 
@@ -405,8 +405,8 @@ suite "KadDHT - Limits":
     kads[0].rpcSem = newAsyncSemaphore(1)
 
     let target = kads[1].rtable.selfId
-    let f1 = kads[0].dispatchFindNode(kads[1].switch.peerInfo.peerId, target)
-    let f2 = kads[0].dispatchFindNode(kads[1].switch.peerInfo.peerId, target)
+    let f1 = kads[0].dispatchFindNode(kads[1].switch.peerId, target)
+    let f2 = kads[0].dispatchFindNode(kads[1].switch.peerId, target)
     # Yield so both coroutines get a chance to start; with a 1-slot semaphore
     # f1 holds the slot (suspended in dial) while f2 is blocked on acquire.
     await stepsAsync(1)

@@ -366,15 +366,14 @@ suite "Noise":
     await switch1.start()
     await switch2.start()
 
-    let conn =
-      await switch2.dial(switch1.peerInfo.peerId, switch1.peerInfo.addrs, TestCodec)
+    let conn = await switch2.dial(switch1.peerId, switch1.peerAddrs, TestCodec)
     await conn.writeLp("Hello!")
     check string.fromBytes(await conn.readLp(1024)) == "Hello!"
     await conn.close()
 
     let
-      initiatorMuxer = switch2.connManager.getConnections()[switch1.peerInfo.peerId][0]
-      responderMuxer = switch1.connManager.getConnections()[switch2.peerInfo.peerId][0]
+      initiatorMuxer = switch2.connManager.getConnections()[switch1.peerId][0]
+      responderMuxer = switch1.connManager.getConnections()[switch2.peerId][0]
     check SecureConn(initiatorMuxer.connection).earlyMuxer == YamuxCodec
     check SecureConn(responderMuxer.connection).earlyMuxer == YamuxCodec
 
@@ -389,13 +388,12 @@ suite "Noise":
     await switch1.start()
     await switch2.start()
 
-    let conn =
-      await switch2.dial(switch1.peerInfo.peerId, switch1.peerInfo.addrs, TestCodec)
+    let conn = await switch2.dial(switch1.peerId, switch1.peerAddrs, TestCodec)
     await conn.writeLp("Hello!")
     let msg = string.fromBytes(await conn.readLp(1024))
     check "Hello!" == msg
     await conn.close()
-    let muxer = switch2.connManager.getConnections()[switch1.peerInfo.peerId][0]
+    let muxer = switch2.connManager.getConnections()[switch1.peerId][0]
     check SecureConn(muxer.connection).earlyMuxer == MplexCodec
 
     await allFuturesRaising(switch1.stop(), switch2.stop())
@@ -409,15 +407,14 @@ suite "Noise":
     await switch1.start()
     await switch2.start()
 
-    let conn =
-      await switch2.dial(switch1.peerInfo.peerId, switch1.peerInfo.addrs, TestCodec)
+    let conn = await switch2.dial(switch1.peerId, switch1.peerAddrs, TestCodec)
     await conn.writeLp("Hello!")
     let msg = string.fromBytes(await conn.readLp(1024))
     check "Hello!" == msg
     await conn.close()
     let
-      initiatorMuxer = switch2.connManager.getConnections()[switch1.peerInfo.peerId][0]
-      responderMuxer = switch1.connManager.getConnections()[switch2.peerInfo.peerId][0]
+      initiatorMuxer = switch2.connManager.getConnections()[switch1.peerId][0]
+      responderMuxer = switch1.connManager.getConnections()[switch2.peerId][0]
     check not SecureConn(initiatorMuxer.connection).earlyMuxer.isSet
     check not SecureConn(responderMuxer.connection).earlyMuxer.isSet
 

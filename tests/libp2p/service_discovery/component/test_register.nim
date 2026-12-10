@@ -66,7 +66,7 @@ proc startAdvertising(
     .get()
 
   advertiser.advertiseToRegistrar(
-    serviceId, registrar.switch.peerInfo.peerId, Opt.none(Ticket), adBytes
+    serviceId, registrar.switch.peerId, Opt.none(Ticket), adBytes
   )
 
 suite "Service Discovery Component - Register":
@@ -83,9 +83,8 @@ suite "Service Discovery Component - Register":
     let serviceId = serviceName.hashServiceId()
     let adBytes = makeAdvertisement(serviceName).encode().get()
 
-    let regResp = await advertiserNode.sendRegister(
-      registrarNode.switch.peerInfo.peerId, serviceId, adBytes
-    )
+    let regResp =
+      await advertiserNode.sendRegister(registrarNode.switch.peerId, serviceId, adBytes)
     check regResp.isOk()
     check regResp.get().status == kad_protobuf.RegistrationStatus.Confirmed
 
@@ -114,7 +113,7 @@ suite "Service Discovery Component - Register":
     check ticket.sign(registrarKey).isOk()
 
     let regResp = await advertiserNode.sendRegister(
-      registrarNode.switch.peerInfo.peerId, serviceId, adBytes, Opt.some(ticket)
+      registrarNode.switch.peerId, serviceId, adBytes, Opt.some(ticket)
     )
     check regResp.isOk()
     check regResp.get().status == kad_protobuf.RegistrationStatus.Rejected
@@ -139,7 +138,7 @@ suite "Service Discovery Component - Register":
       .get()
     let adBytes =
       makeAdvertisement(serviceName, advertiserKey, seqNo = 1).encode().get()
-    let registrarPeerId = registrarNode.switch.peerInfo.peerId
+    let registrarPeerId = registrarNode.switch.peerId
 
     let seedResponse: RegistrationResponse =
       (await seederNode.sendRegister(registrarPeerId, serviceId, seedAdBytes)).get()
@@ -169,7 +168,7 @@ suite "Service Discovery Component - Register":
 
     let serviceName = "service"
     let serviceId = serviceName.hashServiceId()
-    let registrarPeerId = registrarNode.switch.peerInfo.peerId
+    let registrarPeerId = registrarNode.switch.peerId
     let advertiserKey = advertiserNode.switch.localPeerInfo.privateKey
     let addrA = makeMultiAddress("10.0.0.1")
     let addrB = makeMultiAddress("10.0.0.2")
@@ -238,7 +237,7 @@ suite "Service Discovery Component - Register":
 
     let serviceName = "service"
     let serviceId = serviceName.hashServiceId()
-    let registrarPeerId = registrarNode.switch.peerInfo.peerId
+    let registrarPeerId = registrarNode.switch.peerId
 
     let maloryAdBytes = makeAdvertisement(
         serviceName, maloryNode.switch.localPeerInfo.privateKey
@@ -304,7 +303,7 @@ suite "Service Discovery Component - Register":
     let adBytes = makeAdvertisement(serviceName, disco.switch.localPeerInfo.privateKey)
       .encode()
       .get()
-    let selfPeer = disco.switch.peerInfo.peerId
+    let selfPeer = disco.switch.peerId
 
     let fut = disco.advertiseToRegistrar(serviceId, selfPeer, Opt.none(Ticket), adBytes)
 
