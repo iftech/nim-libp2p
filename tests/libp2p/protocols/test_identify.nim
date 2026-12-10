@@ -51,8 +51,7 @@ suite "Identify":
 
   test "makeIdentifyMsg sends at most the cap of addresses and protocols":
     for extra in [0, 1]:
-      let pi =
-        PeerInfo.newSignedPeerInfo(PrivateKey.random()).expect("create peer snapshot")
+      let pi = PeerInfo.newUnsignedPeerInfo(PrivateKey.random()).get()
       pi.addEntries(MaxIdentifyAddrs + extra, MaxIdentifyProtos + extra)
 
       let msg = makeIdentifyMsg(pi, Opt.none(MultiAddress), sign = false)
@@ -65,7 +64,7 @@ suite "Identify":
     for extra in [0, 1]:
       let
         key = PrivateKey.random()
-        pi = PeerInfo.newSignedPeerInfo(key).expect("create peer snapshot")
+        pi = PeerInfo.newUnsignedPeerInfo(key).get()
       pi.addEntries(MaxIdentifyAddrs + extra, MaxIdentifyProtos + extra)
       let record =
         SignedPeerRecord.init(key, PeerRecord.init(pi.peerId, pi.addrs, 1)).tryGet()
@@ -258,8 +257,7 @@ suite "Identify":
       conn = await transport2.dial(transport1.addrs[0])
 
       expect IdentityNoMatchError:
-        let pi2 =
-          PeerInfo.newSignedPeerInfo(PrivateKey.random()).expect("create peer snapshot")
+        let pi2 = PeerInfo.newUnsignedPeerInfo(PrivateKey.random()).get()
         discard await msDial.select(conn, IdentifyCodec)
         discard await identifyProto2.identify(conn, pi2.peerId)
 
@@ -424,8 +422,7 @@ suite "Identify":
         switch1.peerStore[ProtoBook][switch2.peerId] != switch2.peerInfo.protocols
 
       let oldPeerId = switch2.peerId
-      let wrongPeerInfo =
-        PeerInfo.newSignedPeerInfo(PrivateKey.random()).expect("create peer snapshot")
+      let wrongPeerInfo = PeerInfo.newSignedPeerInfo(PrivateKey.random()).get()
 
       await identifyPush2.push(wrongPeerInfo, stream)
 
@@ -501,7 +498,7 @@ suite "Identify":
 
     let
       key = PrivateKey.random()
-      remoteInfo = PeerInfo.newSignedPeerInfo(key).expect("create peer snapshot")
+      remoteInfo = PeerInfo.newSignedPeerInfo(key).get()
       localInfo = LocalPeerInfo.new(key, remoteInfo).expect("create local peer info")
       peerStore = PeerStore.new(Identify.new(localInfo))
     let identifyFut = peerStore.identify(muxDialer, Direction.Out)
@@ -546,7 +543,7 @@ suite "Identify":
 
     let
       key = PrivateKey.random()
-      snapshot = PeerInfo.newSignedPeerInfo(key).expect("create peer snapshot")
+      snapshot = PeerInfo.newSignedPeerInfo(key).get()
       localInfo = LocalPeerInfo.new(key, snapshot).expect("create local peer info")
       peerStore = PeerStore.new(Identify.new(localInfo))
       ms = MultistreamSelect.new()

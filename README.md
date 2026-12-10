@@ -120,7 +120,7 @@ List of packages modules implemented in nim-libp2p:
 | [yamux](libp2p/muxers/yamux/yamux.nim) | [Yamux](https://github.com/libp2p/specs/tree/master/yamux) multiplexer |
 | **Data Types** | |
 | [peer-id](libp2p/peerid.nim) | [Cryptographic peer identifiers](https://libp2p.io/docs/peers/#peer-id) |
-| [peer-info](libp2p/peerinfo.nim) | Local peer identity, listen and advertised addresses, and supported protocols |
+| [peer-info](libp2p/peerinfo.nim) | Public peer snapshot containing identity, addresses, supported protocols, and metadata |
 | [peer-store](libp2p/peerstore.nim) | [Address book of known peers](https://libp2p.io/docs/peers/#peer-store) |
 | [multiaddress](libp2p/multiaddress.nim) | [Composable network addresses](https://github.com/multiformats/multiaddr) |
 | [signed-envelope](libp2p/signed_envelope.nim) | [Signed generic data container](https://github.com/libp2p/specs/blob/master/RFC/0002-signed-envelopes.md) |

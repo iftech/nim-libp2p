@@ -81,7 +81,7 @@ proc makeMdnsSwitch(addrs: seq[MultiAddress] = @[]): Switch =
   let manager = AddressManager.new()
   manager.setBoundAddrs(addrs)
   let key = PrivateKey.random()
-  let snapshot = PeerInfo.newSignedPeerInfo(key, addrs).expect("create peer snapshot")
+  let snapshot = PeerInfo.newSignedPeerInfo(key, addrs).get()
   let localPeerInfo = LocalPeerInfo.new(key, snapshot).expect("create local peer info")
   Switch(
     localPeerInfo: localPeerInfo,
