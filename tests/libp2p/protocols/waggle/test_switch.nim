@@ -16,6 +16,31 @@ const
   fourthPiece = 0b1000
   invalidBitMetadata = "invalid bit metadata"
 
+proc checkResubscribe(restart: bool) {.async.} =
+  const objectId = @[byte 2]
+  let nodes = setupWaggleNodes(2)
+  startAndDeferStop(nodes)
+  await connect(nodes[0], nodes[1])
+  discard nodes[0].waggle.subscribe(topic).get()
+  let subscribed = await nodes[1].waitForEvent(WaggleEventKind.Subscribed)
+
+  if restart:
+    await nodes[0].waggle.stop()
+    await nodes[0].waggle.start()
+  else:
+    check await nodes[0].waggle.unsubscribe(topic)
+    discard nodes[0].waggle.subscribe(topic).get()
+  let unsubscribed = await nodes[1].waitForEvent(WaggleEventKind.Unsubscribed)
+  check unsubscribed.connectionId == subscribed.connectionId
+  let renewed = await nodes[1].waitForEvent(WaggleEventKind.Subscribed)
+  check renewed.connectionId == subscribed.connectionId
+  check nodes[1].waggle.publish(topic, BitShard(id: objectId, have: firstPiece)).get() ==
+    1
+  let received = await nodes[0].waitForEvent(WaggleEventKind.Received)
+  check:
+    received.message.objectId == objectId
+    received.message.pieces == Opt.some(@[byte firstPiece])
+
 suite "Waggle switch integration":
   teardown:
     checkTrackers()
@@ -317,32 +342,11 @@ suite "Waggle switch integration":
       received.message.objectId == objectId
       received.message.pieces == Opt.some(@[byte allPieces])
 
-  for restart in [false, true]:
-    asyncTest "over QUIC, a subscriber can resubscribe after " &
-      (if restart: "restart" else: "unsubscribe"):
-      const objectId = @[byte 2]
-      let nodes = setupWaggleNodes(2)
-      startAndDeferStop(nodes)
-      await connect(nodes[0], nodes[1])
-      discard nodes[0].waggle.subscribe(topic).get()
-      let subscribed = await nodes[1].waitForEvent(WaggleEventKind.Subscribed)
+  asyncTest "over QUIC, a subscriber can resubscribe after unsubscribe":
+    await checkResubscribe(restart = false)
 
-      if restart:
-        await nodes[0].waggle.stop()
-        await nodes[0].waggle.start()
-      else:
-        check await nodes[0].waggle.unsubscribe(topic)
-        discard nodes[0].waggle.subscribe(topic).get()
-      let unsubscribed = await nodes[1].waitForEvent(WaggleEventKind.Unsubscribed)
-      check unsubscribed.connectionId == subscribed.connectionId
-      let renewed = await nodes[1].waitForEvent(WaggleEventKind.Subscribed)
-      check renewed.connectionId == subscribed.connectionId
-      check nodes[1].waggle.publish(topic, BitShard(id: objectId, have: firstPiece)).get() ==
-        1
-      let received = await nodes[0].waitForEvent(WaggleEventKind.Received)
-      check:
-        received.message.objectId == objectId
-        received.message.pieces == Opt.some(@[byte firstPiece])
+  asyncTest "over QUIC, a subscriber can resubscribe after restart":
+    await checkResubscribe(restart = true)
 
   asyncTest "over QUIC, publisher stop notifies subscribers so they can renew":
     const objectId = @[byte 2]
