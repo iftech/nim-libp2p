@@ -7,8 +7,15 @@ import chronos
 import ../../../libp2p/[stream/connection, stream/bufferstream]
 import ../../tools/[unittest]
 
-type WrappedConnection = ref object of Connection
-  wrapped: Connection
+type
+  WrappedConnection = ref object of Connection
+    wrapped: Connection
+
+  UninitializedConnection = ref object of Connection
+    closeCalls: int
+
+method closeImpl(s: UninitializedConnection) {.async: (raises: []).} =
+  inc s.closeCalls
 
 method getWrapped(s: WrappedConnection): Connection =
   s.wrapped
@@ -30,3 +37,55 @@ suite "Connection":
     await conn.close()
     check:
       conn.closed == true
+
+  asyncTest "reset without initStream":
+    let conn = UninitializedConnection()
+    check conn.closeEvent.isNil
+
+    await conn.reset()
+    check:
+      conn.closed
+      conn.wasResetLocally
+      conn.closeCalls == 1
+
+    await conn.reset()
+    check conn.closeCalls == 1
+
+  asyncTest "base cleanup without initStream":
+    let
+      conn = Connection()
+      trackerBefore = getTrackerCounter(conn.objName)
+
+    await conn.reset()
+    await conn.reset()
+    await conn.close()
+    check:
+      conn.closed
+      conn.wasResetLocally
+      conn.closeEvent.isNil
+      getTrackerCounter(conn.objName) == trackerBefore
+
+    let uninitialized = Connection()
+    await uninitialized.close()
+    check:
+      uninitialized.closed
+      getTrackerCounter(uninitialized.objName) == trackerBefore
+
+  asyncTest "reset completes join and balances tracking":
+    let
+      conn = Connection()
+      trackerBefore = getTrackerCounter(ConnectionTrackerName)
+    conn.initStream()
+    let joined = conn.join()
+    check not joined.finished
+
+    await conn.reset()
+    await joined
+    await conn.reset()
+    await conn.close()
+    check:
+      conn.closed
+      conn.wasResetLocally
+      conn.closeEvent.isSet()
+      getTrackerCounter(conn.objName).opened == trackerBefore.opened + 1
+      getTrackerCounter(conn.objName).closed == trackerBefore.closed + 1
