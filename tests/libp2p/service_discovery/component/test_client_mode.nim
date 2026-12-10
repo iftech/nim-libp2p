@@ -33,7 +33,7 @@ suite "Service Discovery Component - Client Mode":
     let serviceId = serviceName.hashServiceId()
     let ad = makeAdvertisement(serviceName).encode().get()
     let response =
-      await serverNode.sendRegister(clientNode.switch.peerInfo.peerId, serviceId, ad)
+      await serverNode.sendRegister(clientNode.switch.peerId, serviceId, ad)
     check:
       response.isErr
       clientNode.registrar.ads.len == 0
@@ -53,8 +53,8 @@ suite "Service Discovery Component - Client Mode":
       serverNode.discoConfig.bucketsCount, Interest,
     )
 
-    let clientId = clientNode.switch.peerInfo.peerId
-    let registrarId = registrarNode.switch.peerInfo.peerId
+    let clientId = clientNode.switch.peerId
+    let registrarId = registrarNode.switch.peerId
     check:
       serverNode.hasPeerInServiceTable(serviceId, clientId)
       serverNode.hasPeerInServiceTable(serviceId, registrarId)
@@ -108,7 +108,7 @@ suite "Service Discovery Component - Client Mode":
 
     let found = await clientDiscoverer.lookup(serviceId)
     check:
-      found.get().anyIt(it.data.peerId == serverAdvertiser.switch.peerInfo.peerId)
+      found.get().anyIt(it.data.peerId == serverAdvertiser.switch.peerId)
 
   asyncTest "client-mode node rejects addProvidedService":
     let clientNode = setupServiceDiscoveryNode(client = true)

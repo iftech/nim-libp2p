@@ -52,8 +52,8 @@ proc runEchoTest(mode: EchoMode): Future[bool] {.async.} =
     await switch.stop()
   # Silent must reach the timeout; keep it short while allowing other cases more CI time.
   let echoed = await topicStreamsInteropTest(
-    switch.peerInfo.addrs[0],
-    switch.peerInfo.peerId,
+    switch.peerAddrs[0],
+    switch.peerId,
     timeout = (if mode == Silent: 2.seconds else: 10.seconds),
   )
 

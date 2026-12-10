@@ -67,7 +67,7 @@ suite "GossipSub Component - Mesh Management":
     checkUntilTimeout:
       topic in nodes[1].topics
       topic in nodes[0].gossipsub
-      nodes[0].gossipsub.hasPeerId(topic, nodes[1].switch.peerInfo.peerId)
+      nodes[0].gossipsub.hasPeerId(topic, nodes[1].switch.peerId)
 
   asyncTest "GossipSub should add remote peer topic subscriptions if both peers are subscribed":
     let nodes = generateNodes(2, gossip = true).toGossipSub()
@@ -86,11 +86,11 @@ suite "GossipSub Component - Mesh Management":
       topic in nodes[0].gossipsub
       topic in nodes[1].gossipsub
 
-      nodes[0].gossipsub.hasPeerId(topic, nodes[1].switch.peerInfo.peerId) or
-        nodes[0].mesh.hasPeerId(topic, nodes[1].switch.peerInfo.peerId)
+      nodes[0].gossipsub.hasPeerId(topic, nodes[1].switch.peerId) or
+        nodes[0].mesh.hasPeerId(topic, nodes[1].switch.peerId)
 
-      nodes[1].gossipsub.hasPeerId(topic, nodes[0].switch.peerInfo.peerId) or
-        nodes[1].mesh.hasPeerId(topic, nodes[0].switch.peerInfo.peerId)
+      nodes[1].gossipsub.hasPeerId(topic, nodes[0].switch.peerId) or
+        nodes[1].mesh.hasPeerId(topic, nodes[0].switch.peerId)
 
   asyncTest "GossipSub invalid topic subscription":
     var handlerFut = newFuture[bool]()
@@ -299,8 +299,8 @@ suite "GossipSub Component - Mesh Management":
     let
       nodes =
         generateNodes(2, gossip = true, decayInterval = 200.milliseconds).toGossipSub()
-      peerId0 = nodes[0].switch.peerInfo.peerId
-      peerId1 = nodes[1].switch.peerInfo.peerId
+      peerId0 = nodes[0].switch.peerId
+      peerId1 = nodes[1].switch.peerId
 
     startAndDeferStop(nodes)
 
@@ -360,6 +360,6 @@ suite "GossipSub Component - Mesh Management":
 
     checkUntilTimeout:
       nodes[0].mesh.outboundPeers(topic) == 2
-      nodes[0].getPeerByPeerId(topic, nodes[1].switch.peerInfo.peerId).outbound == true
-      nodes[0].getPeerByPeerId(topic, nodes[2].switch.peerInfo.peerId).outbound == true
-      nodes[0].getPeerByPeerId(topic, nodes[3].switch.peerInfo.peerId).outbound == false
+      nodes[0].getPeerByPeerId(topic, nodes[1].switch.peerId).outbound == true
+      nodes[0].getPeerByPeerId(topic, nodes[2].switch.peerId).outbound == true
+      nodes[0].getPeerByPeerId(topic, nodes[3].switch.peerId).outbound == false

@@ -159,7 +159,7 @@ suite "KadDHT Iterative Lookup":
     let targetKey = PeerId.random().toKey()
     var state = LookupState.init(kad, targetKey)
 
-    let selfPid = kad.switch.peerInfo.peerId
+    let selfPid = kad.switch.peerId
     let otherPeer = PeerId.random()
 
     # Manually add self and another peer to shortlist

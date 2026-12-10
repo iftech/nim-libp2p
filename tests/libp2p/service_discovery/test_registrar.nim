@@ -1990,7 +1990,7 @@ suite "Service Discovery Registrar - connection IPs":
 
   test "advertiserIps falls back to self listen addrs for local registration":
     let disco = setupServiceDiscoveryNode()
-    let selfId = disco.switch.peerInfo.peerId
+    let selfId = disco.switch.peerId
     let listenAddr = makeMultiAddress("127.0.0.1")
     disco.switch.publishTestAddresses(@[listenAddr])
     # Clear peerstore entry so self listen path is used.

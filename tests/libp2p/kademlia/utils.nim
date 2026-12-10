@@ -198,14 +198,12 @@ proc setupKadSwitches*(
 proc connect*(kad1, kad2: KadDHT) {.async.} =
   ## Bidirectionally connect two KadDHT instances.
   # Add to routing tables
-  discard kad1.rtable.insert(kad2.switch.peerInfo.peerId)
-  discard kad2.rtable.insert(kad1.switch.peerInfo.peerId)
+  discard kad1.rtable.insert(kad2.switch.peerId)
+  discard kad2.rtable.insert(kad1.switch.peerId)
 
   # Store addresses so nodes can dial each other
-  kad1.switch.peerStore[AddressBook][kad2.switch.peerInfo.peerId] =
-    kad2.switch.peerInfo.addrs
-  kad2.switch.peerStore[AddressBook][kad1.switch.peerInfo.peerId] =
-    kad1.switch.peerInfo.addrs
+  kad1.switch.peerStore[AddressBook][kad2.switch.peerId] = kad2.switch.peerAddrs
+  kad2.switch.peerStore[AddressBook][kad1.switch.peerId] = kad1.switch.peerAddrs
 
 proc hasKey*(kad: KadDHT, key: Key): bool =
   key in kad.rtable
@@ -394,11 +392,11 @@ proc containsNoData*(kad: KadDHT, key: RecordKey): bool =
   kad.localValue(key).isNone()
 
 proc pluckPeerIds*(kads: seq[KadDHT]): seq[PeerId] =
-  kads.mapIt(it.switch.peerInfo.peerId)
+  kads.mapIt(it.switch.peerId)
 
 proc containsPeer*(providers: HashSet[Peer], node: KadDHT): bool =
   let providerIds = providers.toSeq().filterIt(it.id.isSome).mapIt(it.id.get())
-  node.switch.peerInfo.peerId.getBytes() in providerIds
+  node.switch.peerId.getBytes() in providerIds
 
 proc toPeer*(node: KadDHT): Peer =
   node.switch.peerInfo.toPeer()

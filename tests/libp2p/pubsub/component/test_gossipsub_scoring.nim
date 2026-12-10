@@ -39,7 +39,7 @@ suite "GossipSub Component - Scoring":
 
     # Given node 2's score is below the threshold
     for peer in nodes[0].gossipsub.getOrDefault(topic):
-      if peer.peerId == nodes[2].switch.peerInfo.peerId:
+      if peer.peerId == nodes[2].switch.peerId:
         peer.score = (nodes[0].parameters.publishThreshold - 1)
 
     # When node 0 publishes a message to topic "foo"
@@ -77,7 +77,7 @@ suite "GossipSub Component - Scoring":
 
     checkUntilTimeout:
       currentRateLimitHits() == rateLimitHits
-      nodes[1].switch.isConnected(nodes[0].switch.peerInfo.peerId) == true
+      nodes[1].switch.isConnected(nodes[0].switch.peerId) == true
 
     # Disconnect peer when rate limiting is enabled
     nodes[1].parameters.disconnectPeerAboveRateLimit = true
@@ -88,7 +88,7 @@ suite "GossipSub Component - Scoring":
     )
 
     checkUntilTimeout:
-      nodes[1].switch.isConnected(nodes[0].switch.peerInfo.peerId) == true
+      nodes[1].switch.isConnected(nodes[0].switch.peerId) == true
       currentRateLimitHits() == rateLimitHits
 
   asyncTest "Should rate limit undecodable messages above the size allowed":
@@ -110,22 +110,22 @@ suite "GossipSub Component - Scoring":
     let rateLimitHits = currentRateLimitHits()
 
     # Simulate sending an undecodable message
-    await nodes[1].peers[nodes[0].switch.peerInfo.peerId].sendEncoded(
+    await nodes[1].peers[nodes[0].switch.peerId].sendEncoded(
       newSeqWith(33, 1.byte), MessagePriority.High
     )
 
     checkUntilTimeout:
       currentRateLimitHits() == rateLimitHits + 1
-      nodes[1].switch.isConnected(nodes[0].switch.peerInfo.peerId) == true
+      nodes[1].switch.isConnected(nodes[0].switch.peerId) == true
 
     # Disconnect peer when rate limiting is enabled
     nodes[1].parameters.disconnectPeerAboveRateLimit = true
-    await nodes[0].peers[nodes[1].switch.peerInfo.peerId].sendEncoded(
+    await nodes[0].peers[nodes[1].switch.peerId].sendEncoded(
       newSeqWith(35, 1.byte), MessagePriority.High
     )
 
     checkUntilTimeout:
-      nodes[1].switch.isConnected(nodes[0].switch.peerInfo.peerId) == false
+      nodes[1].switch.isConnected(nodes[0].switch.peerId) == false
       currentRateLimitHits() == rateLimitHits + 2
 
   asyncTest "Should rate limit decodable messages above the size allowed":
@@ -145,8 +145,7 @@ suite "GossipSub Component - Scoring":
     waitSubscribeStar(nodes, topic)
 
     checkUntilTimeout:
-      nodes[0].peers[nodes[1].switch.peerInfo.peerId] in
-        nodes[0].mesh.getOrDefault(topic)
+      nodes[0].peers[nodes[1].switch.peerId] in nodes[0].mesh.getOrDefault(topic)
 
     # Let any in-flight rate-limit checks on setup RPCs flush and the token
     # bucket refill before capturing the baseline.
@@ -162,7 +161,7 @@ suite "GossipSub Component - Scoring":
 
     checkUntilTimeout:
       currentRateLimitHits() == rateLimitHits + 1
-      nodes[1].switch.isConnected(nodes[0].switch.peerInfo.peerId) == true
+      nodes[1].switch.isConnected(nodes[0].switch.peerId) == true
 
     # Disconnect peer when rate limiting is enabled
     nodes[1].parameters.disconnectPeerAboveRateLimit = true
@@ -175,7 +174,7 @@ suite "GossipSub Component - Scoring":
     nodes[0].broadcastResponse(nodes[0].mesh[topic], msg2, MessagePriority.High)
 
     checkUntilTimeout:
-      nodes[1].switch.isConnected(nodes[0].switch.peerInfo.peerId) == false
+      nodes[1].switch.isConnected(nodes[0].switch.peerId) == false
       currentRateLimitHits() == rateLimitHits2 + 1
 
   asyncTest "Should rate limit invalid messages above the size allowed":
@@ -203,8 +202,7 @@ suite "GossipSub Component - Scoring":
     nodes[1].addValidator(topic, execValidator)
 
     checkUntilTimeout:
-      nodes[0].peers[nodes[1].switch.peerInfo.peerId] in
-        nodes[0].mesh.getOrDefault(topic)
+      nodes[0].peers[nodes[1].switch.peerId] in nodes[0].mesh.getOrDefault(topic)
 
     # Let any in-flight rate-limit checks on setup RPCs flush and the token
     # bucket refill before capturing the baseline.
@@ -216,7 +214,7 @@ suite "GossipSub Component - Scoring":
 
     checkUntilTimeout:
       currentRateLimitHits() == rateLimitHits + 1
-      nodes[1].switch.isConnected(nodes[0].switch.peerInfo.peerId) == true
+      nodes[1].switch.isConnected(nodes[0].switch.peerId) == true
 
     # Disconnect peer when rate limiting is enabled
     nodes[1].parameters.disconnectPeerAboveRateLimit = true
@@ -228,7 +226,7 @@ suite "GossipSub Component - Scoring":
     )
 
     checkUntilTimeout:
-      nodes[1].switch.isConnected(nodes[0].switch.peerInfo.peerId) == false
+      nodes[1].switch.isConnected(nodes[0].switch.peerId) == false
       currentRateLimitHits() == rateLimitHits2 + 1
 
   asyncTest "DirectPeers: don't kick direct peer with low score":
@@ -250,7 +248,7 @@ suite "GossipSub Component - Scoring":
     # peer shouldn't be in our mesh
     check:
       topic notin nodes[1].mesh
-      nodes[1].peerStats[nodes[0].switch.peerInfo.peerId].score <
+      nodes[1].peerStats[nodes[0].switch.peerId].score <
         nodes[1].parameters.graylistThreshold
 
     tryPublish await nodes[0].publish(topic, toBytes("hellow")), 1
@@ -270,7 +268,7 @@ suite "GossipSub Component - Scoring":
     nodes[1].subscribe(topic, handler)
     waitSubscribeStar(nodes, topic)
 
-    let node0Id = nodes[0].switch.peerInfo.peerId
+    let node0Id = nodes[0].switch.peerId
     checkUntilTimeout:
       nodes[1].mesh.hasPeerId(topic, node0Id)
 
@@ -279,7 +277,7 @@ suite "GossipSub Component - Scoring":
     check nodes[1].getPeerScore(node0Id) < nodes[1].parameters.graylistThreshold
 
     var ignored = currentGraylistedRpcs()
-    let peer = nodes[0].getPeerByPeerId(topic, nodes[1].switch.peerInfo.peerId)
+    let peer = nodes[0].getPeerByPeerId(topic, nodes[1].switch.peerId)
     peer.send(
       RPCMsg(control: Opt.some(ControlMessage(prune: @[ControlPrune(topicID: topic)]))),
       false,
@@ -309,7 +307,7 @@ suite "GossipSub Component - Scoring":
     waitSubscribe(nodes[0], nodes[1], topic)
 
     nodes[1].parameters.graylistThreshold = 100000.0
-    check nodes[1].getPeerScore(nodes[0].switch.peerInfo.peerId) <
+    check nodes[1].getPeerScore(nodes[0].switch.peerId) <
       nodes[1].parameters.graylistThreshold
 
     tryPublish await nodes[0].publish(topic, toBytes("hellow")), 1
@@ -338,7 +336,7 @@ suite "GossipSub Component - Scoring":
     nodes[0].parameters.slowPeerPenaltyThreshold = 0.0
     nodes[0].parameters.slowPeerPenaltyDecay = 0.9
 
-    let peer = nodes[0].getPeerByPeerId(topic, nodes[1].switch.peerInfo.peerId)
+    let peer = nodes[0].getPeerByPeerId(topic, nodes[1].switch.peerId)
     peer.slowPeerPenalty = 2.0
 
     checkUntilTimeout:
@@ -359,7 +357,7 @@ suite "GossipSub Component - Scoring":
       let dialer = nodes[i]
       var handler: TopicHandler
       closureScope:
-        var peerName = $dialer.switch.peerInfo.peerId
+        var peerName = $dialer.switch.peerId
         handler = proc(topicName: string, data: seq[byte]) {.async.} =
           seen.mgetOrPut(peerName, 0).inc()
           check topicName == topic
@@ -434,7 +432,7 @@ suite "GossipSub Component - Scoring":
     checkUntilTimeout:
       handlerFut.finished() == true
 
-    nodes[0].peerStats[nodes[1].switch.peerInfo.peerId].topicInfos[topic].meshMessageDeliveries =
+    nodes[0].peerStats[nodes[1].switch.peerId].topicInfos[topic].meshMessageDeliveries =
       100
     nodes[0].topicParams[topic].meshMessageDeliveriesDecay = 0.9
 
@@ -442,7 +440,7 @@ suite "GossipSub Component - Scoring":
     await nodes[0].waitForScoringHeartbeatByEvent(5)
     # After exactly 5 decays: 100 * 0.9^5 = 59.049
     check:
-      nodes[0].peerStats[nodes[1].switch.peerInfo.peerId].topicInfos[topic].meshMessageDeliveries in
+      nodes[0].peerStats[nodes[1].switch.peerId].topicInfos[topic].meshMessageDeliveries in
         57.0 .. 62.0
 
   asyncTest "Nodes publishing invalid messages are penalised and disconnected":
@@ -464,8 +462,8 @@ suite "GossipSub Component - Scoring":
         )
         .toGossipSub()
       centerNode = nodes[0]
-      node1peerId = nodes[1].switch.peerInfo.peerId
-      node2peerId = nodes[2].switch.peerInfo.peerId
+      node1peerId = nodes[1].switch.peerId
+      node2peerId = nodes[2].switch.peerId
 
     nodes.setDefaultTopicParams(topic)
     # no decay: a scoring heartbeat can run between checkUntilTimeout and the score check
@@ -561,7 +559,7 @@ suite "GossipSub Component - Scoring":
           disconnectBadPeers = false,
         )
         .toGossipSub()
-      node1PeerId = nodes[1].switch.peerInfo.peerId
+      node1PeerId = nodes[1].switch.peerId
 
     nodes.setDefaultTopicParams(topic)
     for node in nodes:

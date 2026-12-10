@@ -34,12 +34,12 @@ proc connectOverRelay(
   ## Connects `public` to `behindNAT` through a new relay, the setting DCUtR upgrades.
   let relay = makeStandardSwitchBuilder(address).withCircuitRelay(Relay.new()).build()
   await relay.start()
-  await behindNAT.connect(relay.peerInfo.peerId, relay.peerInfo.addrs)
-  discard await relayClient.reserve(relay.peerInfo.peerId, relay.peerInfo.addrs)
+  await behindNAT.connect(relay.peerId, relay.peerAddrs)
+  discard await relayClient.reserve(relay.peerId, relay.peerAddrs)
   let circuit = MultiAddress
-    .init($relay.peerInfo.addrs[0] & "/p2p/" & $relay.peerInfo.peerId & "/p2p-circuit")
+    .init($relay.peerAddrs[0] & "/p2p/" & $relay.peerId & "/p2p-circuit")
     .get()
-  await public.connect(behindNAT.peerInfo.peerId, @[circuit])
+  await public.connect(behindNAT.peerId, @[circuit])
   relay
 
 proc waitDirectConnIdentified(
@@ -94,7 +94,7 @@ suite "Dcutr":
   asyncTest "DCUtR initiator skips DNS-only addresses":
     let switch = makeSwitch()
     let synced = await DcutrClient.new().tryStartSync(
-      switch, switch.peerInfo.peerId, @[ma("/dns4/example.com/tcp/3456")]
+      switch, switch.peerId, @[ma("/dns4/example.com/tcp/3456")]
     )
     check synced.isOk()
 
@@ -107,7 +107,7 @@ suite "Dcutr":
     publicSwitch.mount(dcutrProto)
 
     let directConnIdentified =
-      waitDirectConnIdentified(behindNATSwitch, publicSwitch.peerInfo.peerId)
+      waitDirectConnIdentified(behindNATSwitch, publicSwitch.peerId)
 
     await allFutures(behindNATSwitch.start(), publicSwitch.start())
     defer:
@@ -126,9 +126,7 @@ suite "Dcutr":
       # tcp simultaneous incoming upgrader in the dialer which works only in the simultaneous open case.
       await DcutrClient
         .new()
-        .startSync(
-          behindNATSwitch, publicSwitch.peerInfo.peerId, behindNATSwitch.peerInfo.addrs
-        )
+        .startSync(behindNATSwitch, publicSwitch.peerId, behindNATSwitch.peerAddrs)
         .wait(300.millis) #nolint
 
     # we still expect a new connection to be open by the receiver peer acting as
@@ -148,12 +146,12 @@ suite "Dcutr":
     await publicSwitch.connect(behindNATSwitch)
 
     let synced = await DcutrClient.new(connectTimeout = 300.millis).tryStartSync(
-      behindNATSwitch, publicSwitch.peerInfo.peerId, behindNATSwitch.peerInfo.addrs
+      behindNATSwitch, publicSwitch.peerId, behindNATSwitch.peerAddrs
     )
     check:
       synced.isErr()
       not synced.isParentErrOf(AsyncTimeoutError) # refused, not attempted
-      publicSwitch.connManager.connCount(behindNATSwitch.peerInfo.peerId) == 1
+      publicSwitch.connManager.connCount(behindNATSwitch.peerId) == 1
 
   asyncTest "DCUtR receiver ignores a Connect once a direct connection exists":
     let relayClient = RelayClient.new()
@@ -169,19 +167,19 @@ suite "Dcutr":
     defer:
       await relaySwitch.stop()
     await publicSwitch.connect(
-      behindNATSwitch.peerInfo.peerId,
-      behindNATSwitch.peerInfo.addrs,
+      behindNATSwitch.peerId,
+      behindNATSwitch.peerAddrs,
       forceDial = true,
       reuseConnection = false,
     )
-    check publicSwitch.connManager.connCount(behindNATSwitch.peerInfo.peerId) == 2
+    check publicSwitch.connManager.connCount(behindNATSwitch.peerId) == 2
 
     let synced = await DcutrClient.new(connectTimeout = 300.millis).tryStartSync(
-      behindNATSwitch, publicSwitch.peerInfo.peerId, behindNATSwitch.peerInfo.addrs
+      behindNATSwitch, publicSwitch.peerId, behindNATSwitch.peerAddrs
     )
     check:
       synced.isErr()
-      publicSwitch.connManager.connCount(behindNATSwitch.peerInfo.peerId) == 2
+      publicSwitch.connManager.connCount(behindNATSwitch.peerId) == 2
 
   asyncTest "DCUtR QUIC initiator uses listener role":
     let relayClient = RelayClient.new()
@@ -200,8 +198,7 @@ suite "Dcutr":
     )
     defer:
       await relaySwitch.stop()
-    let initialConnCount =
-      behindNATSwitch.connManager.connCount(publicSwitch.peerInfo.peerId)
+    let initialConnCount = behindNATSwitch.connManager.connCount(publicSwitch.peerId)
     check initialConnCount == 1
 
     for t in behindNATSwitch.transports:
@@ -209,7 +206,7 @@ suite "Dcutr":
 
     # Both peers share a machine, so the listener-role hole punch must time out.
     let synced = await DcutrClient.new(connectTimeout = 300.millis).tryStartSync(
-      behindNATSwitch, publicSwitch.peerInfo.peerId, behindNATSwitch.peerInfo.addrs
+      behindNATSwitch, publicSwitch.peerId, behindNATSwitch.peerAddrs
     )
     check synced.isParentErrOf(AsyncTimeoutError)
 
@@ -223,7 +220,7 @@ suite "Dcutr":
     publicSwitch.mount(dcutrProto)
 
     let directConnIdentified =
-      waitDirectConnIdentified(behindNATSwitch, publicSwitch.peerInfo.peerId)
+      waitDirectConnIdentified(behindNATSwitch, publicSwitch.peerId)
 
     await allFutures(behindNATSwitch.start(), publicSwitch.start())
     defer:
@@ -263,7 +260,7 @@ suite "Dcutr":
       # stubbed only now, so the relayed connection is a real one
       behindNATSwitch.connectStub = connectTimeoutProc
       let synced = await DcutrClient.new(connectTimeout = 5.millis).tryStartSync(
-        behindNATSwitch, publicSwitch.peerInfo.peerId, behindNATSwitch.peerInfo.addrs
+        behindNATSwitch, publicSwitch.peerId, behindNATSwitch.peerAddrs
       )
       check synced.isParentErrOf(AsyncTimeoutError)
 
@@ -286,7 +283,7 @@ suite "Dcutr":
       # stubbed only now, so the relayed connection is a real one
       behindNATSwitch.connectStub = connectErrorProc
       let synced = await DcutrClient.new(connectTimeout = 5.millis).tryStartSync(
-        behindNATSwitch, publicSwitch.peerInfo.peerId, behindNATSwitch.peerInfo.addrs
+        behindNATSwitch, publicSwitch.peerId, behindNATSwitch.peerAddrs
       )
       check synced.isParentErrOf(AllFuturesFailedError)
 
@@ -330,9 +327,7 @@ suite "Dcutr":
       # tcp simultaneous incoming upgrader in the dialer which works only in the simultaneous open case.
       await DcutrClient
         .new()
-        .startSync(
-          behindNATSwitch, publicSwitch.peerInfo.peerId, behindNATSwitch.peerInfo.addrs
-        )
+        .startSync(behindNATSwitch, publicSwitch.peerId, behindNATSwitch.peerAddrs)
         .wait(300.millis) #nolint
 
     checkUntilTimeout:

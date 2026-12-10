@@ -113,11 +113,9 @@ suite "Service Discovery Component - Fault Stream":
     let sumBefore =
       metricValueByName(cd_message_duration_ms, "cd_message_duration_ms_sum", [label])
 
-    clientNode.switch.peerStore[AddressBook][server.peerInfo.peerId] =
-      server.peerInfo.addrs
+    clientNode.switch.peerStore[AddressBook][server.peerId] = server.peerAddrs
     let res = await clientNode.send(
-      server.peerInfo.peerId,
-      kad_protobuf.Message(msgType: msgType, key: makeServiceId()),
+      server.peerId, kad_protobuf.Message(msgType: msgType, key: makeServiceId())
     )
     check res.isOk()
 

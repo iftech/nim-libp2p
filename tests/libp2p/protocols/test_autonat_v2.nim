@@ -80,8 +80,7 @@ template dialbackConnectionTest(transport, scenario: string) =
       await backPeer.connect(src)
     elif scenario == "fresh outbound":
       await src.connect(backPeer)
-    let back =
-      await backPeer.dialer.dial(src.peerInfo.peerId, @[AutonatV2DialBackCodec])
+    let back = await backPeer.dialer.dial(src.peerId, @[AutonatV2DialBackCodec])
     defer:
       await back.close()
       if separatePeer:
@@ -145,7 +144,7 @@ template dialbackConnectionTest(transport, scenario: string) =
     await src.connect(dst)
 
   if fresh:
-    let response = await client.sendDialRequest(dst.peerInfo.peerId, src.peerInfo.addrs)
+    let response = await client.sendDialRequest(dst.peerId, src.peerAddrs)
     check response.reachability == Reachable
     check acknowledged
   else:
@@ -156,7 +155,7 @@ template dialbackConnectionTest(transport, scenario: string) =
       else:
         ma("/ip4/192.0.2.1/tcp/1")
     expect AutonatV2Error:
-      discard await client.sendDialRequest(dst.peerInfo.peerId, @[unreachable])
+      discard await client.sendDialRequest(dst.peerId, @[unreachable])
     check not acknowledged
 
 suite "AutonatV2":
@@ -236,7 +235,7 @@ suite "AutonatV2":
     defer:
       await allFutures(src.stop(), dst.stop())
 
-    check (await client.sendDialRequest(dst.peerInfo.peerId, src.peerInfo.addrs)) ==
+    check (await client.sendDialRequest(dst.peerId, src.peerAddrs)) ==
       AutonatV2Response(
         reachability: Reachable,
         dialResp: DialResponse(
@@ -244,7 +243,7 @@ suite "AutonatV2":
           dialStatus: Opt.some(DialStatus.Ok),
           addrIdx: Opt.some(0.AddrIdx),
         ),
-        addrs: Opt.some(src.peerInfo.addrs[0]),
+        addrs: Opt.some(src.peerAddrs[0]),
       )
 
   for transport in ["mplex", "yamux", "quic"]:
@@ -272,7 +271,7 @@ suite "AutonatV2":
     defer:
       await allFutures(src.stop(), dst.stop())
 
-    check (await client.sendDialRequest(dst.peerInfo.peerId, reqAddrs)) ==
+    check (await client.sendDialRequest(dst.peerId, reqAddrs)) ==
       AutonatV2Response(
         reachability: Reachable,
         dialResp: DialResponse(
@@ -280,7 +279,7 @@ suite "AutonatV2":
           dialStatus: Opt.some(DialStatus.Ok),
           addrIdx: Opt.some(0.AddrIdx),
         ),
-        addrs: Opt.some(src.peerInfo.addrs[0]),
+        addrs: Opt.some(src.peerAddrs[0]),
       )
 
   asyncTest "Failed DialRequest":
@@ -289,9 +288,7 @@ suite "AutonatV2":
     defer:
       await allFutures(src.stop(), dst.stop())
 
-    check (
-      await client.sendDialRequest(dst.peerInfo.peerId, @[ma("/ip4/1.1.1.1/tcp/4040")])
-    ) ==
+    check (await client.sendDialRequest(dst.peerId, @[ma("/ip4/1.1.1.1/tcp/4040")])) ==
       AutonatV2Response(
         reachability: NotReachable,
         dialResp: DialResponse(
@@ -315,7 +312,7 @@ suite "AutonatV2":
     defer:
       await allFutures(src.stop(), dst.stop())
 
-    check (await client.sendDialRequest(dst.peerInfo.peerId, reqAddrs)) ==
+    check (await client.sendDialRequest(dst.peerId, reqAddrs)) ==
       AutonatV2Response(
         reachability: NotReachable,
         dialResp: DialResponse(
@@ -333,7 +330,7 @@ suite "AutonatV2":
       await allFutures(src.stop(), dst.stop())
 
     let reqAddrs = @[ma("/ip6/2001:db8::1/tcp/4040")]
-    check (await client.sendDialRequest(dst.peerInfo.peerId, reqAddrs)) ==
+    check (await client.sendDialRequest(dst.peerId, reqAddrs)) ==
       AutonatV2Response(
         reachability: Unknown,
         dialResp: DialResponse(
@@ -351,7 +348,7 @@ suite "AutonatV2":
       await allFutures(src.stop(), dst.stop())
 
     let reqAddrs = @[ma("/ip4/1.1.1.1/tcp/4040")]
-    check (await client.sendDialRequest(dst.peerInfo.peerId, reqAddrs)) ==
+    check (await client.sendDialRequest(dst.peerId, reqAddrs)) ==
       AutonatV2Response(
         reachability: Unknown,
         dialResp: DialResponse(
@@ -371,10 +368,10 @@ suite "AutonatV2":
       await allFutures(src.stop(), dst.stop())
 
     # request only the IPv6 listen addr of the client
-    let reqAddrs = src.peerInfo.addrs.filterIt(TCP_IP6.match(it))
+    let reqAddrs = src.peerAddrs.filterIt(TCP_IP6.match(it))
     check reqAddrs.len == 1
 
-    check (await client.sendDialRequest(dst.peerInfo.peerId, reqAddrs)) ==
+    check (await client.sendDialRequest(dst.peerId, reqAddrs)) ==
       AutonatV2Response(
         reachability: Unknown,
         dialResp: DialResponse(
@@ -396,10 +393,10 @@ suite "AutonatV2":
     defer:
       await allFutures(src.stop(), dst.stop())
 
-    let reqAddrs = src.peerInfo.addrs.filterIt(TCP_IP6.match(it))
+    let reqAddrs = src.peerAddrs.filterIt(TCP_IP6.match(it))
     check reqAddrs.len == 1
 
-    check (await client.sendDialRequest(dst.peerInfo.peerId, reqAddrs)) ==
+    check (await client.sendDialRequest(dst.peerId, reqAddrs)) ==
       AutonatV2Response(
         reachability: Reachable,
         dialResp: DialResponse(
@@ -417,7 +414,7 @@ suite "AutonatV2":
 
     # a name has no IP until the server resolves it, so it is never dialed back
     let reqAddrs = @[ma("/dns4/localhost/tcp/4040")]
-    check (await client.sendDialRequest(dst.peerInfo.peerId, reqAddrs)) ==
+    check (await client.sendDialRequest(dst.peerId, reqAddrs)) ==
       AutonatV2Response(
         reachability: Unknown,
         dialResp: DialResponse(
@@ -501,7 +498,7 @@ suite "AutonatV2":
     defer:
       await allFutures(src.stop(), dst.stop())
 
-    check (await client.sendDialRequest(dst.peerInfo.peerId, src.peerInfo.addrs)) ==
+    check (await client.sendDialRequest(dst.peerId, src.peerAddrs)) ==
       AutonatV2Response(
         reachability: Reachable,
         dialResp: DialResponse(
@@ -509,7 +506,7 @@ suite "AutonatV2":
           dialStatus: Opt.some(DialStatus.Ok),
           addrIdx: Opt.some(0.AddrIdx),
         ),
-        addrs: Opt.some(src.peerInfo.addrs[0]),
+        addrs: Opt.some(src.peerAddrs[0]),
       )
 
   asyncTest "Amplification attack prevention skipped when observed IPv6 addr matches a requested addr":
@@ -527,7 +524,7 @@ suite "AutonatV2":
     defer:
       await allFutures(src.stop(), dst.stop())
 
-    check (await client.sendDialRequest(dst.peerInfo.peerId, src.peerInfo.addrs)) ==
+    check (await client.sendDialRequest(dst.peerId, src.peerAddrs)) ==
       AutonatV2Response(
         reachability: Reachable,
         dialResp: DialResponse(
@@ -535,7 +532,7 @@ suite "AutonatV2":
           dialStatus: Opt.some(DialStatus.Ok),
           addrIdx: Opt.some(0.AddrIdx),
         ),
-        addrs: Opt.some(src.peerInfo.addrs[0]),
+        addrs: Opt.some(src.peerAddrs[0]),
       )
 
   asyncTest "Amplification attack prevention runs before the dial back":
@@ -556,9 +553,9 @@ suite "AutonatV2":
       await allFutures(src.stop(), dst.stop())
 
     expect(AutonatV2Error):
-      discard await client.sendDialRequest(dst.peerInfo.peerId, reqAddrs)
+      discard await client.sendDialRequest(dst.peerId, reqAddrs)
 
-    check src.connManager.connCount(dst.peerInfo.peerId) == 1
+    check src.connManager.connCount(dst.peerId) == 1
 
   asyncTest "Failed dial-back negotiation closes the new connection":
     let
@@ -571,22 +568,21 @@ suite "AutonatV2":
     defer:
       await allFutures(src.stop(), dst.stop())
     await src.connect(dst)
-    let stream =
-      await src.dialer.dial(dst.peerInfo.peerId, @[AutonatV2DialRequestCodec])
+    let stream = await src.dialer.dial(dst.peerId, @[AutonatV2DialRequestCodec])
     defer:
       await stream.close()
     await stream.writeLp(
       AutonatV2Msg(
         oneof: AutonatV2MsgOneof(
           kind: MsgKind.DialRequest,
-          dialRequest: DialRequest(addrs: src.peerInfo.addrs, nonce: 0.Nonce),
+          dialRequest: DialRequest(addrs: src.peerAddrs, nonce: 0.Nonce),
         )
       ).encode()
     )
     let response = AutonatV2Msg.decode(await stream.readLp(AutonatV2MsgLpSize)).get()
     check response.oneof.dialResponse.dialStatus == DialStatus.EDialError
     checkUntilTimeout:
-      src.connManager.connCount(dst.peerInfo.peerId) == 1
+      src.connManager.connCount(dst.peerId) == 1
 
   asyncTest "Malformed dial data refuses the dial back":
     let (src, dst, client) = await setupAutonat(
@@ -595,8 +591,7 @@ suite "AutonatV2":
     )
     defer:
       await allFutures(src.stop(), dst.stop())
-    let stream =
-      await src.dialer.dial(dst.peerInfo.peerId, @[AutonatV2DialRequestCodec])
+    let stream = await src.dialer.dial(dst.peerId, @[AutonatV2DialRequestCodec])
     defer:
       await stream.close()
     let request = AutonatV2Msg(
@@ -629,8 +624,7 @@ suite "AutonatV2":
       await allFutures(src.stop(), dst.stop())
 
     # the server holds its only permit while it waits for dial data that never comes
-    let holdingStream =
-      await src.dialer.dial(dst.peerInfo.peerId, @[AutonatV2DialRequestCodec])
+    let holdingStream = await src.dialer.dial(dst.peerId, @[AutonatV2DialRequestCodec])
     defer:
       await holdingStream.close()
 
@@ -647,7 +641,7 @@ suite "AutonatV2":
       raiseAssert "expected a DialDataRequest: " & error
     check held.oneof.kind == MsgKind.DialDataRequest
 
-    check (await client.sendDialRequest(dst.peerInfo.peerId, src.peerInfo.addrs)) ==
+    check (await client.sendDialRequest(dst.peerId, src.peerAddrs)) ==
       AutonatV2Response(
         reachability: Unknown,
         dialResp: DialResponse(
@@ -657,7 +651,7 @@ suite "AutonatV2":
         ),
         addrs: Opt.none(MultiAddress),
       )
-    check src.connManager.connCount(dst.peerInfo.peerId) == 1
+    check src.connManager.connCount(dst.peerId) == 1
 
   test "Concurrent DialRequests are capped per peer and in total":
     let
@@ -702,7 +696,7 @@ suite "AutonatV2":
     # 1. invalid autonatv2msg
     autonatV2Mock.response = DialBackResponse(status: DialBackStatus.Ok).encode()
     expect(AutonatV2Error):
-      discard await client.sendDialRequest(dst.peerInfo.peerId, reqAddrs)
+      discard await client.sendDialRequest(dst.peerId, reqAddrs)
 
     # 2. msg that is not DialResponse or DialDataRequest
     autonatV2Mock.response = AutonatV2Msg(
@@ -711,7 +705,7 @@ suite "AutonatV2":
       )
     ).encode()
     expect(AutonatV2Error):
-      discard await client.sendDialRequest(dst.peerInfo.peerId, reqAddrs)
+      discard await client.sendDialRequest(dst.peerId, reqAddrs)
 
     # 3. invalid addrIdx (e.g. 1000 when only 1 is present)
     autonatV2Mock.response = AutonatV2Msg(
@@ -725,7 +719,7 @@ suite "AutonatV2":
       )
     ).encode()
     expect(AutonatV2Error):
-      discard await client.sendDialRequest(dst.peerInfo.peerId, reqAddrs)
+      discard await client.sendDialRequest(dst.peerId, reqAddrs)
 
     # 4. omitted addrIdx must still validate as index 0
     autonatV2Mock.response = AutonatV2Msg(
@@ -739,4 +733,4 @@ suite "AutonatV2":
       )
     ).encode()
     expect(AutonatV2Error):
-      discard await client.sendDialRequest(dst.peerInfo.peerId, reqAddrs)
+      discard await client.sendDialRequest(dst.peerId, reqAddrs)

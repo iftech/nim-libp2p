@@ -48,7 +48,7 @@ suite "Autonatv2 Interop Tests with Nim nodes":
 
     const ourAddress = "/ip6/::1/tcp/4040"
     check:
-      await autonatInteropTest(ourAddress, peerAddress, switch.peerInfo.peerId)
+      await autonatInteropTest(ourAddress, peerAddress, switch.peerId)
 
   asyncTest "Timeout when peer lacks AutoNATv2 server":
     const peerAddress = "/ip6/::1/tcp/3031"
@@ -61,7 +61,7 @@ suite "Autonatv2 Interop Tests with Nim nodes":
     const ourAddress = "/ip6/::1/tcp/4041"
     expect AsyncTimeoutError:
       discard await autonatInteropTest(
-        ourAddress, peerAddress, switch.peerInfo.peerId, timeout = 3.seconds
+        ourAddress, peerAddress, switch.peerId, timeout = 3.seconds
       )
 
   asyncTest "Fails gracefully on connection error":

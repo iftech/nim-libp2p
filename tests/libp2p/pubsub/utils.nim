@@ -295,7 +295,7 @@ proc setDefaultTopicParams*(nodes: seq[GossipSub], topic: string): void =
     node.topicParams.mgetOrPut(topic, TopicParams.init()).topicWeight = 1.0
 
 proc getNodeByPeerId*[T: PubSub](nodes: seq[T], peerId: PeerId): GossipSub =
-  let filteredNodes = nodes.filterIt(it.switch.peerInfo.peerId == peerId)
+  let filteredNodes = nodes.filterIt(it.switch.peerId == peerId)
   check:
     filteredNodes.len == 1
   return filteredNodes[0]
@@ -327,8 +327,7 @@ proc inboundTopicStreams*(node: GossipSub, peerId: PeerId): seq[MuxedStream] =
   return streams
 
 proc connect*[T: PubSub](dialer: T, target: T) {.async.} =
-  doAssert dialer.switch.peerInfo.peerId != target.switch.peerInfo.peerId,
-    "Could not connect same peer"
+  doAssert dialer.switch.peerId != target.switch.peerId, "Could not connect same peer"
   await dialer.switch.connect(target.switch)
   await sleepAsync(connectWarmup)
 
@@ -367,9 +366,9 @@ template waitSubscribeStar*[T: PubSub](
     {.error: "not implemented for this PubSub type".}
 
 template waitSubscribe*[T: PubSub](dialer, receiver: T, topic: string): untyped =
-  if dialer.switch.peerInfo.peerId == receiver.switch.peerInfo.peerId:
+  if dialer.switch.peerId == receiver.switch.peerId:
     return
-  let peerId = receiver.switch.peerInfo.peerId
+  let peerId = receiver.switch.peerId
 
   when T is GossipSub:
     checkUntilTimeout:
@@ -388,7 +387,7 @@ proc waitSubGraph*[T: PubSub](nodes: seq[T], key: string) {.async.} =
       nodesMesh: Table[PeerId, seq[PeerId]]
       seen: HashSet[PeerId]
     for n in nodes:
-      nodesMesh[n.switch.peerInfo.peerId] =
+      nodesMesh[n.switch.peerId] =
         toSeq(n.mesh.getOrDefault(key).items()).mapIt(it.peerId)
     var ok = 0
     for n in nodes:
@@ -400,7 +399,7 @@ proc waitSubGraph*[T: PubSub](nodes: seq[T], key: string) {.async.} =
         for peer in nodesMesh.getOrDefault(p):
           explore(peer)
 
-      explore(n.switch.peerInfo.peerId)
+      explore(n.switch.peerId)
       if seen.len == nodes.len:
         ok.inc()
 
@@ -548,7 +547,7 @@ proc findAndUnsubscribePeers*[T: PubSub](
 ) =
   for i in 0 ..< nodes.len:
     let node = nodes[i]
-    if peers.anyIt(it == node.switch.peerInfo.peerId):
+    if peers.anyIt(it == node.switch.peerId):
       node.unsubscribe(topic, voidTopicHandler)
 
 proc `$`*(peer: PubSubPeer): string =
@@ -567,9 +566,8 @@ proc currentGraylistedRpcs*(label: string = "nim-libp2p"): float64 =
   )
 
 proc addDirectPeer*[T: PubSub](node: T, target: T) {.async.} =
-  doAssert node.switch.peerInfo.peerId != target.switch.peerInfo.peerId,
-    "Could not add same peer"
-  await node.addDirectPeer(target.switch.peerInfo.peerId, target.switch.peerInfo.addrs)
+  doAssert node.switch.peerId != target.switch.peerId, "Could not add same peer"
+  await node.addDirectPeer(target.switch.peerId, target.switch.peerAddrs)
   await sleepAsync(connectWarmup)
 
 proc addDirectPeerStar*[T: PubSub](nodes: seq[T]) {.async.} =
@@ -577,10 +575,10 @@ proc addDirectPeerStar*[T: PubSub](nodes: seq[T]) {.async.} =
 
   for node in nodes:
     for target in nodes:
-      if node.switch.peerInfo.peerId != target.switch.peerInfo.peerId:
+      if node.switch.peerId != target.switch.peerId:
         futs.add(addDirectPeer(node, target))
 
   await allFuturesRaising(futs)
 
 proc pluckPeerId*[T: PubSub](nodes: seq[T]): seq[PeerId] =
-  nodes.mapIt(it.switch.peerInfo.peerId)
+  nodes.mapIt(it.switch.peerId)

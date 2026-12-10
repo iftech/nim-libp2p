@@ -96,8 +96,8 @@ suite "FloodSub Component", timeout = 120.seconds:
 
     when defined(libp2p_agents_metrics):
       let
-        agentA = nodes[0].peers[nodes[1].switch.peerInfo.peerId].shortAgent
-        agentB = nodes[1].peers[nodes[0].switch.peerInfo.peerId].shortAgent
+        agentA = nodes[0].peers[nodes[1].switch.peerId].shortAgent
+        agentB = nodes[1].peers[nodes[0].switch.peerId].shortAgent
       check:
         agentA == "nim-libp2p"
         agentB == "nim-libp2p"
@@ -327,7 +327,7 @@ suite "FloodSub Component", timeout = 120.seconds:
     waitSubscribeStar(nodes, topic)
 
     # Fires when bigNode re-opens its send stream to smallNode.
-    let smallPeer = bigNode.peers[smallNode.switch.peerInfo.peerId]
+    let smallPeer = bigNode.peers[smallNode.switch.peerId]
     let reopened = newAsyncEvent()
     let onEvent = smallPeer.onEvent
     smallPeer.onEvent = proc(

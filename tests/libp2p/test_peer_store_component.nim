@@ -26,8 +26,8 @@ suite "PeerStore Address TTL - Component":
     # The listener only accepts the connection, so identify is its only source for the dialer's addresses.
     # The listener never dials the dialer, so nothing upgrades it to High.
     checkUntilTimeout:
-      listener.peerStore[AddressBook].entries(dialer.peerInfo.peerId).len > 0
-      listener.peerStore[AddressBook].entries(dialer.peerInfo.peerId).allIt(
+      listener.peerStore[AddressBook].entries(dialer.peerId).len > 0
+      listener.peerStore[AddressBook].entries(dialer.peerId).allIt(
         it.confidence == AddressConfidence.Medium
       )
 
@@ -41,7 +41,7 @@ suite "PeerStore Address TTL - Component":
 
     # A successful dial marks the dialed address High.
     checkUntilTimeout:
-      dialer.peerStore[AddressBook].entries(listener.peerInfo.peerId).anyIt(
+      dialer.peerStore[AddressBook].entries(listener.peerId).anyIt(
         it.confidence == AddressConfidence.High
       )
 
@@ -53,7 +53,7 @@ suite "PeerStore Address TTL - Component":
     startAndDeferStop(kads)
     await connectHub(kads[0], kads[1 ..^ 1])
 
-    check kads[2].switch.peerInfo.peerId notin kads[1].switch.peerStore[AddressBook]
+    check kads[2].switch.peerId notin kads[1].switch.peerStore[AddressBook]
 
     # Stop kads[2] so the lookup cannot dial it.
     await kads[2].switch.stop()
@@ -62,8 +62,7 @@ suite "PeerStore Address TTL - Component":
     discard await kads[1].findNode(kads[2].rtable.selfId)
 
     # The addresses arrive in a DHT response, so they are stored at Low confidence.
-    let entries =
-      kads[1].switch.peerStore[AddressBook].entries(kads[2].switch.peerInfo.peerId)
+    let entries = kads[1].switch.peerStore[AddressBook].entries(kads[2].switch.peerId)
     check:
       entries.len == 1
       entries[0].confidence == AddressConfidence.Low
@@ -88,7 +87,7 @@ suite "PeerStore Address TTL - Component":
     await dialer.connect(listener)
 
     checkUntilTimeout:
-      dialer.peerStore[AddressBook].entries(listener.peerInfo.peerId).anyIt(
+      dialer.peerStore[AddressBook].entries(listener.peerId).anyIt(
         it.confidence == AddressConfidence.High
       )
 
@@ -103,10 +102,10 @@ suite "PeerStore Address TTL - Component":
     # The extra address is stored at Medium.
     # The already dialed address stays High.
     checkUntilTimeout:
-      dialer.peerStore[AddressBook].entries(listener.peerInfo.peerId).anyIt(
+      dialer.peerStore[AddressBook].entries(listener.peerId).anyIt(
         it.address == extra and it.confidence == AddressConfidence.Medium
       )
-      dialer.peerStore[AddressBook].entries(listener.peerInfo.peerId).anyIt(
+      dialer.peerStore[AddressBook].entries(listener.peerId).anyIt(
         it.confidence == AddressConfidence.High
       )
 
@@ -200,8 +199,8 @@ suite "PeerStore Address TTL - Component":
         .build()
     startAndDeferStop(@[listener, dialer])
 
-    let peerId = listener.peerInfo.peerId
-    await dialer.connect(peerId, listener.peerInfo.addrs)
+    let peerId = listener.peerId
+    await dialer.connect(peerId, listener.peerAddrs)
 
     # The dial stores the listener's address.
     checkUntilTimeout:

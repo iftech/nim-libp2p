@@ -36,7 +36,7 @@ suite "GossipSub Component - Priority Queues":
     subscribeAllNodes(nodes, topic, voidTopicHandler)
     waitSubscribeStar(nodes, topic)
 
-    let peerId = nodes[1].switch.peerInfo.peerId
+    let peerId = nodes[1].switch.peerId
     let peer = nodes[0].getPeerByPeerId(topic, peerId)
     let mock = peer.stallSendStream()
     defer:
@@ -74,7 +74,7 @@ suite "GossipSub Component - Priority Queues":
     subscribeAllNodes(nodes, topic, voidTopicHandler)
     waitSubscribeStar(nodes, topic)
 
-    let peerId = nodes[1].switch.peerInfo.peerId
+    let peerId = nodes[1].switch.peerId
     checkUntilTimeout:
       nodes[0].mesh.hasPeerId(topic, peerId)
 
@@ -109,7 +109,7 @@ suite "GossipSub Component - Priority Queues":
     subscribeAllNodes(nodes, topic, voidTopicHandler)
     waitSubscribeStar(nodes, topic)
 
-    let peerId = nodes[1].switch.peerInfo.peerId
+    let peerId = nodes[1].switch.peerId
     checkUntilTimeout:
       nodes[0].mesh.hasPeerId(topic, peerId)
 
@@ -146,7 +146,7 @@ suite "GossipSub Component - Priority Queues":
     subscribeAllNodes(nodes, topic, voidTopicHandler)
     waitSubscribeStar(nodes, topic)
 
-    let peerId = nodes[1].switch.peerInfo.peerId
+    let peerId = nodes[1].switch.peerId
     checkUntilTimeout:
       nodes[0].mesh.hasPeerId(topic, peerId)
 
@@ -203,10 +203,10 @@ suite "GossipSub Component - Priority Queues":
     subscribeAllNodes(nodes, topic, voidTopicHandler)
     waitSubscribeStar(nodes, topic)
 
-    let peerId = nodes[2].switch.peerInfo.peerId
+    let peerId = nodes[2].switch.peerId
     checkUntilTimeout:
       nodes[0].mesh.hasPeerId(topic, peerId)
-      nodes[2].mesh.hasPeerId(topic, nodes[0].switch.peerInfo.peerId)
+      nodes[2].mesh.hasPeerId(topic, nodes[0].switch.peerId)
 
     let peer = nodes[0].getPeerByPeerId(topic, peerId)
     let mock = peer.stallSendStream(stallCount = 1)
@@ -257,7 +257,7 @@ suite "GossipSub Component - Priority Queues":
     subscribeAllNodes(nodes, topic, voidTopicHandler)
     waitSubscribeStar(nodes, topic)
 
-    let peerId = nodes[1].switch.peerInfo.peerId
+    let peerId = nodes[1].switch.peerId
     # The peer must be in the mesh first, so the later prune is a real removal.
     checkUntilTimeout:
       nodes[0].mesh.hasPeerId(topic, peerId)
@@ -296,7 +296,7 @@ suite "GossipSub Component - Priority Queues":
     subscribeAllNodes(nodes, topic, voidTopicHandler)
     waitSubscribeStar(nodes, topic)
 
-    let peerId = nodes[1].switch.peerInfo.peerId
+    let peerId = nodes[1].switch.peerId
 
     let peer = nodes[0].getPeerByPeerId(topic, peerId)
     let mock = peer.stallSendStream()
@@ -334,7 +334,7 @@ suite "GossipSub Component - Priority Queues":
     subscribeAllNodes(nodes, topic, voidTopicHandler)
     waitSubscribeStar(nodes, topic)
 
-    let peerId = nodes[1].switch.peerInfo.peerId
+    let peerId = nodes[1].switch.peerId
     checkUntilTimeout:
       nodes[0].mesh.hasPeerId(topic, peerId)
 
@@ -379,7 +379,7 @@ suite "GossipSub Component - Priority Queues":
     nodes[0].subscribe(topic, voidTopicHandler)
     nodes[1].subscribe(topic, handler)
     waitSubscribeStar(nodes, topic)
-    let peerId = nodes[1].switch.peerInfo.peerId
+    let peerId = nodes[1].switch.peerId
     checkUntilTimeout:
       nodes[0].mesh.hasPeerId(topic, peerId)
 
@@ -405,7 +405,7 @@ suite "GossipSub Component - Priority Queues":
       await connectStar(nodes)
       subscribeAllNodes(nodes, topic, voidTopicHandler)
       waitSubscribeStar(nodes, topic)
-      let peerId = nodes[1].switch.peerInfo.peerId
+      let peerId = nodes[1].switch.peerId
       checkUntilTimeout:
         nodes[0].mesh.hasPeerId(topic, peerId)
 
@@ -453,7 +453,7 @@ suite "GossipSub Component - Priority Queues":
     subscribeAllNodes(nodes, topic, voidTopicHandler)
     waitSubscribeStar(nodes, topic)
 
-    let peerId = nodes[1].switch.peerInfo.peerId
+    let peerId = nodes[1].switch.peerId
     await nodes[0].waitForNextHeartbeat()
     check nodes[0].mesh.hasPeerId(topic, peerId)
     let peer = nodes[0].getPeerByPeerId(topic, peerId)
@@ -492,7 +492,7 @@ suite "GossipSub Component - Priority Queues":
     subscribeAllNodes(nodes, topic, voidTopicHandler)
     waitSubscribeStar(nodes, topic)
 
-    let peerId = nodes[1].switch.peerInfo.peerId
+    let peerId = nodes[1].switch.peerId
     await nodes[0].waitForNextHeartbeat()
     check nodes[0].mesh.hasPeerId(topic, peerId)
     let peer = nodes[0].getPeerByPeerId(topic, peerId)
@@ -544,7 +544,7 @@ suite "GossipSub Component - Priority Queues":
     nodes[2].subscribe(topic, voidTopicHandler)
     waitSubscribeChain(nodes, topic)
 
-    let peerId = nodes[2].switch.peerInfo.peerId
+    let peerId = nodes[2].switch.peerId
     await nodes[1].waitForNextHeartbeat()
     check nodes[1].mesh.hasPeerId(topic, peerId)
     let peer = nodes[1].getPeerByPeerId(topic, peerId)

@@ -48,8 +48,8 @@ suite "Service Discovery Component - Registrar Closer Peers":
 
     # serviceOnlyNode has addresses in the peer store but is not in the main Kad table.
     # Insert it into RegT only.
-    registrarNode.switch.peerStore[AddressBook][serviceOnlyNode.switch.peerInfo.peerId] =
-      serviceOnlyNode.switch.peerInfo.addrs
+    registrarNode.switch.peerStore[AddressBook][serviceOnlyNode.switch.peerId] =
+      serviceOnlyNode.switch.peerAddrs
 
     discard registrarNode.rtManager.addService(
       serviceId, registrarNode.rtable, registrarNode.config.replication,
@@ -58,22 +58,20 @@ suite "Service Discovery Component - Registrar Closer Peers":
     check registrarNode.insertPeer(
       serviceId,
       PeerInfo(
-        peerId: serviceOnlyNode.switch.peerInfo.peerId,
-        addrs: serviceOnlyNode.switch.peerInfo.addrs,
+        peerId: serviceOnlyNode.switch.peerId, addrs: serviceOnlyNode.switch.peerAddrs
       ),
     )
 
     let adBytes = makeAdvertisement(serviceName).encode().get()
-    let response = await advertiserNode.sendRegister(
-      registrarNode.switch.peerInfo.peerId, serviceId, adBytes
-    )
+    let response =
+      await advertiserNode.sendRegister(registrarNode.switch.peerId, serviceId, adBytes)
 
     check response.isOk()
     let closerPeerIds = response.get().closerPeers.mapIt(it.peerId)
 
     check:
-      serviceOnlyNode.switch.peerInfo.peerId in closerPeerIds
-      kadOnlyNode.switch.peerInfo.peerId in closerPeerIds
+      serviceOnlyNode.switch.peerId in closerPeerIds
+      kadOnlyNode.switch.peerId in closerPeerIds
 
   asyncTest "GET_ADS closerPeers come from RegT when available":
     let conf = ServiceDiscoveryConfig.new(safetyParam = 0.0)
@@ -99,8 +97,8 @@ suite "Service Discovery Component - Registrar Closer Peers":
     # serviceOnlyNode has addresses in the peer store but is not in the main Kad table.
     # Insert it into RegT only.
 
-    registrarNode.switch.peerStore[AddressBook][serviceOnlyNode.switch.peerInfo.peerId] =
-      serviceOnlyNode.switch.peerInfo.addrs
+    registrarNode.switch.peerStore[AddressBook][serviceOnlyNode.switch.peerId] =
+      serviceOnlyNode.switch.peerAddrs
 
     discard registrarNode.rtManager.addService(
       serviceId, registrarNode.rtable, registrarNode.config.replication,
@@ -109,12 +107,11 @@ suite "Service Discovery Component - Registrar Closer Peers":
     check registrarNode.insertPeer(
       serviceId,
       PeerInfo(
-        peerId: serviceOnlyNode.switch.peerInfo.peerId,
-        addrs: serviceOnlyNode.switch.peerInfo.addrs,
+        peerId: serviceOnlyNode.switch.peerId, addrs: serviceOnlyNode.switch.peerAddrs
       ),
     )
 
-    let serviceOnlyKey = serviceOnlyNode.switch.peerInfo.peerId.toKey()
+    let serviceOnlyKey = serviceOnlyNode.switch.peerId.toKey()
 
     check:
       not discovererNode.rtable.hasPeer(serviceOnlyKey)
@@ -141,7 +138,7 @@ suite "Service Discovery Component - Registrar Closer Peers":
     while others.len < 12 or buckets.min() == buckets.max():
       let node = setupServiceDiscoveryNode(discoConfig = conf)
       others.add(node)
-      keys.add(node.switch.peerInfo.peerId.toKey())
+      keys.add(node.switch.peerId.toKey())
       buckets.add(rtable.bucketIndex(keys[^1]))
 
     startAndDeferStop(@[registrarNode] & others)
@@ -162,13 +159,11 @@ suite "Service Discovery Component - Registrar Closer Peers":
     # Ask as a peer other than the target.
     let requester = others[(targetIdx + 1) mod others.len]
     let response = registrarNode.getAdvertisements(
-      requester.switch.peerInfo.peerId,
+      requester.switch.peerId,
       Message(msgType: Opt.some(MessageType.getAds), key: Opt.some(serviceId)),
     )
 
-    check response.closerPeers.toPeerIds() == @[
-      others[targetIdx].switch.peerInfo.peerId
-    ]
+    check response.closerPeers.toPeerIds() == @[others[targetIdx].switch.peerId]
 
   asyncTest "GET_ADS closerPeers without a RegT follow the configured bucketsCount":
     # With one service bucket every peer shares it, so kRegister = 1 caps the
@@ -184,7 +179,7 @@ suite "Service Discovery Component - Registrar Closer Peers":
     var prefixLens: seq[int]
     while prefixLens.len < 2 or prefixLens.min() == prefixLens.max():
       let node = setupServiceDiscoveryNode(discoConfig = conf)
-      let hashed = Key.fromBytes(node.switch.peerInfo.peerId.toKey().hashFor(hasher))
+      let hashed = Key.fromBytes(node.switch.peerId.toKey().hashFor(hasher))
       others.add(node)
       prefixLens.add(xorDistance(serviceId, hashed).leadingZeros())
 
@@ -193,11 +188,11 @@ suite "Service Discovery Component - Registrar Closer Peers":
       await connect(registrarNode, node)
 
     checkUntilTimeout:
-      others.allIt(registrarNode.rtable.hasPeer(it.switch.peerInfo.peerId.toKey()))
+      others.allIt(registrarNode.rtable.hasPeer(it.switch.peerId.toKey()))
     check registrarNode.rtManager.getTable(serviceId).isNone()
 
     let response = registrarNode.getAdvertisements(
-      others[0].switch.peerInfo.peerId,
+      others[0].switch.peerId,
       Message(msgType: Opt.some(MessageType.getAds), key: Opt.some(serviceId)),
     )
 
@@ -217,14 +212,14 @@ suite "Service Discovery Component - Registrar Closer Peers":
     await connect(registrarNode, requester)
 
     let serviceId = serviceName.hashServiceId()
-    let sharedBucketIds = sameBucketNodes.mapIt(it.switch.peerInfo.peerId)
+    let sharedBucketIds = sameBucketNodes.mapIt(it.switch.peerId)
 
     check:
       conf.kRegister == 3
       sharedBucketIds.allIt(registrarNode.rtable.hasPeer(it.toKey()))
 
     let response = registrarNode.getAdvertisements(
-      requester.switch.peerInfo.peerId,
+      requester.switch.peerId,
       Message(msgType: Opt.some(MessageType.getAds), key: Opt.some(serviceId)),
     )
 
@@ -240,7 +235,7 @@ suite "Service Discovery Component - Registrar Closer Peers":
     startAndDeferStop(@[registrarNode, requester])
     await connect(registrarNode, requester)
 
-    let requesterId = requester.switch.peerInfo.peerId
+    let requesterId = requester.switch.peerId
     check registrarNode.rtable.hasPeer(requesterId.toKey())
 
     let response = registrarNode.getAdvertisements(
@@ -272,13 +267,13 @@ suite "Service Discovery Component - Registrar Closer Peers":
       .encode()
       .get()
     let confirmedResponse = await confirmedNode.sendRegister(
-      registrarNode.switch.peerInfo.peerId, serviceId, confirmedAdBytes
+      registrarNode.switch.peerId, serviceId, confirmedAdBytes
     )
     check:
       confirmedResponse.isOk()
       confirmedResponse.get().status == kad_protobuf.RegistrationStatus.Confirmed
 
-    let confirmedKey = confirmedNode.switch.peerInfo.peerId.toKey()
+    let confirmedKey = confirmedNode.switch.peerId.toKey()
     let tableAfterConfirmed = registrarNode.rtManager.getTable(serviceId)
     check:
       tableAfterConfirmed.isSome()
@@ -288,7 +283,7 @@ suite "Service Discovery Component - Registrar Closer Peers":
     # seeded into it from the main Kad table.
     await connect(registrarNode, waitNode)
 
-    let waitKey = waitNode.switch.peerInfo.peerId.toKey()
+    let waitKey = waitNode.switch.peerId.toKey()
     check not tableAfterConfirmed.get().hasPeer(waitKey)
 
     # The cache is full so the registrar returns Wait.
@@ -297,9 +292,8 @@ suite "Service Discovery Component - Registrar Closer Peers":
       )
       .encode()
       .get()
-    let waitResponse = await waitNode.sendRegister(
-      registrarNode.switch.peerInfo.peerId, serviceId, waitAdBytes
-    )
+    let waitResponse =
+      await waitNode.sendRegister(registrarNode.switch.peerId, serviceId, waitAdBytes)
     check:
       waitResponse.isOk()
       waitResponse.get().status == kad_protobuf.RegistrationStatus.Wait
@@ -322,21 +316,20 @@ suite "Service Discovery Component - Registrar Closer Peers":
 
     let serviceName = "service"
     let serviceId = serviceName.hashServiceId()
-    let senderId = unmountedNode.switch.peerInfo.peerId
+    let senderId = unmountedNode.switch.peerId
 
-    unmountedNode.switch.peerStore[AddressBook][registrarNode.switch.peerInfo.peerId] =
-      registrarNode.switch.peerInfo.addrs
+    unmountedNode.switch.peerStore[AddressBook][registrarNode.switch.peerId] =
+      registrarNode.switch.peerAddrs
     registrarNode.switch.peerStore[AddressBook][senderId] =
-      unmountedNode.switch.peerInfo.addrs
+      unmountedNode.switch.peerAddrs
     discard registrarNode.rtManager.addService(
       serviceId, registrarNode.rtable, registrarNode.config.replication,
       conf.bucketsCount, Interest,
     )
 
     let adBytes = makeAdvertisement(serviceName).encode().get()
-    let response = await unmountedNode.sendRegister(
-      registrarNode.switch.peerInfo.peerId, serviceId, adBytes
-    )
+    let response =
+      await unmountedNode.sendRegister(registrarNode.switch.peerId, serviceId, adBytes)
 
     check:
       response.isOk()
@@ -355,19 +348,18 @@ suite "Service Discovery Component - Registrar Closer Peers":
     startAndDeferStop(@[registrarNode, senderNode])
 
     let serviceId = "service".hashServiceId()
-    let senderId = senderNode.switch.peerInfo.peerId
+    let senderId = senderNode.switch.peerId
 
-    senderNode.switch.peerStore[AddressBook][registrarNode.switch.peerInfo.peerId] =
-      registrarNode.switch.peerInfo.addrs
-    registrarNode.switch.peerStore[AddressBook][senderId] =
-      senderNode.switch.peerInfo.addrs
+    senderNode.switch.peerStore[AddressBook][registrarNode.switch.peerId] =
+      registrarNode.switch.peerAddrs
+    registrarNode.switch.peerStore[AddressBook][senderId] = senderNode.switch.peerAddrs
     discard registrarNode.rtManager.addService(
       serviceId, registrarNode.rtable, registrarNode.config.replication,
       conf.bucketsCount, Interest,
     )
 
     let response = await senderNode.sendRegister(
-      registrarNode.switch.peerInfo.peerId, serviceId, @[1'u8, 2, 3, 4]
+      registrarNode.switch.peerId, serviceId, @[1'u8, 2, 3, 4]
     )
 
     check:
@@ -398,15 +390,14 @@ suite "Service Discovery Component - Registrar Closer Peers":
 
     # Create RegT via a Confirmed registration before the discoverer is
     # connected, so the discoverer is not seeded into it.
-    let response = await advertiserNode.sendRegister(
-      registrarNode.switch.peerInfo.peerId, serviceId, adBytes
-    )
+    let response =
+      await advertiserNode.sendRegister(registrarNode.switch.peerId, serviceId, adBytes)
     check response.isOk()
     check response.get().status == kad_protobuf.RegistrationStatus.Confirmed
 
     await connect(registrarNode, discovererNode)
 
-    let discovererKey = discovererNode.switch.peerInfo.peerId.toKey()
+    let discovererKey = discovererNode.switch.peerId.toKey()
     let tableBefore = registrarNode.rtManager.getTable(serviceId)
     check:
       tableBefore.isSome()

@@ -67,16 +67,12 @@ proc setupPair(
 proc sendRequest(
     sender: MessageSender, server: Switch, payload: seq[byte], timeout: Duration
 ): Future[Result[seq[byte], SendError]] {.async: (raises: [CancelledError]).} =
-  await sender.sendRequest(
-    server.peerInfo.peerId, server.peerInfo.addrs, payload, timeout
-  )
+  await sender.sendRequest(server.peerId, server.peerAddrs, payload, timeout)
 
 proc sendMessage(
     sender: MessageSender, server: Switch, payload: seq[byte], timeout: Duration
 ): Future[Result[void, SendError]] {.async: (raises: [CancelledError]).} =
-  await sender.sendMessage(
-    server.peerInfo.peerId, server.peerInfo.addrs, payload, timeout
-  )
+  await sender.sendMessage(server.peerId, server.peerAddrs, payload, timeout)
 
 proc faultSender(stream: FaultStream): MessageSender {.raises: [LPError].} =
   let base = makeStandardSwitch(TcpAutoAddress)
@@ -227,7 +223,7 @@ suite "KadDHT message sender":
 
     check (await sender.sendRequest(server, @[byte 1], 1.seconds)).isOk()
 
-    await sender.dropPeer(server.peerInfo.peerId)
+    await sender.dropPeer(server.peerId)
 
     check (await sender.sendRequest(server, @[byte 2], 1.seconds)).isOk()
     check proto.streams == 2
@@ -345,7 +341,7 @@ suite "KadDHT message sender":
     let sender = MessageSender.new(client, TestCodec, MaxTestMsgSize)
     check (await sender.sendRequest(server, @[byte 1], 1.seconds)).isOk()
 
-    let ps = sender.senders.getOrDefault(server.peerInfo.peerId)
+    let ps = sender.senders.getOrDefault(server.peerId)
     require not ps.isNil()
     check not ps.watchFut.isNil()
 
@@ -475,7 +471,7 @@ suite "KadDHT message sender":
       await sender.stop()
       await stale.close()
 
-    let peerId = server.peerInfo.peerId
+    let peerId = server.peerId
     let ps = sender.senderFor(peerId)
     ps.stream = stale
 
@@ -495,11 +491,11 @@ suite "KadDHT message sender":
     defer:
       await sender.stop()
 
-    let peerId = server.peerInfo.peerId
+    let peerId = server.peerId
     check (await sender.sendRequest(server, @[byte 1], 1.seconds)).isOk()
     let first = client.connManager.getConnections()[peerId]
     await client.connect(
-      peerId, server.peerInfo.addrs, forceDial = true, reuseConnection = false
+      peerId, server.peerAddrs, forceDial = true, reuseConnection = false
     )
     let second = client.connManager.getConnections()[peerId].filterIt(it notin first)
     require second.len == 1

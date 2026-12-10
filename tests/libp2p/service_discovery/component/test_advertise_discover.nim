@@ -61,8 +61,8 @@ suite "Service Discovery Component - Advertise Discover":
 
     let serviceId = "service"
     let serviceHash = serviceId.hashServiceId()
-    let peerAKey = peerA.switch.peerInfo.peerId.toKey()
-    let peerBKey = peerB.switch.peerInfo.peerId.toKey()
+    let peerAKey = peerA.switch.peerId.toKey()
+    let peerBKey = peerB.switch.peerId.toKey()
 
     check:
       hasPeer(discovererNode.rtable, peerAKey)
@@ -105,8 +105,8 @@ suite "Service Discovery Component - Advertise Discover":
     checkUntilTimeout:
       block:
         let ads = registrarNode.getAdsInCache(serviceId)
-        ads.anyIt(it.data.peerId == advertiserA.switch.peerInfo.peerId) and
-          ads.anyIt(it.data.peerId == advertiserB.switch.peerInfo.peerId)
+        ads.anyIt(it.data.peerId == advertiserA.switch.peerId) and
+          ads.anyIt(it.data.peerId == advertiserB.switch.peerId)
 
     checkUntilTimeout:
       block:
@@ -142,11 +142,11 @@ suite "Service Discovery Component - Advertise Discover":
     checkUntilTimeout:
       block:
         let foundA = await discovererNode.lookup(svcAId)
-        foundA.get().anyIt(it.data.peerId == advertiserNode.switch.peerInfo.peerId) and
+        foundA.get().anyIt(it.data.peerId == advertiserNode.switch.peerId) and
           foundA.get().len == 1
       block:
         let foundB = await discovererNode.lookup(svcBId)
-        foundB.get().anyIt(it.data.peerId == advertiserNode.switch.peerInfo.peerId) and
+        foundB.get().anyIt(it.data.peerId == advertiserNode.switch.peerId) and
           foundB.get().len == 1
           # Regression for vacp2p/nim-libp2p#2431: this lookup previously returned a duplicate.
 
@@ -210,7 +210,7 @@ suite "Service Discovery Component - Advertise Discover":
 
     check advertiserNode.addProvidedService(service).isOk()
 
-    let otherKey = otherNode.switch.peerInfo.peerId.toKey()
+    let otherKey = otherNode.switch.peerId.toKey()
     checkUntilTimeout:
       advertiserNode.rtManager.getTable(serviceId).get().hasPeer(otherKey)
 
@@ -233,7 +233,7 @@ suite "Service Discovery Component - Advertise Discover":
       registrarNode.countAdsInCache(serviceId) == 1
 
     let ads = registrarNode.getAdsInCache(serviceId)
-    check ads[0].data.peerId == advertiserNode.switch.peerInfo.peerId
+    check ads[0].data.peerId == advertiserNode.switch.peerId
 
   asyncTest "remote registration task terminates after one Confirmed cycle and maintenance refills the slot":
     let conf = ServiceDiscoveryConfig.new(advertExpiry = 300.millis, safetyParam = 0.0)
@@ -254,7 +254,7 @@ suite "Service Discovery Component - Advertise Discover":
     # Capture the remote tasks that were started for this service
     # (the local registration now lives in localRegistrationLoop, not in running).
     var remoteTasks = advertiserNode.advertiser.running.filterIt(
-      it.serviceId == serviceId and it.registrar != advertiserNode.switch.peerInfo.peerId
+      it.serviceId == serviceId and it.registrar != advertiserNode.switch.peerId
     )
 
     check remoteTasks.len > 0
@@ -271,7 +271,7 @@ suite "Service Discovery Component - Advertise Discover":
 
     # There should now be new remote registration task(s) for the service.
     remoteTasks = advertiserNode.advertiser.running.filterIt(
-      it.serviceId == serviceId and it.registrar != advertiserNode.switch.peerInfo.peerId
+      it.serviceId == serviceId and it.registrar != advertiserNode.switch.peerId
     )
 
     check remoteTasks.len > 0
@@ -298,7 +298,7 @@ suite "Service Discovery Component - Advertise Discover":
 
     # The advertiser should hit Rejected, break its retry loop, and return.
     await advertiserNode.advertiseToRegistrar(
-      serviceId, registrarNode.switch.peerInfo.peerId, Opt.none(Ticket), badAdvert
+      serviceId, registrarNode.switch.peerId, Opt.none(Ticket), badAdvert
     )
 
     check registrarNode.countAdsInCache(serviceId) == 0
@@ -341,8 +341,7 @@ suite "Service Discovery Component - Advertise Discover":
 
     let advertiserNode = setupServiceDiscoveryNode(
       discoConfig = conf,
-      bootstrapNodes =
-        @[(registrarNode.switch.peerInfo.peerId, registrarNode.switch.peerInfo.addrs)],
+      bootstrapNodes = @[(registrarNode.switch.peerId, registrarNode.switch.peerAddrs)],
       services = @[serviceA, serviceB],
     )
 
@@ -382,8 +381,7 @@ suite "Service Discovery Component - Advertise Discover":
     check advertiserNode.insertPeer(
       serviceId,
       PeerInfo(
-        peerId: lateRegistrar.switch.peerInfo.peerId,
-        addrs: lateRegistrar.switch.peerInfo.addrs,
+        peerId: lateRegistrar.switch.peerId, addrs: lateRegistrar.switch.peerAddrs
       ),
     )
 

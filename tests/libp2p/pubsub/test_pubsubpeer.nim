@@ -102,7 +102,7 @@ suite "PubSubPeer send stream":
       sw = makeStandardSwitch(TcpAutoAddress)
       remote = makeStandardSwitch(TcpAutoAddress)
       gossip = GossipSub.init(sw, rng = rng())
-      remoteId = remote.peerInfo.peerId
+      remoteId = remote.peerId
     sw.mount(gossip)
     await sw.start()
     await remote.start()
@@ -119,7 +119,7 @@ suite "PubSubPeer send stream":
     sw.addPeerEventHandler(onJoined, PeerEventKind.Joined)
     for codec in remote.peerInfo.protocols:
       remote.setAdvertised(codec, false)
-    await sw.connect(remoteId, remote.peerInfo.addrs)
+    await sw.connect(remoteId, remote.peerAddrs)
     check:
       remoteId in sw.peerStore[ProtoBook]
       remoteId notin gossip.peers
@@ -130,7 +130,7 @@ suite "PubSubPeer send stream":
     await sw.disconnect(remoteId)
     sw.peerStore[ProtoBook][remoteId] = gossip.codecs
     check remoteId notin gossip.peers
-    await sw.connect(remoteId, remote.peerInfo.addrs)
+    await sw.connect(remoteId, remote.peerAddrs)
     check remoteId notin gossip.peers
     check joined == 2
 
@@ -156,13 +156,13 @@ suite "PubSubPeer send stream":
     let
       sw = makeStandardSwitch(TcpAutoAddress)
       remote = makeStandardSwitch(TcpAutoAddress)
-      remoteId = remote.peerInfo.peerId
+      remoteId = remote.peerId
     await sw.start()
     await remote.start()
     defer:
       await sw.stop()
       await remote.stop()
-    await sw.connect(remoteId, remote.peerInfo.addrs)
+    await sw.connect(remoteId, remote.peerAddrs)
     let gossip = GossipSub.init(sw, rng = rng())
     await gossip.start()
     sw.mount(gossip)
@@ -187,20 +187,20 @@ suite "PubSubPeer send stream":
       sw = makeStandardSwitch(TcpAutoAddress)
       remote = makeStandardSwitch(TcpAutoAddress)
       gossip = GossipSub.init(sw, rng = rng())
-      remoteId = remote.peerInfo.peerId
+      remoteId = remote.peerId
     sw.mount(gossip)
     await sw.start()
     await remote.start()
     defer:
       await sw.stop()
       await remote.stop()
-    await sw.connect(remoteId, remote.peerInfo.addrs)
+    await sw.connect(remoteId, remote.peerAddrs)
     check remoteId notin gossip.peers
     let remoteGossip = GossipSub.init(remote, rng = rng())
     await remoteGossip.start()
     remote.mount(remoteGossip)
     let received = gossip.notifyRecvStream()
-    remoteGossip.subscribePeer(sw.peerInfo.peerId)
+    remoteGossip.subscribePeer(sw.peerId)
     await received.wait()
     require remoteId in gossip.peers
     await gossip.peers[remoteId].waitForSendStream()
@@ -212,7 +212,7 @@ suite "PubSubPeer send stream":
         sw = makeStandardSwitch(TcpAutoAddress)
         remote = makeStandardSwitch(TcpAutoAddress)
         gossip = GossipSub.init(sw, rng = rng())
-        remoteId = remote.peerInfo.peerId
+        remoteId = remote.peerId
         dialer = FlakyDialer(failures: int.high)
       sw.mount(gossip)
       await sw.start()
@@ -222,7 +222,7 @@ suite "PubSubPeer send stream":
         await remote.stop()
 
       for connection in 1 .. 2:
-        await sw.connect(remoteId, remote.peerInfo.addrs)
+        await sw.connect(remoteId, remote.peerAddrs)
         discard sw.peerStore[ProtoBook].del(remoteId)
         let peer = gossip.getOrCreatePeer(remoteId, gossip.codecs)
         let openStream = peer.getStream
@@ -246,7 +246,7 @@ suite "PubSubPeer send stream":
           let remoteGossip = GossipSub.init(remote, rng = rng())
           await remoteGossip.start()
           remote.mount(remoteGossip)
-          remoteGossip.subscribePeer(sw.peerInfo.peerId)
+          remoteGossip.subscribePeer(sw.peerId)
           await peer.waitForSendStream()
         else:
           dialer.failures = dialer.attempts + 2
@@ -367,9 +367,7 @@ suite "PubSubPeer send stream":
     defer:
       await dialer.stop()
       await listener.stop()
-    let other = await dialer.dial(
-      listener.peerInfo.peerId, listener.peerInfo.addrs, TestOtherCodec
-    )
+    let other = await dialer.dial(listener.peerId, listener.peerAddrs, TestOtherCodec)
     # Complete optimistic negotiation so this idle stream does not block mplex reads.
     await other.writeLp(@[byte 41])
     check (await other.readLp(1024)) == @[byte 41]
@@ -384,7 +382,7 @@ suite "PubSubPeer send stream":
       if attempts.len == 3:
         thirdAttempt.complete()
       try:
-        return await dialer.dial(listener.peerInfo.peerId, GossipSubCodec_12)
+        return await dialer.dial(listener.peerId, GossipSubCodec_12)
       except DialFailedError as e:
         raise newException(GetStreamDialError, e.msg)
 

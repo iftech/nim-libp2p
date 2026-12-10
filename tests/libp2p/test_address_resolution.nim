@@ -170,7 +170,7 @@ suite "Explicit address resolution":
       publications == 1
       first.calls == 1
       second.calls == 1
-      switch.peerInfo.addrs.len == switch.addressManager.boundAddrs.len + 2
+      switch.peerAddrs.len == switch.addressManager.boundAddrs.len + 2
     let revision = switch.addressManager.revision
     await switch.stop()
     check:
@@ -376,7 +376,7 @@ suite "Explicit address resolution":
     firstGate.fire()
     checkUntilTimeout:
       calls == 2
-    check candidate in switch.peerInfo.addrs
+    check candidate in switch.peerAddrs
     secondGate.fire()
     await pending
     checkUntilTimeout:
@@ -398,10 +398,10 @@ suite "Explicit address resolution":
       AddrSource.PortMapped,
     )
     await switch.refreshAddresses()
-    check extra notin switch.peerInfo.addrs
+    check extra notin switch.peerAddrs
     includeExtra = true
     await switch.refreshAddresses()
-    check extra in switch.peerInfo.addrs
+    check extra in switch.peerAddrs
 
   asyncTest "cancelling a refresh caller leaves the shared worker running":
     let switch = makeStandardSwitch(ma("/memorytransport/*"))
@@ -427,7 +427,7 @@ suite "Explicit address resolution":
     check not other.finished()
     gate.fire()
     await other
-    check extra in switch.peerInfo.addrs
+    check extra in switch.peerAddrs
 
   asyncTest "an unpublished resolution does not consume a pending publication":
     let switch = makeStandardSwitch(ma("/memorytransport/*"))
@@ -436,14 +436,14 @@ suite "Explicit address resolution":
     switch.addressManager.setAnnouncedAddrs(announced)
     check not (await switch.addressManager.resolve()).stale
     checkUntilTimeout:
-      switch.peerInfo.addrs == announced
+      switch.peerAddrs == announced
       switch.localPeerInfo.addressRevision == switch.addressManager.revision
 
   asyncTest "refresh before startup defers publication":
     let switch = makeStandardSwitch(ma("/memorytransport/*"))
     await switch.refreshAddresses()
     check:
-      switch.peerInfo.addrs.len == 0
+      switch.peerAddrs.len == 0
       switch.localPeerInfo.addressRevision < switch.addressManager.revision
       not switch.addressManager.isRunning
 
@@ -461,5 +461,5 @@ suite "Explicit address resolution":
 
     check:
       protocol.observed.len > 0
-      protocol.observed == switch.peerInfo.addrs
+      protocol.observed == switch.peerAddrs
       protocol.observed == switch.addressManager.boundAddrs

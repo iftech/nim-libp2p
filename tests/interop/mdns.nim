@@ -38,13 +38,18 @@ proc waitForPeers*(
     discovery: ref MdnsDiscovery, timeout: Duration
 ): Future[LPResult[void]] {.async: (raises: [CancelledError]).} =
   # A timed-out or cancelled waiter must leave shared discovery state intact.
-  if not discovery.completed.finished() and
-      (timeout.isZero() or not await discovery.completed.join().withTimeout(timeout)):
-    return err(
+  if discovery.completed.finished:
+    return ok()
+  if timeout.isZero():
+    return err("mDNS discovery timed out; timeout was zero")
+
+  if not await discovery.completed.join().withTimeout(timeout): #nolint
+    err(
       "mDNS discovery timed out; discovered " & $discovery.peers.len & " of " &
         $discovery.expected & " peers"
     )
-  return ok()
+  else:
+    ok()
 
 proc mdnsInteropTest*(
     expectedPeers: int, timeout: Duration
@@ -54,7 +59,7 @@ proc mdnsInteropTest*(
     address = ?MultiAddress.init("/ip4/0.0.0.0/tcp/0")
 
   proc onPeerFound(node: Switch, peer: MdnsPeer) {.async: (raises: [CancelledError]).} =
-    discovery.observe(node.peerInfo.peerId, peer.peerId)
+    discovery.observe(node.peerId, peer.peerId)
 
   let node =
     try:

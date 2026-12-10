@@ -130,9 +130,7 @@ suite "KadDHT Switch Builder":
     var switch1 = makeStandardSwitchBuilder(TcpAutoAddress).withKademlia().build()
 
     var switch2 = makeStandardSwitchBuilder(TcpAutoAddress)
-      .withKademlia(
-        bootstrapNodes = @[(switch1.peerInfo.peerId, switch1.peerInfo.addrs)]
-      )
+      .withKademlia(bootstrapNodes = @[(switch1.peerId, switch1.peerAddrs)])
       .build()
 
     await allFutures(switch1.start(), switch2.start())
@@ -147,7 +145,7 @@ suite "KadDHT Switch Builder":
 
     let kad2 = KadDHT.new(
       switch2,
-      bootstrapNodes = @[(switch1.peerInfo.peerId, switch1.peerInfo.addrs)],
+      bootstrapNodes = @[(switch1.peerId, switch1.peerAddrs)],
       rng = rng(),
       isServer = false,
     )

@@ -173,12 +173,10 @@ proc setupServiceDiscoveryNodes*(
 
 proc connect*(disco1, disco2: ServiceDiscovery) {.async.} =
   ## Bidirectionally connect two ServiceDiscovery instances.
-  discard disco1.rtable.insert(disco2.switch.peerInfo.peerId)
-  discard disco2.rtable.insert(disco1.switch.peerInfo.peerId)
-  disco1.switch.peerStore[AddressBook][disco2.switch.peerInfo.peerId] =
-    disco2.switch.peerInfo.addrs
-  disco2.switch.peerStore[AddressBook][disco1.switch.peerInfo.peerId] =
-    disco1.switch.peerInfo.addrs
+  discard disco1.rtable.insert(disco2.switch.peerId)
+  discard disco2.rtable.insert(disco1.switch.peerId)
+  disco1.switch.peerStore[AddressBook][disco2.switch.peerId] = disco2.switch.peerAddrs
+  disco2.switch.peerStore[AddressBook][disco1.switch.peerId] = disco1.switch.peerAddrs
 
 proc hasPeer*(rtable: RoutingTable, peerKey: Key): bool =
   peerKey in rtable
@@ -303,9 +301,7 @@ proc seedAds*(
 proc containsPeer*(
     response: LPResult[seq[Advertisement]], node: ServiceDiscovery
 ): bool =
-  response.isOk() and response.get().anyIt(
-    it.data.peerId == node.switch.peerInfo.peerId
-  )
+  response.isOk() and response.get().anyIt(it.data.peerId == node.switch.peerId)
 
 const
   serviceName = "service"

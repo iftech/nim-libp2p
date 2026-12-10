@@ -63,7 +63,7 @@ proc tryReserveOnMockRelay(
     await mockRelay.stop()
 
   # Copy the value out before the deferred await frees the inner future.
-  let rsvp = await cl.tryReserve(mockRelay.peerInfo.peerId, mockRelay.peerInfo.addrs)
+  let rsvp = await cl.tryReserve(mockRelay.peerId, mockRelay.peerAddrs)
   rsvp
 
 suite "Circuit Relay V2":
@@ -254,7 +254,7 @@ suite "Circuit Relay V2":
       await rel.start()
       await src1.connect(rel)
       await src2.connect(rel)
-      rsvp = await cl1.reserve(rel.peerInfo.peerId, rel.peerInfo.addrs)
+      rsvp = await cl1.reserve(rel.peerId, rel.peerAddrs)
       range = now().utc + (ttl - 3).seconds .. now().utc + (ttl + 3).seconds
       check:
         rsvp.expire.int64.fromUnix.utc in range
@@ -273,24 +273,24 @@ suite "Circuit Relay V2":
     asyncTest "Holder refreshes its reservation on a full relay":
       privateAccess(Relay)
       let
-        holder = src1.peerInfo.peerId
+        holder = src1.peerId
         clockStep = 1.seconds
         before = rv2.rsvp[holder] - clockStep
         count = rv2.rsvp.len()
       # The Windows clock is coarse, so a fast refresh can store the same expiry.
       rv2.rsvp[holder] = before
 
-      let refreshed = await cl1.reserve(rel.peerInfo.peerId, rel.peerInfo.addrs)
+      let refreshed = await cl1.reserve(rel.peerId, rel.peerAddrs)
       check:
         refreshed.expire.int64.fromUnix.utc in range
         rv2.rsvp[holder] > before
         rv2.rsvp.len() == count
 
       expect ReservationError:
-        discard await cl2.reserve(rel.peerInfo.peerId, rel.peerInfo.addrs)
+        discard await cl2.reserve(rel.peerId, rel.peerAddrs)
 
     asyncTest "tryReserve returns a refused reservation as an error":
-      let res = await cl2.tryReserve(rel.peerInfo.peerId, rel.peerInfo.addrs)
+      let res = await cl2.tryReserve(rel.peerId, rel.peerAddrs)
       check:
         res.isOfError(ReservationFailedCause)
 
@@ -333,9 +333,9 @@ suite "Circuit Relay V2":
 
     asyncTest "Too many reservations + Reconnect":
       expect ReservationError:
-        discard await cl2.reserve(rel.peerInfo.peerId, rel.peerInfo.addrs)
+        discard await cl2.reserve(rel.peerId, rel.peerAddrs)
       await rel.disconnect(src1)
-      rsvp = await cl2.reserve(rel.peerInfo.peerId, rel.peerInfo.addrs)
+      rsvp = await cl2.reserve(rel.peerId, rel.peerAddrs)
       range = now().utc + (ttl - 3).seconds .. now().utc + (ttl + 3).seconds
       check:
         rsvp.expire.int64.fromUnix.utc in range
@@ -344,7 +344,7 @@ suite "Circuit Relay V2":
 
     asyncTest "Reservation ttl expires":
       await sleepAsync(chronos.timer.seconds(ttl + 1))
-      rsvp = await cl1.reserve(rel.peerInfo.peerId, rel.peerInfo.addrs)
+      rsvp = await cl1.reserve(rel.peerId, rel.peerAddrs)
       range = now().utc + (ttl - 3).seconds .. now().utc + (ttl + 3).seconds
       check:
         rsvp.expire.int64.fromUnix.utc in range
@@ -353,7 +353,7 @@ suite "Circuit Relay V2":
 
     asyncTest "Connect to a circuit address without a destination peer id fails":
       let circuit = MultiAddress
-        .init($rel.peerInfo.addrs[0] & "/p2p/" & $rel.peerInfo.peerId & "/p2p-circuit")
+        .init($rel.peerAddrs[0] & "/p2p/" & $rel.peerId & "/p2p-circuit")
         .get()
 
       expect DialFailedError:
@@ -364,9 +364,7 @@ suite "Circuit Relay V2":
         rv2add = Relay.new()
         addrs = @[
           MultiAddress
-            .init(
-              $rel.peerInfo.addrs[0] & "/p2p/" & $rel.peerInfo.peerId & "/p2p-circuit"
-            )
+            .init($rel.peerAddrs[0] & "/p2p/" & $rel.peerId & "/p2p-circuit")
             .get()
         ]
       rv2add.setup(src2)
@@ -374,14 +372,14 @@ suite "Circuit Relay V2":
       src2.mount(rv2add)
       rv2.maxCircuit.inc()
 
-      rsvp = await cl2.reserve(rel.peerInfo.peerId, rel.peerInfo.addrs)
+      rsvp = await cl2.reserve(rel.peerId, rel.peerAddrs)
       range = now().utc + (ttl - 3).seconds .. now().utc + (ttl + 3).seconds
       check:
         rsvp.expire.int64.fromUnix.utc in range
         rsvp.limitDuration == ldur
         rsvp.limitData == ldata
       expect ReservationError:
-        discard await cl1.reserve(src2.peerInfo.peerId, addrs)
+        discard await cl1.reserve(src2.peerId, addrs)
 
   for (useYamux, muxName) in [(false, "Mplex"), (true, "Yamux")]:
     let (useYamux, muxName) = (useYamux, muxName) # capture loop vars for the closures
@@ -445,17 +443,15 @@ suite "Circuit Relay V2":
         await dst.start()
 
         let addrs = MultiAddress
-          .init(
-            $rel.peerInfo.addrs[0] & "/p2p/" & $rel.peerInfo.peerId & "/p2p-circuit"
-          )
+          .init($rel.peerAddrs[0] & "/p2p/" & $rel.peerId & "/p2p-circuit")
           .get()
 
         await src.connect(rel)
         await dst.connect(rel)
 
-        rsvp = await dstCl.reserve(rel.peerInfo.peerId, rel.peerInfo.addrs)
+        rsvp = await dstCl.reserve(rel.peerId, rel.peerAddrs)
 
-        stream = await src.dial(dst.peerInfo.peerId, @[addrs], customProtoCodec)
+        stream = await src.dial(dst.peerId, @[addrs], customProtoCodec)
         await stream.writeLp("test1")
         check:
           "test2" == string.fromBytes(await stream.readLp(1024))
@@ -496,16 +492,14 @@ suite "Circuit Relay V2":
         await dst.start()
 
         let addrs = MultiAddress
-          .init(
-            $rel.peerInfo.addrs[0] & "/p2p/" & $rel.peerInfo.peerId & "/p2p-circuit"
-          )
+          .init($rel.peerAddrs[0] & "/p2p/" & $rel.peerId & "/p2p-circuit")
           .get()
 
         await src.connect(rel)
         await dst.connect(rel)
 
-        rsvp = await dstCl.reserve(rel.peerInfo.peerId, rel.peerInfo.addrs)
-        stream = await src.dial(dst.peerInfo.peerId, @[addrs], customProtoCodec)
+        rsvp = await dstCl.reserve(rel.peerId, rel.peerAddrs)
+        stream = await src.dial(dst.peerId, @[addrs], customProtoCodec)
         await stream.writeLp("wanna sleep?")
         check:
           "yeah!" == string.fromBytes(await stream.readLp(1024))
@@ -560,16 +554,14 @@ suite "Circuit Relay V2":
         await dst.start()
 
         let addrs = MultiAddress
-          .init(
-            $rel.peerInfo.addrs[0] & "/p2p/" & $rel.peerInfo.peerId & "/p2p-circuit"
-          )
+          .init($rel.peerAddrs[0] & "/p2p/" & $rel.peerId & "/p2p-circuit")
           .get()
 
         await src.connect(rel)
         await dst.connect(rel)
 
-        rsvp = await dstCl.reserve(rel.peerInfo.peerId, rel.peerInfo.addrs)
-        stream = await src.dial(dst.peerInfo.peerId, @[addrs], customProtoCodec)
+        rsvp = await dstCl.reserve(rel.peerId, rel.peerAddrs)
+        stream = await src.dial(dst.peerId, @[addrs], customProtoCodec)
         await stream.writeLp("count me the better story you know")
         check:
           "do you expect a lorem ipsum or...?" ==
@@ -610,16 +602,14 @@ suite "Circuit Relay V2":
         await dst.start()
 
         let addrs = MultiAddress
-          .init(
-            $rel.peerInfo.addrs[0] & "/p2p/" & $rel.peerInfo.peerId & "/p2p-circuit"
-          )
+          .init($rel.peerAddrs[0] & "/p2p/" & $rel.peerId & "/p2p-circuit")
           .get()
 
         await src.connect(rel)
         await dst.connect(rel)
 
-        rsvp = await dstCl.reserve(rel.peerInfo.peerId, rel.peerInfo.addrs)
-        stream = await src.dial(dst.peerInfo.peerId, @[addrs], customProtoCodec)
+        rsvp = await dstCl.reserve(rel.peerId, rel.peerAddrs)
+        stream = await src.dial(dst.peerId, @[addrs], customProtoCodec)
         await stream.writeLp("test1")
         check:
           "test2" == string.fromBytes(await stream.readLp(1024))
@@ -632,7 +622,7 @@ suite "Circuit Relay V2":
         expect DialFailedError:
           await stream.close()
           await src.connect(rel)
-          stream = await src.dial(dst.peerInfo.peerId, @[addrs], customProtoCodec)
+          stream = await src.dial(dst.peerId, @[addrs], customProtoCodec)
         await allFutures(stream.close())
         await allFutures(src.stop(), dst.stop(), rel.stop())
 
@@ -661,9 +651,8 @@ suite "Circuit Relay V2":
         let addrs = @[
           MultiAddress
             .init(
-              $rel.peerInfo.addrs[0] & "/p2p/" & $rel.peerInfo.peerId &
-                "/p2p-circuit/p2p/" & $rel2.peerInfo.peerId & "/p2p/" &
-                $rel2.peerInfo.peerId & "/p2p-circuit"
+              $rel.peerAddrs[0] & "/p2p/" & $rel.peerId & "/p2p-circuit/p2p/" &
+                $rel2.peerId & "/p2p/" & $rel2.peerId & "/p2p-circuit"
             )
             .get()
         ]
@@ -672,10 +661,10 @@ suite "Circuit Relay V2":
         await rel2.connect(rel)
         await dst.connect(rel2)
 
-        rsvp = await rel2Cl.reserve(rel.peerInfo.peerId, rel.peerInfo.addrs)
-        discard await dstCl.reserve(rel2.peerInfo.peerId, rel2.peerInfo.addrs)
+        rsvp = await rel2Cl.reserve(rel.peerId, rel.peerAddrs)
+        discard await dstCl.reserve(rel2.peerId, rel2.peerAddrs)
 
-        stream = await src.dial(dst.peerInfo.peerId, addrs, customProtoCodec)
+        stream = await src.dial(dst.peerId, addrs, customProtoCodec)
         expect LPStreamError:
           discard await stream.readLp(1024)
         if not stream.isNil():
@@ -751,36 +740,24 @@ suite "Circuit Relay V2":
 
         let
           addrsABC = MultiAddress
-            .init(
-              $switchB.peerInfo.addrs[0] & "/p2p/" & $switchB.peerInfo.peerId &
-                "/p2p-circuit"
-            )
+            .init($switchB.peerAddrs[0] & "/p2p/" & $switchB.peerId & "/p2p-circuit")
             .get()
           addrsBCA = MultiAddress
-            .init(
-              $switchC.peerInfo.addrs[0] & "/p2p/" & $switchC.peerInfo.peerId &
-                "/p2p-circuit"
-            )
+            .init($switchC.peerAddrs[0] & "/p2p/" & $switchC.peerId & "/p2p-circuit")
             .get()
           addrsCAB = MultiAddress
-            .init(
-              $switchA.peerInfo.addrs[0] & "/p2p/" & $switchA.peerInfo.peerId &
-                "/p2p-circuit"
-            )
+            .init($switchA.peerAddrs[0] & "/p2p/" & $switchA.peerId & "/p2p-circuit")
             .get()
 
         await switchA.connect(switchB)
         await switchB.connect(switchC)
         await switchC.connect(switchA)
-        discard await clientA.reserve(switchC.peerInfo.peerId, switchC.peerInfo.addrs)
-        discard await clientB.reserve(switchA.peerInfo.peerId, switchA.peerInfo.addrs)
-        discard await clientC.reserve(switchB.peerInfo.peerId, switchB.peerInfo.addrs)
-        let connABC =
-          await switchA.dial(switchC.peerInfo.peerId, @[addrsABC], AbcTestCodec)
-        let connBCA =
-          await switchB.dial(switchA.peerInfo.peerId, @[addrsBCA], BcaTestCodec)
-        let connCAB =
-          await switchC.dial(switchB.peerInfo.peerId, @[addrsCAB], CabTestCodec)
+        discard await clientA.reserve(switchC.peerId, switchC.peerAddrs)
+        discard await clientB.reserve(switchA.peerId, switchA.peerAddrs)
+        discard await clientC.reserve(switchB.peerId, switchB.peerAddrs)
+        let connABC = await switchA.dial(switchC.peerId, @[addrsABC], AbcTestCodec)
+        let connBCA = await switchB.dial(switchA.peerId, @[addrsBCA], BcaTestCodec)
+        let connCAB = await switchC.dial(switchB.peerId, @[addrsCAB], CabTestCodec)
 
         await connABC.writeLp("testABC1")
         await connBCA.writeLp("testBCA1")
