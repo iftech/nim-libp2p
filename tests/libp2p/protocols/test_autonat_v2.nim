@@ -17,8 +17,10 @@ import
     protocols/connectivity/autonatv2/utils,
     protocols/connectivity/autonatv2/client,
     protocols/connectivity/autonatv2/mockserver,
+    stream/bufferstream,
+    varint,
   ]
-import ../../tools/[unittest, crypto, switch_builder, multiaddress]
+import ../../tools/[unittest, crypto, bufferstream, switch_builder, multiaddress]
 
 proc startAndConnect(src, dst: Switch, client: AutonatV2Client) {.async.} =
   client.setup(src)
@@ -425,6 +427,65 @@ suite "AutonatV2":
         ),
         addrs: Opt.none(MultiAddress),
       )
+
+  asyncTest "Unusable observed addr gets exactly one DialResponse":
+    type Case = object
+      name: string
+      observedAddr: Opt[MultiAddress]
+      status: ResponseStatus
+
+    let cases = [
+      Case(
+        name: "relayed",
+        observedAddr: Opt.some(ma("/ip4/1.2.3.4/tcp/4040/p2p-circuit")),
+        status: EDialRefused,
+      ),
+      Case(
+        name: "missing", observedAddr: Opt.none(MultiAddress), status: EInternalError
+      ),
+      Case(
+        name: "empty",
+        observedAddr: Opt.some(MultiAddress.init()),
+        status: EInternalError,
+      ),
+    ]
+    for c in cases:
+      checkpoint c.name
+      let
+        autonatServer = server.AutonatV2.new(nil)
+        responses = BufferStream.new()
+        stream = TestBufferStream.new(
+          proc(
+              data: sink seq[byte]
+          ) {.async: (raises: [CancelledError, LPStreamError]).} =
+            await responses.pushData(data)
+        )
+      defer:
+        await responses.close()
+      stream.peerId = PeerId.random()
+      stream.observedAddr = c.observedAddr
+
+      let
+        handled = autonatServer.handler(stream, AutonatV2DialRequestCodec)
+        request = AutonatV2Msg(
+          oneof: AutonatV2MsgOneof(
+            kind: MsgKind.DialRequest,
+            dialRequest:
+              DialRequest(addrs: @[ma("/ip4/1.1.1.1/tcp/4040")], nonce: 0.Nonce),
+          )
+        ).encode()
+      await stream.pushData(@(PB.toBytes(len(request).uint64).toOpenArray()) & request)
+      let response = AutonatV2Msg.decode(await responses.readLp(AutonatV2MsgLpSize)).valueOr:
+        raiseAssert "expected a DialResponse: " & error
+      check:
+        response.oneof.kind == MsgKind.DialResponse
+        response.oneof.dialResponse == DialResponse(status: c.status)
+
+      await handled
+      check stream.closed()
+      await responses.pushEof()
+      expect LPStreamEOFError:
+        discard await responses.readLp(AutonatV2MsgLpSize)
 
   asyncTest "Amplification attack prevention skipped when observed IPv4 addr matches a requested addr":
     # the requested addr matches the observed addr of the client,
