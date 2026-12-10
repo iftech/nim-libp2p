@@ -269,6 +269,7 @@ suite "GossipSub Component - Mesh Management":
     subscribeAllNodes(nodes, topic, voidTopicHandler)
     waitSubscribeHub(nodes[0], nodes[1 .. ^1], topic)
 
+    node0.rebalanceMesh(topic)
     let meshNodes =
       nodes[1 .. ^1].filterIt(node0.mesh.hasPeerId(topic, it.switch.peerInfo.peerId))
 
