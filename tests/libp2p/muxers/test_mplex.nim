@@ -20,9 +20,12 @@ import
     vbuffer,
     varint,
   ]
-import ../../tools/[unittest, trackers, futures, bufferstream, compare, multiaddress]
+import
+  ../../tools/[unittest, trackers, futures, bufferstream, compare, multiaddress, sync]
 
 privateAccess(LPChannel)
+
+const StreamCount = 10
 
 proc encodeMessage(id: uint64, msgType: MessageType, data: seq[byte]): seq[byte] =
   var buf = initVBuffer()
@@ -640,15 +643,15 @@ suite "Mplex":
       let
         conn = TestBufferStream.new()
         mplex = Mplex.new(conn, maxBufferedBytes = 4)
+        handlerStarted = newFuture[void]("test_mplex.handlerStarted")
 
       mplex.streamHandler = proc(stream: MuxedStream) {.async: (raises: []).} =
+        handlerStarted.complete()
         await noCancel stream.join()
 
       let handleFut = mplex.handle()
       await conn.pushData(encodeMessage(0, MessageType.New, @[]))
-
-      checkUntilTimeoutCustom(1.seconds, 10.millis):
-        mplex.getStreams().len == 1
+      await handlerStarted
 
       let stream = LPChannel(mplex.getStreams()[0])
       stream.protocol = ProtoCodec("/test/1.0.0")
@@ -1084,7 +1087,9 @@ suite "Mplex":
       await acceptFut
 
     asyncTest "concurrent close waits for channel cleanup":
-      let closeGate = newAsyncEvent()
+      let
+        closeGate = newAsyncEvent()
+        secondWrite = newFuture[void]("test_mplex.secondWrite")
       var writes = 0
 
       proc writeHandler(
@@ -1092,6 +1097,7 @@ suite "Mplex":
       ) {.async: (raises: [CancelledError, LPStreamError]).} =
         writes.inc()
         if writes == 2:
+          secondWrite.complete()
           await closeGate.wait()
 
       let
@@ -1100,8 +1106,7 @@ suite "Mplex":
         stream = await mplex.newStream()
         firstClose = mplex.close()
 
-      checkUntilTimeout:
-        writes == 2
+      await secondWrite
 
       let secondClose = mplex.close()
       check not secondClose.finished
@@ -1152,11 +1157,13 @@ suite "Mplex":
 
       var mplexListen: Mplex
       var listenStreams: seq[MuxedStream]
+      let listenStarted = newWaitGroup(StreamCount)
       proc acceptHandler() {.async.} =
         let conn = await transport1.accept()
         mplexListen = Mplex.new(conn)
         mplexListen.streamHandler = proc(stream: MuxedStream) {.async: (raises: []).} =
           listenStreams.add(stream)
+          listenStarted.done()
           await noCancel stream.join()
 
         await mplexListen.handle()
@@ -1170,13 +1177,12 @@ suite "Mplex":
 
       let mplexDial = Mplex.new(conn)
       let mplexDialFut = mplexDial.handle()
-      var dialStreams = toSeq(0 .. 9).mapIt(await mplexDial.newStream())
+      var dialStreams = toSeq(0 ..< StreamCount).mapIt(await mplexDial.newStream())
 
       check:
         unorderedCompare(dialStreams, mplexDial.getStreams())
 
-      checkUntilTimeout:
-        listenStreams.len == 10 and dialStreams.len == 10
+      await listenStarted.wait()
 
       await mplexListen.close()
       await allFuturesRaising((dialStreams & listenStreams).mapIt(it.join()))
@@ -1193,11 +1199,13 @@ suite "Mplex":
 
       var mplexHandle: Future[void]
       var listenStreams: seq[MuxedStream]
+      let listenStarted = newWaitGroup(StreamCount)
       proc acceptHandler() {.async.} =
         let conn = await transport1.accept()
         let mplexListen = Mplex.new(conn)
         mplexListen.streamHandler = proc(stream: MuxedStream) {.async: (raises: []).} =
           listenStreams.add(stream)
+          listenStarted.done()
           await noCancel stream.join()
 
         mplexHandle = mplexListen.handle()
@@ -1212,13 +1220,12 @@ suite "Mplex":
 
       let mplexDial = Mplex.new(conn)
       let mplexDialFut = mplexDial.handle()
-      var dialStreams = toSeq(0 .. 9).mapIt(await mplexDial.newStream())
+      var dialStreams = toSeq(0 ..< StreamCount).mapIt(await mplexDial.newStream())
 
       check:
         unorderedCompare(dialStreams, mplexDial.getStreams())
 
-      checkUntilTimeout:
-        listenStreams.len == 10 and dialStreams.len == 10
+      await listenStarted.wait()
 
       mplexHandle.cancelSoon()
       await allFuturesRaising((dialStreams & listenStreams).mapIt(it.join()))
@@ -1234,11 +1241,13 @@ suite "Mplex":
       let transport1 = TcpTransport.new(upgrade = Upgrade())
 
       var listenStreams: seq[MuxedStream]
+      let listenStarted = newWaitGroup(StreamCount)
       proc acceptHandler() {.async.} =
         let conn = await transport1.accept()
         let mplexListen = Mplex.new(conn)
         mplexListen.streamHandler = proc(stream: MuxedStream) {.async: (raises: []).} =
           listenStreams.add(stream)
+          listenStarted.done()
           await noCancel stream.join()
 
         await mplexListen.handle()
@@ -1252,13 +1261,12 @@ suite "Mplex":
 
       let mplexDial = Mplex.new(conn)
       let mplexDialFut = mplexDial.handle()
-      var dialStreams = toSeq(0 .. 9).mapIt(await mplexDial.newStream())
+      var dialStreams = toSeq(0 ..< StreamCount).mapIt(await mplexDial.newStream())
 
       check:
         unorderedCompare(dialStreams, mplexDial.getStreams())
 
-      checkUntilTimeout:
-        listenStreams.len == 10 and dialStreams.len == 10
+      await listenStarted.wait()
 
       await conn.close()
       await allFuturesRaising((dialStreams & listenStreams).mapIt(it.join()))
@@ -1275,11 +1283,13 @@ suite "Mplex":
 
       var listenConn: MuxedStream
       var listenStreams: seq[MuxedStream]
+      let listenStarted = newWaitGroup(StreamCount)
       proc acceptHandler() {.async.} =
         listenConn = await transport1.accept()
         let mplexListen = Mplex.new(listenConn)
         mplexListen.streamHandler = proc(stream: MuxedStream) {.async: (raises: []).} =
           listenStreams.add(stream)
+          listenStarted.done()
           await noCancel stream.join()
 
         await mplexListen.handle()
@@ -1293,13 +1303,12 @@ suite "Mplex":
 
       let mplexDial = Mplex.new(conn)
       let mplexDialFut = mplexDial.handle()
-      var dialStreams = toSeq(0 .. 9).mapIt(await mplexDial.newStream())
+      var dialStreams = toSeq(0 ..< StreamCount).mapIt(await mplexDial.newStream())
 
       check:
         unorderedCompare(dialStreams, mplexDial.getStreams())
 
-      checkUntilTimeout:
-        listenStreams.len == 10 and dialStreams.len == 10
+      await listenStarted.wait()
 
       await listenConn.closeWithEOF()
       await allFuturesRaising((dialStreams & listenStreams).mapIt(it.join()))
