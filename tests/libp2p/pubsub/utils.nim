@@ -74,9 +74,6 @@ type
     dOut*: Opt[int]
     dLazy*: Opt[int]
 
-proc noop*(data: sink seq[byte]) {.async: (raises: [CancelledError, LPStreamError]).} =
-  discard
-
 proc voidTopicHandler*(topic: string, data: seq[byte]) {.async.} =
   discard
 
@@ -122,7 +119,7 @@ proc setupGossipSubWithPeers*(
   var conns = newSeq[Stream]()
   var peers = newSeq[PubSubPeer]()
   for i in 0 ..< numPeers:
-    let conn = TestBufferStream.new(noop)
+    let conn = TestBufferStream.new()
     conns &= conn
     let peerId = PeerId.random()
     conn.peerId = peerId

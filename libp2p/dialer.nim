@@ -76,6 +76,11 @@ proc transportFor(self: Dialer, address: MultiAddress): Opt[Transport] =
       return Opt.some(transport)
   Opt.none(Transport)
 
+proc onBackoff(self: Dialer, address: MultiAddress, peerId: Opt[PeerId]): bool =
+  self.dialBackoff.ifValue(backoff):
+    return backoff.blocked(backoffKey(address, peerId))
+  false
+
 proc dialAndUpgrade*(
     self: Dialer,
     peerId: Opt[PeerId],
@@ -92,11 +97,9 @@ proc dialAndUpgrade*(
   let transport = self.transportFor(addrs).valueOr:
     return nil
 
-  let backoffKey = backoffKey(addrs, peerId)
-  self.dialBackoff.ifValue(backoff):
-    # Coordinated dials can bypass backoff without bypassing connection limits.
-    if not (forceDial or bypassBackoff) and backoff.blocked(backoffKey):
-      return nil
+  # Coordinated dials can bypass backoff without bypassing connection limits.
+  if not (forceDial or bypassBackoff) and self.onBackoff(addrs, peerId):
+    return nil
 
   reach.dialed = true
   reach.attempted.inc()
@@ -130,7 +133,7 @@ proc dialAndUpgrade*(
         (Moment.now() - dialStarted).milliseconds, labelValues = ["failed"]
       )
       self.dialBackoff.ifValue(backoff):
-        backoff.recordFailure(backoffKey)
+        backoff.recordFailure(backoffKey(addrs, peerId))
       return nil # Try the next address
 
   libp2p_successful_dials.inc()
@@ -156,7 +159,7 @@ proc dialAndUpgrade*(
         (Moment.now() - dialStarted).milliseconds, labelValues = ["upgrade_failed"]
       )
       self.dialBackoff.ifValue(backoff):
-        backoff.recordFailure(backoffKey)
+        backoff.recordFailure(backoffKey(addrs, peerId))
 
       # Try other address
       return nil
@@ -169,7 +172,7 @@ proc dialAndUpgrade*(
   )
 
   self.dialBackoff.ifValue(backoff):
-    backoff.recordSuccess(backoffKey)
+    backoff.recordSuccess(backoffKey(addrs, peerId))
 
   let filtered = self.peerStore.addressPolicy.filterAddrs(@[addrs])
   if filtered.len > 0:
@@ -292,9 +295,9 @@ proc expandCandidate(
   expanded
 
 proc resolveCandidate(
-    self: Dialer, candidate: DialCandidate, deadline: Moment
+    self: Dialer, candidate: DialCandidate, deadline: Moment, skipBackoff: bool
 ): Future[seq[DialCandidate]] {.async: (raises: [CancelledError]).} =
-  ## The wire addresses one name resolves to, minus the ones no transport handles.
+  ## The wire addresses one name resolves to, minus the ones on backoff or with no transport.
 
   let resolved = await self.tryResolve(candidate.address, deadline)
 
@@ -318,6 +321,9 @@ proc resolveCandidate(
         peerId = candidate.peerId, name = candidate.address, address
       continue
 
+    if not skipBackoff and self.onBackoff(address, candidate.peerId):
+      continue
+
     candidates.add(
       DialCandidate(
         address: address,
@@ -330,9 +336,9 @@ proc resolveCandidate(
   candidates
 
 proc directCandidates(
-    self: Dialer, peerId: Opt[PeerId], addrs: seq[MultiAddress]
+    self: Dialer, peerId: Opt[PeerId], addrs: seq[MultiAddress], skipBackoff: bool
 ): seq[DialCandidate] =
-  ## The advertised addresses a transport can dial with no lookup at all.
+  ## The advertised addresses a transport can dial with no lookup, minus the ones on backoff.
 
   var candidates: seq[DialCandidate]
   for address in addrs:
@@ -340,6 +346,8 @@ proc directCandidates(
       continue
     if self.transportFor(address).isNone():
       trace "Address skipped because no transport supports it", peerId, address
+      continue
+    if not skipBackoff and self.onBackoff(address, peerId):
       continue
 
     # `wstransport` sends this as the Host header, so a wire address needs it too.
@@ -366,7 +374,7 @@ proc dialInOrder(
     reach: DialReach,
     bypassBackoff: bool,
 ): Future[Muxer] {.async: (raises: [CancelledError]).} =
-  ## Resolve one address at a time and dial it right away.
+  ## Resolve one address at a time and dial it right away, up to `MaxDialCandidates` dials.
 
   for rawAddress in addrs:
     if deadline.timeLeft().isZero():
@@ -377,7 +385,8 @@ proc dialInOrder(
     # Retain lookup results across awaits in the loop bodies.
     let expandedCandidates = await self.expandCandidate(advertised, deadline)
     for expanded in expandedCandidates:
-      let resolvedCandidates = await self.resolveCandidate(expanded, deadline)
+      let resolvedCandidates =
+        await self.resolveCandidate(expanded, deadline, forceDial or bypassBackoff)
       for candidate in resolvedCandidates:
         let mux = await self.dialAndUpgrade(
           candidate.peerId, candidate.hostname, candidate.address, dir, deadline,
@@ -385,6 +394,10 @@ proc dialInOrder(
         )
         if not isNil(mux):
           return mux
+
+        if reach.attempted >= MaxDialCandidates:
+          debug "Dial candidates truncated", peerId, limit = MaxDialCandidates
+          return nil
 
 proc dialRanked(
     self: Dialer,
@@ -398,6 +411,7 @@ proc dialRanked(
 ): DialAttempt =
   ## Dial the wire addresses at once and each name's addresses as it resolves, best rank first.
 
+  let skipBackoff = forceDial or bypassBackoff
   let dial = RankedDial.new(
     deadline,
     attempt = proc(candidate: DialCandidate): DialAttempt =
@@ -408,9 +422,11 @@ proc dialRanked(
     expand = proc(candidate: DialCandidate): CandidateLookup =
       self.expandCandidate(candidate, deadline),
     resolve = proc(candidate: DialCandidate): CandidateLookup =
-      self.resolveCandidate(candidate, deadline),
+      self.resolveCandidate(candidate, deadline, skipBackoff),
   )
-  dial.run(self.directCandidates(peerId, addrs), dnsCandidates(peerId, addrs))
+  dial.run(
+    self.directCandidates(peerId, addrs, skipBackoff), dnsCandidates(peerId, addrs)
+  )
 
 proc tryDialAndUpgrade(
     self: Dialer,

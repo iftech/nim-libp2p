@@ -9,7 +9,9 @@ import
     [protocols/kademlia, switch, builders, multicodec, multihash, cid, varint]
 import ../../../libp2p/protocols/kademlia/memory_store
 import ../../../libp2p/local_peer_info
-import ../../tools/[lifecycle, topology, unittest, multiaddress, metrics_utils, crypto]
+import
+  ../../tools/
+    [bufferstream, lifecycle, topology, unittest, multiaddress, metrics_utils, crypto]
 import ./[mock_kademlia, utils]
 
 proc setupOptimisticHub(): seq[KadDHT] =
@@ -918,8 +920,7 @@ suite "KadDHT - ADD_PROVIDER Rejection":
   proc advertiseStatus(
       kad: KadDHT, sender: PeerId, key: Key
   ): Future[AddProviderStatus] {.async.} =
-    let recording = RecordingStream.new()
-    let stream = recording.stream
+    let stream = RecordingStream.new()
     defer:
       await stream.close()
     stream.peerId = sender
@@ -933,8 +934,8 @@ suite "KadDHT - ADD_PROVIDER Rejection":
       ),
     )
 
-    check recording.replies.len == 1
-    let reply = recording.replies[0].getReply().tryGet()
+    check len(stream.writes) == 1
+    let reply = stream.writes[0].getReply().tryGet()
     return reply.providerStatus.get()
 
   asyncTest "Receiver rejects ADD_PROVIDER when per-peer limit reached":

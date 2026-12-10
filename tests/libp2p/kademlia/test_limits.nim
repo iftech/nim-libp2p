@@ -301,10 +301,8 @@ suite "KadDHT - Limits":
 
   asyncTest "handlePutValue drops a record whose key is empty or over MaxRecordKeyLen":
     let kad = setupKad()
-    let stream = TestBufferStream.new(
-      proc(data: sink seq[byte]) {.async: (raises: [CancelledError, LPStreamError]).} =
-        raiseAssert "handlePutValue replied to an invalid key"
-    )
+    let stream =
+      TestBufferStream.failOnWrite("handlePutValue replied to an invalid key")
     for keyLen in [0, MaxRecordKeyLen + 1]:
       let key = Key.fromBytes(newSeq[byte](keyLen))
       let request = Message(

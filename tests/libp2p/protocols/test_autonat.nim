@@ -75,12 +75,7 @@ type RelayCase = object
 proc dialResponse(
     autonat: Autonat, peerId: PeerId, observed: MultiAddress, addrs: seq[MultiAddress]
 ): Future[AutonatDialResponse] {.async.} =
-  let
-    responses = BufferStream.new()
-    stream = TestBufferStream.new(
-      proc(data: sink(seq[byte])) {.async: (raises: [CancelledError, LPStreamError]).} =
-        await responses.pushData(data)
-    )
+  let stream = ReplyStream.new()
   stream.peerId = peerId
   stream.observedAddr = Opt.some(observed)
 
@@ -91,11 +86,11 @@ proc dialResponse(
   let handled = autonat.handler(stream, AutonatCodec)
   try:
     await stream.pushData(request.buffer)
-    AutonatMsg.decode(await responses.readLp(1024)).get().response.get()
+    AutonatMsg.decode(await stream.replies.readLp(1024)).get().response.get()
   finally:
     await noCancel(stream.close())
     await noCancel(handled)
-    await noCancel(responses.close())
+    await noCancel(stream.replies.close())
 
 suite "Autonat":
   teardown:

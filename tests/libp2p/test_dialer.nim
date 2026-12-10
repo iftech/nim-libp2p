@@ -3,7 +3,7 @@
 
 {.used.}
 
-import std/importutils
+import std/[importutils, sets]
 import chronos, metrics, sequtils, results, stew/byteutils
 import
   ../../libp2p/[
@@ -11,6 +11,7 @@ import
     dialcandidate,
     muxers/muxer,
     nameresolving/mockresolver,
+    nameresolving/nameresolver,
     peerstore,
     rankeddial,
     stream/bridgestream,
@@ -27,6 +28,10 @@ import
   ]
 
 privateAccess(PeerStore)
+
+const ImmediateBackoff =
+  DialBackoffConfig(tolerance: 0, base: 1.minutes, factor: 2, maxDelay: 1.minutes)
+  ## One failure holds an address or a peer off for the rest of the test.
 
 proc replaceIdentifyHandler(sw: Switch, handler: LPProtoHandler) =
   for holder in sw.ms.handlers:
@@ -83,6 +88,37 @@ proc makeRankedDialer(src: Switch, transports: seq[Transport]): Dialer =
     src.ms,
     dialRanking = true,
   )
+
+proc makeDialer(
+    transport: Transport,
+    resolver: NameResolver,
+    dialRanking = false,
+    dialBackoff = Opt.none(DialBackoffConfig),
+): Dialer =
+  Dialer.new(
+    PeerId.random(),
+    ConnManager.new(),
+    PeerStore.new(nil),
+    @[transport],
+    MultistreamSelect.new(),
+    resolver,
+    dialRanking = dialRanking,
+    dialBackoff = dialBackoff,
+  )
+
+type BackoffCase = object
+  label: string
+  held, fresh: seq[MultiAddress]
+  heldDialed, freshDialed: HashSet[MultiAddress]
+
+template dialedBy(
+    transport: FailingDialTransport, body: untyped
+): HashSet[MultiAddress] =
+  ## The addresses that one failed dial reaches the transport with.
+  transport.dialedAddrs.setLen(0)
+  expect DialFailedError:
+    body
+  transport.dialedAddrs.toHashSet()
 
 suite "Dialer":
   teardown:
@@ -230,29 +266,88 @@ suite "Dialer":
 
     check transport.dialedAddrs.len == MaxDialCandidates
 
-  asyncTest "Dialing without ranking tries every address":
-    let src = makeStandardSwitch()
-    await src.start()
-    defer:
-      await src.stop()
+  asyncTest "Dialing without ranking stops at the candidate limit":
+    let resolver = MockResolver.new()
+    resolver.ipResponses[("many.test", false)] =
+      (0 ..< MaxDialCandidates * 2).mapIt("192.0.2." & $it)
 
-    let transport = FailingDialTransport.new(Upgrade(), rng())
-    let dialer = Dialer.new(
-      src.peerInfo.peerId,
-      src.connManager,
-      src.peerStore,
-      @[Transport(transport)],
-      src.ms,
-    )
+    # Each name stays under the limit, so only the shared count can stop the dial.
+    const IpsPerName = MaxDialCandidates div 2 + 1
+    for subnet, name in ["first.test", "second.test"]:
+      resolver.ipResponses[(name, false)] =
+        (0 ..< IpsPerName).mapIt("198.51." & $subnet & "." & $it)
 
-    var addrs: seq[MultiAddress]
-    for i in 0 ..< MaxDialCandidates * 2:
-      addrs.add(ma("/memorytransport/addr-" & $i))
+    let wire = (0 ..< MaxDialCandidates * 2).mapIt(ma("/memorytransport/addr-" & $it))
+    for addrs in [
+      wire,
+      @[ma("/dns4/many.test/tcp/4001")],
+      @[ma("/dns4/first.test/tcp/4001"), ma("/dns4/second.test/tcp/4001")],
+    ]:
+      checkpoint $addrs[0]
+      let transport = FailingDialTransport.new(Upgrade(), rng(), handlesAny = true)
+      let dialer = makeDialer(transport, resolver)
 
-    expect DialFailedError:
-      await dialer.connect(PeerId.random(), addrs)
+      expect DialFailedError:
+        await dialer.connect(PeerId.random(), addrs)
 
-    check transport.dialedAddrs.len == addrs.len
+      check len(transport.dialedAddrs) == MaxDialCandidates
+
+  asyncTest "Addresses on backoff do not count toward the candidate limit":
+    let resolver = MockResolver.new()
+    resolver.ipResponses[("held.test", false)] =
+      (0 ..< MaxDialCandidates).mapIt("192.0.2." & $it)
+    resolver.ipResponses[("fresh.test", false)] =
+      (0 ..< MaxDialCandidates).mapIt("198.51.100." & $it)
+
+    let
+      heldWire = (0 ..< MaxDialCandidates).mapIt(ma("/memorytransport/held-" & $it))
+      freshWire = (0 ..< MaxDialCandidates).mapIt(ma("/memorytransport/fresh-" & $it))
+      cases = [
+        BackoffCase(
+          label: "wire",
+          held: heldWire,
+          fresh: freshWire,
+          heldDialed: heldWire.toHashSet(),
+          freshDialed: freshWire.toHashSet(),
+        ),
+        BackoffCase(
+          label: "named",
+          held: @[ma("/dns4/held.test/tcp/4001")],
+          fresh: @[ma("/dns4/fresh.test/tcp/4001")],
+          heldDialed: resolver.ipResponses[("held.test", false)]
+            .mapIt(ma("/ip4/" & it & "/tcp/4001"))
+            .toHashSet(),
+          freshDialed: resolver.ipResponses[("fresh.test", false)]
+            .mapIt(ma("/ip4/" & it & "/tcp/4001"))
+            .toHashSet(),
+        ),
+      ]
+
+    for ranked in [false, true]:
+      for c in cases:
+        checkpoint c.label & ", ranked: " & $ranked
+        let
+          peerId = PeerId.random()
+          transport = FailingDialTransport.new(Upgrade(), rng(), handlesAny = true)
+          dialer = makeDialer(
+            transport, resolver, ranked, dialBackoff = Opt.some(ImmediateBackoff)
+          )
+
+        # tryDial backs the addresses off without failing the peer.
+        let tried = transport.dialedBy:
+          discard await dialer.tryDial(peerId, c.held)
+        let mixed = transport.dialedBy:
+          await dialer.connect(peerId, c.held & c.fresh)
+        let forced = transport.dialedBy:
+          await dialer.connect(peerId, c.held, forceDial = true)
+        let bypassed = transport.dialedBy:
+          await dialer.connect(peerId, c.held, bypassBackoff = true)
+
+        check:
+          tried == c.heldDialed
+          mixed == c.freshDialed
+          forced == c.heldDialed
+          bypassed == c.heldDialed
 
   asyncTest "Ranked dialing skips the addresses no transport handles":
     let src = makeStandardSwitch()
@@ -751,9 +846,7 @@ suite "Dialer":
       src.peerStore,
       @[Transport(transport)],
       src.ms,
-      dialBackoff = Opt.some(
-        DialBackoffConfig(tolerance: 0, base: 1.minutes, factor: 2, maxDelay: 1.minutes)
-      ),
+      dialBackoff = Opt.some(ImmediateBackoff),
     )
 
     let address = MultiAddress.init("/memorytransport/addr-0").tryGet()
@@ -780,9 +873,7 @@ suite "Dialer":
       src.peerStore,
       @[Transport(transport)],
       src.ms,
-      dialBackoff = Opt.some(
-        DialBackoffConfig(tolerance: 0, base: 1.minutes, factor: 2, maxDelay: 1.minutes)
-      ),
+      dialBackoff = Opt.some(ImmediateBackoff),
     )
 
     let addrs = @[MultiAddress.init("/memorytransport/addr-0").tryGet()]
@@ -807,9 +898,7 @@ suite "Dialer":
       src.peerStore,
       @[Transport(transport)],
       src.ms,
-      dialBackoff = Opt.some(
-        DialBackoffConfig(tolerance: 0, base: 1.minutes, factor: 2, maxDelay: 1.minutes)
-      ),
+      dialBackoff = Opt.some(ImmediateBackoff),
     )
 
     let
@@ -843,9 +932,7 @@ suite "Dialer":
       src.peerStore,
       @[Transport(transport)],
       src.ms,
-      dialBackoff = Opt.some(
-        DialBackoffConfig(tolerance: 0, base: 1.minutes, factor: 2, maxDelay: 1.minutes)
-      ),
+      dialBackoff = Opt.some(ImmediateBackoff),
     )
 
     let
