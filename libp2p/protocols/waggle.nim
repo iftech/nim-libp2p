@@ -396,6 +396,14 @@ proc subscribers*(p: Waggle, topicId: TopicId): seq[PeerId] =
         peers.add(session.stream.peerId)
   return peers
 
+proc findSessionOpenWith(
+    sessions: seq[TopicSession], peer: PeerId, topicId: TopicId
+): TopicSession =
+  for session in sessions:
+    if session.ready and not session.receiving and not session.stream.closed and
+        session.stream.peerId == peer and session.topicId == topicId:
+      return session
+
 proc send*(
     p: Waggle, peer: PeerId, topicId: TopicId, msg: ObjectPieces
 ): Future[LPResult[bool]] {.async: (raises: [CancelledError]).} =
@@ -408,15 +416,10 @@ proc send*(
   if msg.encodedSize() > p.maxMessageSize:
     return err("Waggle message exceeds maximum length")
   while true:
-    var target: TopicSession
-    for session in p.streams:
-      if session.ready and not session.receiving and not session.stream.closed and
-          session.stream.peerId == peer and session.topicId == topicId:
-        target = session
-        break
-    if target == nil:
+    let session = p.streams.findSessionOpenWith(peer, topicId)
+    if session == nil:
       return ok(false)
-    let written = await p.writeSession(target, msg)
+    let written = await p.writeSession(session, msg)
     if written.isErr or written.get():
       return written
     # The stream closed before writing; reselect after the lock wait, since
