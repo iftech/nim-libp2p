@@ -42,10 +42,9 @@ jobs:
           echo "builder=${BUILDERS[$PLATFORM_INDEX]}" >> $GITHUB_OUTPUT
           echo "shell=${SHELLS[$PLATFORM_INDEX]}" >> $GITHUB_OUTPUT
 
-          declare -a NIM_REFS=("v2.2.6" "v2.2.14" "v2.2.14")
-          declare -a NIM_MMS=("refc" "refc" "orc")
-          NIM_INDEX=$((RANDOM % 3))
-          echo "nim_ref=${NIM_REFS[$NIM_INDEX]}" >> $GITHUB_OUTPUT
+          declare -a NIM_MMS=("refc" "orc")
+          NIM_INDEX=$((RANDOM % 2))
+          echo "nim_ref=v2.2.14" >> $GITHUB_OUTPUT
           echo "nim_mm=${NIM_MMS[$NIM_INDEX]}" >> $GITHUB_OUTPUT
 
   test:
