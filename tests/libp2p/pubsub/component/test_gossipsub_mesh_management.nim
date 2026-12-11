@@ -271,7 +271,7 @@ suite "GossipSub Component - Mesh Management":
 
     node0.rebalanceMesh(topic)
     let meshNodes =
-      nodes[1 .. ^1].filterIt(node0.mesh.hasPeerId(topic, it.switch.peerInfo.peerId))
+      nodes[1 .. ^1].filterIt(node0.mesh.hasPeerId(topic, it.switch.peerId))
 
     # When DValues of Node0 are updated to lower than initial dValues
     const newDValues = Opt.some(
@@ -292,11 +292,9 @@ suite "GossipSub Component - Mesh Management":
     check node0.mesh.getOrDefault(topic).len == newDValues.get.d.get
 
     let prunedNodes =
-      meshNodes.filterIt(not node0.mesh.hasPeerId(topic, it.switch.peerInfo.peerId))
+      meshNodes.filterIt(not node0.mesh.hasPeerId(topic, it.switch.peerId))
     checkUntilTimeout:
-      prunedNodes.allIt(
-        it.backingOff.getOrDefault(topic).hasKey(node0.switch.peerInfo.peerId)
-      )
+      prunedNodes.allIt(it.backingOff.getOrDefault(topic).hasKey(node0.switch.peerId))
 
     # When DValues of Node0 are updated back to the initial dValues
     node0.parameters.applyDValues(dValues)

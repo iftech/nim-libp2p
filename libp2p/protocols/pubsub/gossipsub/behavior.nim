@@ -600,9 +600,7 @@ proc rebalanceMesh*(g: GossipSub, topic: string, metrics: ptr MeshMetrics = nil)
         else:
           inbound &= peer
 
-      let
-        meshOutbound = g.mesh.outboundPeers(topic)
-        maxOutboundPrunes = meshOutbound - g.parameters.dOut
+      let maxOutboundPrunes = g.mesh.outboundPeers(topic) - g.parameters.dOut
 
       # ensure that there are at least D_out peers first and rebalance to g.d after that
       outbound.setLen(min(outbound.len, max(0, maxOutboundPrunes)))
