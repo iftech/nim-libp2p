@@ -328,9 +328,13 @@ proc new*(
       p.invalidSubscription(
         stream, session, "Unexpected data after subscription handshake"
       )
+    except InvalidVarintError, MaxSizeError:
+      p.invalidSubscription(stream, session, getCurrentExceptionMsg())
     except LPStreamError as exc:
       if session != nil and not session.ready:
-        p.invalidSubscription(stream, session, exc.msg)
+        p.notify(
+          WaggleEventKind.StreamFailed, session.link, session.topicId, reason = exc.msg
+        )
       else:
         trace "Waggle subscription stream ended", peer = stream.peerId, err = exc.msg
     finally:
