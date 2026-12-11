@@ -36,6 +36,7 @@ jobs:
           cpu: amd64
           shell: bash
           nim_ref: v2.2.14
+          nimble_ref: ${{ env.NIMBLE_COMMIT }}
 
       - name: Use gcc 14
         run: |

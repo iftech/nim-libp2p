@@ -97,6 +97,7 @@ jobs:
           cpu: ${{ matrix.platform.cpu }}
           shell: ${{ matrix.shell }}
           nim_ref: ${{ matrix.nim.ref }}
+          nimble_ref: ${{ env.NIMBLE_COMMIT }}
 
       - name: Setup Windows dependencies
         uses: "./.github/actions/setup_windows"
@@ -216,6 +217,7 @@ jobs:
           cpu: amd64
           shell: bash
           nim_ref: ${{ env.NIM_REF }}
+          nimble_ref: ${{ env.NIMBLE_COMMIT }}
 
       - name: Restore dependencies from cache
         uses: "./.github/actions/install_test_deps"

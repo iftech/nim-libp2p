@@ -84,6 +84,7 @@ jobs:
           cpu: amd64
           shell: bash
           nim_ref: v2.2.14
+          nimble_ref: ${{ env.NIMBLE_COMMIT }}
 
       - name: Build the Go peer
         working-directory: interop/autonatv2/go-peer
@@ -122,6 +123,7 @@ jobs:
           cpu: amd64
           shell: bash
           nim_ref: v2.2.14
+          nimble_ref: ${{ env.NIMBLE_COMMIT }}
 
       - name: Build the Rust peer
         working-directory: interop/kad/rust-peer
@@ -162,6 +164,7 @@ jobs:
           cpu: amd64
           shell: bash
           nim_ref: v2.2.14
+          nimble_ref: ${{ env.NIMBLE_COMMIT }}
 
       - name: Build the Go peer
         working-directory: interop/topic-streams/go-peer
@@ -200,6 +203,7 @@ jobs:
           cpu: amd64
           shell: bash
           nim_ref: v2.2.14
+          nimble_ref: ${{ env.NIMBLE_COMMIT }}
 
       - name: Build the Go peer
         working-directory: interop/partial-message/go-peer
@@ -241,6 +245,7 @@ jobs:
           cpu: amd64
           shell: bash
           nim_ref: v${{ env.NIM_VERSION }}
+          nimble_ref: ${{ env.NIMBLE_COMMIT }}
 
       - name: Build the Rust peer
         working-directory: interop/mdns/rust-peer
@@ -301,6 +306,7 @@ jobs:
           cpu: amd64
           shell: bash
           nim_ref: v${{ env.NIM_VERSION }}
+          nimble_ref: ${{ env.NIMBLE_COMMIT }}
 
       - name: Build the Rust peer
         working-directory: interop/waggle/rust-peer
@@ -332,6 +338,7 @@ jobs:
           cpu: amd64
           shell: bash
           nim_ref: v${{ env.NIM_VERSION }}
+          nimble_ref: ${{ env.NIMBLE_COMMIT }}
 
       - name: Build the Nim listener and dialer
         run: |

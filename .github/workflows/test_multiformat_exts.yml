@@ -80,6 +80,7 @@ jobs:
           cpu: ${{ needs.pick-platform.outputs.cpu }}
           shell: ${{ needs.pick-platform.outputs.shell }}
           nim_ref: ${{ needs.pick-platform.outputs.nim_ref }}
+          nimble_ref: ${{ env.NIMBLE_COMMIT }}
 
       - name: Setup Windows dependencies
         uses: "./.github/actions/setup_windows"

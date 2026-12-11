@@ -40,6 +40,7 @@ jobs:
           os: linux
           cpu: amd64
           nim_ref: v2.2.14
+          nimble_ref: ${{ env.NIMBLE_COMMIT }}
 
       - name: Restore dependencies from cache
         uses: "./.github/actions/install_root_deps"
