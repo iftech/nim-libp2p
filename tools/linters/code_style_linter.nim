@@ -131,6 +131,4 @@ proc runImplicitResult(
 
 # --- linter ---------------------------------------------------------------
 
-let codeStyle* = Linter()
-
-let implicitResult* = codeStyle.addCheck(runImplicitResult)
+let implicitResult* = initCheck(runImplicitResult)

@@ -60,5 +60,4 @@ proc runPeerIdRandom(
       stack.add node[i]
   findings
 
-let peerIds* = Linter()
-let peerIdRandom* = peerIds.addCheck(runPeerIdRandom)
+let peerIdRandom* = initCheck(runPeerIdRandom)

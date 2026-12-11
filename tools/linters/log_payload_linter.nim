@@ -232,6 +232,4 @@ proc runBoundedLogPayloads(
     inspect(typed)
   findings
 
-let
-  logPayloads* = Linter()
-  boundedLogPayloads* = logPayloads.addCheck(runBoundedLogPayloads)
+let boundedLogPayloads* = initCheck(runBoundedLogPayloads)
