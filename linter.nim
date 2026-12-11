@@ -41,6 +41,8 @@ runLint:
     ignoredPatterns = ["./tools/**/*"]
     check implicitResult:
       severity = hint
+    check globals:
+      severity = error
 
   step "Forbidden patterns across project":
     check patterns:
