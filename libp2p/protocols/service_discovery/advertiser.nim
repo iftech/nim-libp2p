@@ -46,10 +46,6 @@ proc cancelRunningTasks*(a: Advertiser) {.async: (raises: []).} =
 
   cd_advertiser_pending_actions.set(0)
 
-proc clear*(a: Advertiser) {.async: (raises: []).} =
-  await a.cancelRunningTasks()
-  a.providedAdverts = initTable[ServiceId, ProvidedAdvert]()
-
 proc cleanupFinishedTasks(a: Advertiser) =
   var toRemove: HashSet[AdvertiseTask]
   for t in a.running:
@@ -228,21 +224,18 @@ proc maintainRegistrations*(
 proc republishProvidedAdverts*(
     disco: ServiceDiscovery
 ) {.async: (raises: [CancelledError]).} =
-  ## Registrars keep serving the bytes cached at `addProvidedService`.
-  let fresh = disco.getAdvertBytes(Opt.none(seq[byte])).valueOr:
-    return
-
+  ## Rebuilds this node's own adverts, then registers every stored advert.
   var refreshed = false
-  for advert in disco.advertiser.providedAdverts.mvalues:
-    if advert.callerSupplied:
-      continue
-    advert.bytes = fresh
-    refreshed = true
+  disco.getAdvertBytes(Opt.none(seq[byte])).ifValue(fresh):
+    for advert in disco.advertiser.providedAdverts.mvalues:
+      if advert.callerSupplied:
+        continue
+      advert.bytes = fresh
+      refreshed = true
 
-  if not refreshed:
-    return
+  if refreshed:
+    await disco.stopRegistrations()
 
-  await disco.stopRegistrations()
   disco.startLocalRegistration()
   await disco.maintainRegistrations()
 
