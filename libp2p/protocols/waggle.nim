@@ -398,11 +398,12 @@ proc subscribers*(p: Waggle, topicId: TopicId): seq[PeerId] =
 
 proc findSessionOpenWith(
     sessions: seq[TopicSession], peer: PeerId, topicId: TopicId
-): TopicSession =
+): Opt[TopicSession] =
   for session in sessions:
     if session.ready and not session.receiving and not session.stream.closed and
         session.stream.peerId == peer and session.topicId == topicId:
-      return session
+      return Opt.some(session)
+  return Opt.none(TopicSession)
 
 proc send*(
     p: Waggle, peer: PeerId, topicId: TopicId, msg: ObjectPieces
@@ -417,9 +418,9 @@ proc send*(
     return err("Waggle message exceeds maximum length")
   while true:
     let session = p.streams.findSessionOpenWith(peer, topicId)
-    if session == nil:
+    if session.isNone:
       return ok(false)
-    let written = await p.writeSession(session, msg)
+    let written = await p.writeSession(session.get(), msg)
     if written.isErr or written.get():
       return written
     # The stream closed before writing; reselect after the lock wait, since
