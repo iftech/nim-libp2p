@@ -388,6 +388,15 @@ proc subscribers*(p: Waggle, topicId: TopicId): seq[PeerId] =
         peers.add(session.stream.peerId)
   return peers
 
+proc findSessionOpenWith(
+    sessions: seq[TopicSession], peer: PeerId, topicId: TopicId
+): Opt[TopicSession] =
+  for session in sessions:
+    if session.ready and not session.receiving and not session.stream.closed and
+        session.stream.peerId == peer and session.topicId == topicId:
+      return Opt.some(session)
+  return Opt.none(TopicSession)
+
 proc send*(
     p: Waggle, peer: PeerId, topicId: TopicId, msg: ObjectPieces
 ): Future[LPResult[bool]] {.async: (raises: [CancelledError]).} =
@@ -399,11 +408,15 @@ proc send*(
   ## direct sends bypass its queue and do not update reconciliation state.
   if msg.encodedSize() > p.maxMessageSize:
     return err("Waggle message exceeds maximum length")
-  for session in p.streams:
-    if session.ready and not session.receiving and session.stream.peerId == peer and
-        session.topicId == topicId:
-      return await p.writeSession(session, msg)
-  return ok(false)
+  while true:
+    let session = p.streams.findSessionOpenWith(peer, topicId)
+    if session.isNone:
+      return ok(false)
+    let written = await p.writeSession(session.get(), msg)
+    if written.isErr or written.get():
+      return written
+    # The stream closed before writing; reselect after the lock wait, since
+    # subscriptions may have changed while this send was suspended.
 
 proc writeSession(
     p: Waggle, target: TopicSession, msg: ObjectPieces
