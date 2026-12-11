@@ -227,21 +227,9 @@ proc setTopic(session: TopicSession, topicId: ValidatedTopic) =
 proc forget(p: Waggle, session: TopicSession) =
   p.streams.keepItIf(it != session)
 
-proc invalidSubscription(
-    p: Waggle, stream: Stream, session: TopicSession, reason: string
-) =
-  let link =
-    if session == nil:
-      p.findConnection(stream)
-    else:
-      session.link
-  let topicId =
-    if session == nil:
-      @[]
-    else:
-      session.topicId
-  trace "Invalid Waggle subscription", peer = stream.peerId, err = reason
-  p.notify(WaggleEventKind.InvalidData, link, topicId, reason = reason)
+proc invalidSubscription(p: Waggle, session: TopicSession, reason: string) =
+  trace "Invalid Waggle subscription", peer = session.stream.peerId, err = reason
+  p.notify(WaggleEventKind.InvalidData, session.link, session.topicId, reason = reason)
 
 proc validate*(config: TopicConfig): Result[void, string] =
   if config.publishFanout <= 0 or config.forwardFanout <= 0 or config.gossipFanout < 0:
@@ -300,18 +288,20 @@ proc new*(
     var session: TopicSession
     try:
       session = p.admit(stream, receiving = false).valueOr:
-        p.invalidSubscription(stream, session, $error)
+        p.notify(
+          WaggleEventKind.StreamFailed, p.findConnection(stream), @[], reason = $error
+        )
         return
       let subscription = TopicSubscription.decode(await stream.readLp(p.maxMessageSize))
       if subscription.isErr:
-        p.invalidSubscription(stream, session, subscription.error)
+        p.invalidSubscription(session, subscription.error)
         return
       session.updateLink(p)
       let topicId = p.validateTopic(session, subscription.get().topicId).valueOr:
-        p.invalidSubscription(stream, session, $error)
+        p.invalidSubscription(session, $error)
         return
       if p.topicWhitelist.isSome and TopicId(topicId) notin p.topicWhitelist.get():
-        p.invalidSubscription(stream, session, "Topic is not allowed")
+        p.invalidSubscription(session, "Topic is not allowed")
         return
       session.setTopic(topicId)
       if session.link != nil:
@@ -325,11 +315,9 @@ proc new*(
         # A subscriber may close its write side after the handshake.
         await stream.join()
         return
-      p.invalidSubscription(
-        stream, session, "Unexpected data after subscription handshake"
-      )
+      p.invalidSubscription(session, "Unexpected data after subscription handshake")
     except InvalidVarintError, MaxSizeError:
-      p.invalidSubscription(stream, session, getCurrentExceptionMsg())
+      p.invalidSubscription(session, getCurrentExceptionMsg())
     except LPStreamError as exc:
       if session != nil and not session.ready:
         p.notify(

@@ -333,17 +333,40 @@ suite "Waggle switch integration":
     let refused = await nodes[1].waitForEvent(WaggleEventKind.InvalidData)
     check refused.reason == "Duplicate Waggle topic stream"
 
-  asyncTest "peer is wrongly reported as InvalidData when own streams fill the per-peer limit":
-    # TODO: iftech/nim-libp2p#3530
+  asyncTest "own subscriptions filling the per-peer stream limit report StreamFailed":
     let nodes =
       @[setupWaggleNode(WaggleConfig(maxStreamsPerPeer: 1)), setupWaggleNode()]
     startAndDeferStop(nodes)
     await connect(nodes[0], nodes[1])
     discard nodes[0].waggle.subscribe(topic).get()
+    await nodes[1].waitForSubscribers()
 
-    # nodes[0] refuses nodes[1]'s stream at maxStreamsPerPeer before reading its TopicSubscription
+    # Admission fails before reading the peer's handshake.
     discard nodes[1].waggle.subscribe(topic).get()
-    let refused = await nodes[0].waitForEvent(WaggleEventKind.InvalidData)
+    let refused = await nodes[0].waitForEvent(WaggleEventKind.StreamFailed)
     check:
       refused.peerId == nodes[1].switch.peerId
+      refused.topicId.len == 0
       refused.reason == "Waggle stream limit reached"
+    discard await nodes[1].waitForEvent(WaggleEventKind.StreamFailed)
+    check nodes[0].events.len == 0
+
+  asyncTest "streams with another peer filling the global limit report StreamFailed":
+    let nodes = @[
+      setupWaggleNode(WaggleConfig(maxStreams: 2)), setupWaggleNode(), setupWaggleNode()
+    ]
+    startAndDeferStop(nodes)
+    await connect(nodes[0], nodes[1])
+    for t in [topic, @[byte 2]]:
+      discard nodes[1].waggle.subscribe(t).get()
+    await nodes[0].waitForSubscribers(2)
+
+    await connect(nodes[0], nodes[2])
+    discard nodes[2].waggle.subscribe(topic).get()
+    let refused = await nodes[0].waitForEvent(WaggleEventKind.StreamFailed)
+    check:
+      refused.peerId == nodes[2].switch.peerId
+      refused.topicId.len == 0
+      refused.reason == "Waggle stream limit reached"
+    discard await nodes[2].waitForEvent(WaggleEventKind.StreamFailed)
+    check nodes[0].events.len == 0
