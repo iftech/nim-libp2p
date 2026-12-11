@@ -269,6 +269,10 @@ suite "GossipSub Component - Mesh Management":
     subscribeAllNodes(nodes, topic, voidTopicHandler)
     waitSubscribeHub(nodes[0], nodes[1 .. ^1], topic)
 
+    node0.rebalanceMesh(topic)
+    let meshNodes =
+      nodes[1 .. ^1].filterIt(node0.mesh.hasPeerId(topic, it.switch.peerId))
+
     # When DValues of Node0 are updated to lower than initial dValues
     const newDValues = Opt.some(
       DValues(
@@ -281,18 +285,24 @@ suite "GossipSub Component - Mesh Management":
       )
     )
     node0.parameters.applyDValues(newDValues)
+    check meshNodes.len > node0.parameters.dHigh
 
-    # Then Node0 mesh is pruned to newDValues.dHigh length
-    # And pruned peers have applied pruneBackoff
+    # Observe pruning before remote GRAFTs can grow the mesh again.
+    node0.rebalanceMesh(topic)
+    check node0.mesh.getOrDefault(topic).len == newDValues.get.d.get
+
+    let prunedNodes =
+      meshNodes.filterIt(not node0.mesh.hasPeerId(topic, it.switch.peerId))
     checkUntilTimeout:
-      node0.mesh.getOrDefault(topic).len == newDValues.get.dHigh.get
+      prunedNodes.allIt(it.backingOff.getOrDefault(topic).hasKey(node0.switch.peerId))
 
     # When DValues of Node0 are updated back to the initial dValues
     node0.parameters.applyDValues(dValues)
 
-    # Then on the next heartbeat mesh is rebalanced and peers are regrafted to the initial d value
+    # Local replenishment targets d; remote GRAFTs can fill the mesh up to dHigh.
     checkUntilTimeout:
-      node0.mesh.getOrDefault(topic).len == dValues.get.d.get
+      node0.mesh.getOrDefault(topic).len >= dValues.get.d.get
+      node0.mesh.getOrDefault(topic).len <= dValues.get.dHigh.get
 
   asyncTest "Peer restarted with the same peer id within pruneBackoff is penalised for its GRAFT and not regrafted after the backoff":
     # TODO: vacp2p/nim-libp2p#3236
