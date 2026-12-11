@@ -317,6 +317,30 @@ suite "Service Discovery Component - Register":
 
     await fut.cancelAndWait()
 
+  asyncTest "a self-registration refresh waits advertExpiry while the self-ad is cached":
+    # TODO: iftech/nim-libp2p#2430
+    let disco = setupServiceDiscoveryNode()
+    startAndDeferStop(@[disco])
+
+    let serviceName = "self-refresh-service"
+    let serviceId = serviceName.hashServiceId()
+    let adBytes = makeAdvertisement(serviceName, disco.switch.localPeerInfo.privateKey)
+      .encode()
+      .get()
+    let selfPeer = disco.switch.peerInfo.peerId
+
+    let firstResponse: RegistrationResponse =
+      (await disco.sendRegister(selfPeer, serviceId, adBytes)).get()
+    # localRegistrationLoop resends this REGISTER after waiting for advertExpiry.
+    let refreshResponse: RegistrationResponse =
+      (await disco.sendRegister(selfPeer, serviceId, adBytes)).get()
+
+    check:
+      firstResponse.status == kad_protobuf.RegistrationStatus.Confirmed
+      refreshResponse.status == kad_protobuf.RegistrationStatus.Wait
+      refreshResponse.ticket.get().tWaitFor == disco.discoConfig.advertExpiry
+      disco.countAdsInCache(serviceId) == 1
+
   asyncTest "a Wait ticket without tWaitFor ends the task":
     let registrarNode = setupServiceDiscoveryNode()
     let advertiserNode = setupServiceDiscoveryNode()
