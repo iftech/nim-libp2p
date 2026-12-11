@@ -91,7 +91,7 @@ jobs:
           submodules: true
 
       - name: Setup Nim
-        uses: iftech/action-install-nim@v0.1
+        uses: iftech/action-install-nim@v0.3
         with:
           os: ${{ matrix.platform.os }}
           cpu: ${{ matrix.platform.cpu }}
@@ -210,7 +210,7 @@ jobs:
           submodules: true
 
       - name: Setup Nim
-        uses: iftech/action-install-nim@v0.1
+        uses: iftech/action-install-nim@v0.3
         with:
           os: linux
           cpu: amd64
