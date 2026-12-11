@@ -20,6 +20,10 @@ type GetAdsResult = object
   ads: seq[Advertisement]
   closerPeers: seq[PeerInfo]
 
+# results' `raiseResultDefect` (`.error` on an ok LPResult) sees `compiles($v)` pass, then the generic object `$` fails on PeerInfo.
+func `$`(r: GetAdsResult): string =
+  "GetAdsResult(ads: " & $len(r.ads) & ", closerPeers: " & $len(r.closerPeers) & ")"
+
 type LookupWalk = object
   serviceId: ServiceId
   searchTable: RoutingTable

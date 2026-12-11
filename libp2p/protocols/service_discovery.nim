@@ -175,7 +175,12 @@ method start*(disco: ServiceDiscovery) {.async: (raises: [CancelledError]).} =
 
   await procCall start(KadDHT(disco))
 
+  # `stop` keeps the stored adverts, so a restart registers them again.
+  await disco.republishProvidedAdverts()
+
   for serviceInfo in disco.services:
+    if serviceInfo.id.hashServiceId() in disco.advertiser.providedAdverts:
+      continue
     disco.addProvidedService(serviceInfo).isOkOr:
       warn "Cannot advertise configured service", err = error, service = serviceInfo.id
 
@@ -218,7 +223,7 @@ method stop*(disco: ServiceDiscovery) {.async: (raises: []).} =
     await disco.advertiserMaintenanceLoop.cancelAndWait()
     disco.advertiserMaintenanceLoop = nil
 
-  await disco.advertiser.clear()
+  await disco.advertiser.cancelRunningTasks()
 
   let serviceBootstrapFuts = move disco.serviceBootstrapFuts
   await noCancel serviceBootstrapFuts.values.toSeq().cancelAndWait()
