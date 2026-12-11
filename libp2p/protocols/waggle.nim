@@ -571,6 +571,47 @@ proc removeObject*(p: Waggle, topicId: TopicId, objectId: ObjectId): bool =
   ## Forget the snapshot and peer views. Already queued transmissions are retained.
   p.state.removeObject(topicId, objectId)
 
+proc subscriberConnections*(
+    p: Waggle, topicId: TopicId
+): seq[tuple[connectionId: ConnectionId, peerId: PeerId]] =
+  ## Registered connections whose peer holds an active inbound subscription for
+  ## the topic, in no particular order. These are the connections `enqueue` and
+  ## managed publishing can write to.
+  var connections: seq[tuple[connectionId: ConnectionId, peerId: PeerId]]
+  for session in p.streams:
+    if session.link != nil and session.link.muxer in p.registeredMuxers and
+        not session.receiving and session.ready and session.topicId == topicId and
+        not session.stream.closed:
+      connections.add((session.link.id, session.stream.peerId))
+  connections
+
+proc queued*(p: Waggle, connectionId: ConnectionId): int =
+  ## Messages waiting in the connection's topic writers, or zero when unknown.
+  for link in p.links:
+    if link.id == connectionId:
+      return link.queued
+  0
+
+proc enqueue*(
+    p: Waggle, connectionId: ConnectionId, topicId: TopicId, msg: ObjectPieces
+): Result[void, string] =
+  ## Queue a message on the connection's writer for the topic, bypassing the
+  ## reconciliation state. For applications that define their own piece
+  ## semantics and dissemination, such as WOOF; do not mix with `publish` on
+  ## the same topic. Queue and size failures also emit `FullQueue` or
+  ## `OutgoingRejected` events.
+  if p.stopping:
+    return err("Waggle has stopped")
+  for link in p.links:
+    if link.id != connectionId:
+      continue
+    let session = p.target(link, topicId).valueOr:
+      return err("No subscription on the connection for the topic")
+    if p.enqueue(session, msg):
+      return ok()
+    return err("Message not queued")
+  err("Unknown Waggle connection")
+
 proc disseminate(
     p: Waggle,
     topicId: TopicId,
