@@ -90,6 +90,13 @@ jobs:
           persist-credentials: false
           submodules: true
 
+      # The runner VM lives for one job; real-time scans slow every compiler file write.
+      - name: Disable Defender real-time scanning (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        continue-on-error: true
+        run: Set-MpPreference -DisableRealtimeMonitoring $true
+
       - name: Setup Nim
         uses: iftech/action-install-nim@v0.4
         with:
@@ -143,6 +150,9 @@ jobs:
           NIMFLAGS="$NIMFLAGS -d:chronicles_log_level=${{ matrix.platform.log_level }}"
           if [[ '${{ matrix.platform.cc }}' == 'clang' ]]; then
             NIMFLAGS="$NIMFLAGS --cc:clang"
+          fi
+          if [[ '${{ matrix.platform.cc }}' == 'gcc' ]]; then
+            NIMFLAGS="$NIMFLAGS --passC:-pipe"
           fi
           nim c $NIMFLAGS ./tests/test_all
 
