@@ -30,12 +30,13 @@ jobs:
           persist-credentials: false
 
       - name: Setup Nim
-        uses: iftech/action-install-nim@v0.1
+        uses: iftech/action-install-nim@v0.4
         with:
           os: linux-gcc-14
           cpu: amd64
           shell: bash
           nim_ref: v2.2.14
+          nimble_ref: ${{ env.NIMBLE_COMMIT }}
 
       - name: Use gcc 14
         run: |

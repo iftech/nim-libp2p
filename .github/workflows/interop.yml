@@ -78,12 +78,13 @@ jobs:
           cache-dependency-path: interop/autonatv2/go-peer/go.sum
 
       - name: Set up Nim
-        uses: iftech/action-install-nim@v0.1
+        uses: iftech/action-install-nim@v0.4
         with:
           os: linux
           cpu: amd64
           shell: bash
           nim_ref: v2.2.14
+          nimble_ref: ${{ env.NIMBLE_COMMIT }}
 
       - name: Build the Go peer
         working-directory: interop/autonatv2/go-peer
@@ -116,12 +117,13 @@ jobs:
           toolchain: stable
 
       - name: Set up Nim
-        uses: iftech/action-install-nim@v0.1
+        uses: iftech/action-install-nim@v0.4
         with:
           os: linux
           cpu: amd64
           shell: bash
           nim_ref: v2.2.14
+          nimble_ref: ${{ env.NIMBLE_COMMIT }}
 
       - name: Build the Rust peer
         working-directory: interop/kad/rust-peer
@@ -156,12 +158,13 @@ jobs:
           cache-dependency-path: interop/topic-streams/go-peer/go.sum
 
       - name: Set up Nim
-        uses: iftech/action-install-nim@v0.1
+        uses: iftech/action-install-nim@v0.4
         with:
           os: linux
           cpu: amd64
           shell: bash
           nim_ref: v2.2.14
+          nimble_ref: ${{ env.NIMBLE_COMMIT }}
 
       - name: Build the Go peer
         working-directory: interop/topic-streams/go-peer
@@ -194,12 +197,13 @@ jobs:
           go-version: "1.25"
 
       - name: Set up Nim
-        uses: iftech/action-install-nim@v0.1
+        uses: iftech/action-install-nim@v0.4
         with:
           os: linux
           cpu: amd64
           shell: bash
           nim_ref: v2.2.14
+          nimble_ref: ${{ env.NIMBLE_COMMIT }}
 
       - name: Build the Go peer
         working-directory: interop/partial-message/go-peer
@@ -235,12 +239,13 @@ jobs:
           toolchain: 1.98.1
 
       - name: Set up Nim
-        uses: iftech/action-install-nim@v0.1
+        uses: iftech/action-install-nim@v0.4
         with:
           os: linux
           cpu: amd64
           shell: bash
           nim_ref: v${{ env.NIM_VERSION }}
+          nimble_ref: ${{ env.NIMBLE_COMMIT }}
 
       - name: Build the Rust peer
         working-directory: interop/mdns/rust-peer
@@ -295,12 +300,13 @@ jobs:
           toolchain: 1.98.1
 
       - name: Set up Nim
-        uses: iftech/action-install-nim@v0.1
+        uses: iftech/action-install-nim@v0.4
         with:
           os: linux
           cpu: amd64
           shell: bash
           nim_ref: v${{ env.NIM_VERSION }}
+          nimble_ref: ${{ env.NIMBLE_COMMIT }}
 
       - name: Build the Rust peer
         working-directory: interop/waggle/rust-peer
@@ -326,12 +332,13 @@ jobs:
           persist-credentials: false
 
       - name: Set up Nim
-        uses: iftech/action-install-nim@v0.1
+        uses: iftech/action-install-nim@v0.4
         with:
           os: linux
           cpu: amd64
           shell: bash
           nim_ref: v${{ env.NIM_VERSION }}
+          nimble_ref: ${{ env.NIMBLE_COMMIT }}
 
       - name: Build the Nim listener and dialer
         run: |

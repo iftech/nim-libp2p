@@ -57,11 +57,12 @@ jobs:
           submodules: true
 
       - name: Setup Nim
-        uses: iftech/action-install-nim@v0.1
+        uses: iftech/action-install-nim@v0.4
         with:
           os: ${{ matrix.config.os }}
           shell: ${{ matrix.config.shell }}
           nim_ref: ${{ matrix.nim.ref }}
+          nimble_ref: ${{ env.NIMBLE_COMMIT }}
           cpu: ${{ matrix.config.cpu }}
 
       - name: Setup Windows dependencies
