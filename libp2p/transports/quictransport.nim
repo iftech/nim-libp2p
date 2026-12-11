@@ -153,7 +153,7 @@ method closeWrite*(stream: QuicStream) {.async: (raises: []).} =
     discard
 
 method resetImpl*(stream: QuicStream) {.async: (raises: []).} =
-  stream.stream.abort()
+  stream.stream.reset()
   stream.isEof = true
   stream.session.streams.excl(stream)
   await procCall P2PConnection(stream).closeImpl()

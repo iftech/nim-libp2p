@@ -152,8 +152,8 @@
 
   lsquic = pkgs.fetchgit {
     url = "https://github.com/vacp2p/nim-lsquic";
-    rev = "e57027b73cbd6d9a805b93297dd7e24638db2d99";
-    sha256 = "0zpqdcilmfg7ggc55zgsv3f08kqkfwc3qk9ipaahx5l7bpd46sg6";
+    rev = "3d4684e2480643db73a1ab4fd14cd0b8be94ad8d";
+    sha256 = "1jwdbn4jmjrcczkga4gy2wfjjnlyg9mq37v5kc9lhgg1f20d08ba";
     fetchSubmodules = true;
   };
 

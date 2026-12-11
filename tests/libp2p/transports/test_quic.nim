@@ -104,6 +104,32 @@ suite "Quic transport":
   )
   cancellationTransportTest(quicTransProvider, addressIP4)
 
+  asyncTest "remote reset fails pending reads and writes":
+    let serverDone = newFuture[void]()
+    let reading = newFuture[void]()
+
+    proc serverHandler(stream: MuxedStream) {.async: (raises: []).} =
+      noExceptionWithStreamClose(stream, serverDone):
+        var data: array[1, byte]
+        await stream.readExactly(addr data[0], data.len)
+        let pendingRead = stream.readOnce(addr data[0], data.len)
+        reading.complete()
+        expect LPStreamResetError:
+          discard await pendingRead
+        expect LPStreamResetError:
+          await stream.write(@[byte 2])
+
+    proc clientHandler(stream: MuxedStream) {.async: (raises: []).} =
+      noExceptionWithStreamClose(stream):
+        await stream.write(@[byte 1])
+        await reading
+        await stream.reset()
+        await serverDone
+
+    await runSingleStreamScenario(
+      @[ma(addressIP4)], quicTransProvider, streamProvider, serverHandler, clientHandler
+    )
+
   asyncTest "dial retries after endpoint construction fails":
     for address in [addressIP4, "/ip6/::1/udp/0/quic-v1"]:
       let server = await createQuicTransport(

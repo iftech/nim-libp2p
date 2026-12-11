@@ -16,6 +16,31 @@ const
   fourthPiece = 0b1000
   invalidBitMetadata = "invalid bit metadata"
 
+proc checkResubscribe(restart: bool) {.async.} =
+  const objectId = @[byte 2]
+  let nodes = setupWaggleNodes(2)
+  startAndDeferStop(nodes)
+  await connect(nodes[0], nodes[1])
+  discard nodes[0].waggle.subscribe(topic).get()
+  let subscribed = await nodes[1].waitForEvent(WaggleEventKind.Subscribed)
+
+  if restart:
+    await nodes[0].waggle.stop()
+    await nodes[0].waggle.start()
+  else:
+    check await nodes[0].waggle.unsubscribe(topic)
+    discard nodes[0].waggle.subscribe(topic).get()
+  let unsubscribed = await nodes[1].waitForEvent(WaggleEventKind.Unsubscribed)
+  check unsubscribed.connectionId == subscribed.connectionId
+  let renewed = await nodes[1].waitForEvent(WaggleEventKind.Subscribed)
+  check renewed.connectionId == subscribed.connectionId
+  check nodes[1].waggle.publish(topic, BitShard(id: objectId, have: firstPiece)).get() ==
+    1
+  let received = await nodes[0].waitForEvent(WaggleEventKind.Received)
+  check:
+    received.message.objectId == objectId
+    received.message.pieces == Opt.some(@[byte firstPiece])
+
 suite "Waggle switch integration":
   teardown:
     checkTrackers()
@@ -317,21 +342,36 @@ suite "Waggle switch integration":
       received.message.objectId == objectId
       received.message.pieces == Opt.some(@[byte allPieces])
 
-  asyncTest "over QUIC, a restarted subscriber is refused as a duplicate":
-    # TODO: iftech/nim-libp2p#3518
+  asyncTest "over QUIC, a subscriber can resubscribe after unsubscribe":
+    await checkResubscribe(restart = false)
+
+  asyncTest "over QUIC, a subscriber can resubscribe after restart":
+    await checkResubscribe(restart = true)
+
+  asyncTest "over QUIC, publisher stop notifies subscribers so they can renew":
+    const objectId = @[byte 2]
     let nodes = setupWaggleNodes(2)
     startAndDeferStop(nodes)
     await connect(nodes[0], nodes[1])
     discard nodes[0].waggle.subscribe(topic).get()
-    # wait for nodes[0]'s subscription to reach nodes[1]
     await nodes[1].waitForSubscribers()
 
-    # the restart reopens nodes[0]'s receiver on the same connection
-    await nodes[0].waggle.stop()
-    await nodes[0].waggle.start()
-    # nodes[1] still holds the old subscription, so it refuses the reopened one
-    let refused = await nodes[1].waitForEvent(WaggleEventKind.InvalidData)
-    check refused.reason == "Duplicate Waggle topic stream"
+    await nodes[1].waggle.stop()
+    let failed = await nodes[0].waitForEvent(WaggleEventKind.StreamFailed)
+    check:
+      failed.peerId == nodes[1].switch.peerInfo.peerId
+      failed.topicId == topic
+    discard await nodes[1].waitForEvent(WaggleEventKind.Unsubscribed)
+
+    await nodes[1].waggle.start()
+    discard nodes[0].waggle.subscribe(topic).get()
+    await nodes[1].waitForSubscribers()
+    check nodes[1].waggle.publish(topic, BitShard(id: objectId, have: firstPiece)).get() ==
+      1
+    let received = await nodes[0].waitForEvent(WaggleEventKind.Received)
+    check:
+      received.message.objectId == objectId
+      received.message.pieces == Opt.some(@[byte firstPiece])
 
   asyncTest "own subscriptions filling the per-peer stream limit report StreamFailed":
     let nodes =
