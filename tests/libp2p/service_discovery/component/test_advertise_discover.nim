@@ -236,7 +236,8 @@ suite "Service Discovery Component - Advertise Discover":
     check ads[0].data.peerId == advertiserNode.switch.peerId
 
   asyncTest "remote registration task terminates after one Confirmed cycle and maintenance refills the slot":
-    let conf = ServiceDiscoveryConfig.new(advertExpiry = 300.millis, safetyParam = 0.0)
+    # TODO: iftech/nim-libp2p#3653
+    let conf = ServiceDiscoveryConfig.new(advertExpiry = 1.secs, safetyParam = 0.0)
     let registrarNode = setupServiceDiscoveryNode(discoConfig = conf)
     let advertiserNode = setupServiceDiscoveryNode(discoConfig = conf)
     startAndDeferStop(@[registrarNode, advertiserNode])
@@ -263,6 +264,11 @@ suite "Service Discovery Component - Advertise Discover":
     # have terminated (new behavior: they return instead of looping).
     checkUntilTimeout:
       remoteTasks.allIt(it.fut.finished)
+
+    # The slot stays empty while the registrar expires the ad.
+    checkUntilTimeout:
+      registrarNode.countAdsInCache(serviceId) == 0
+    check advertiserNode.advertiser.running.allIt(it.fut.finished)
 
     # Force a maintenance tick. This simulates the bucket refresh and
     # should detect the deficit (no active remote tasks for the bucket)
