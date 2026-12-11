@@ -49,6 +49,13 @@ suite "Service Discovery Component - Error Handling":
   teardown:
     checkTrackers()
 
+  asyncTest "send without a message type fails before dialing":
+    let clientNode = setupServiceDiscoveryNode()
+    let res = await clientNode.send(PeerId.random(), kad_protobuf.Message())
+    check:
+      res.isErr()
+      res.error() == "outbound RPC without a message type"
+
   asyncTest "cancelling an RPC interrupts dialing":
     let stall = startStallServer()
     let clientNode = setupServiceDiscoveryNode()
