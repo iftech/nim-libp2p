@@ -68,5 +68,4 @@ proc runTodoWithIssue(
       )
   findings
 
-let comments* = Linter()
-let todoWithIssue* = comments.addCheck(runTodoWithIssue)
+let todoWithIssue* = initCheck(runTodoWithIssue)

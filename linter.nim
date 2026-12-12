@@ -41,6 +41,14 @@ runLint:
     ignoredPatterns = ["./tools/**/*"]
     check implicitResult:
       severity = hint
+    check globals:
+      severity = error
+      settings:
+        forbidden = {vars}
+    check globals:
+      severity = hint
+      settings:
+        forbidden = {lets}
 
   step "Forbidden patterns across project":
     check patterns:
