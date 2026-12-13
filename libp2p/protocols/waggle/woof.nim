@@ -52,6 +52,7 @@ const
   DefaultPushPeers* = 2 ## `PUSH_PEERS`
   DefaultPushPhase* = ZeroDuration ## `PUSH_PHASE`
   DefaultAnnounceInterval* = 50.milliseconds ## `ANNOUNCE_INTERVAL`
+  DefaultAnnouncePeers* = 6 ## `ANNOUNCE_PEERS`
   DefaultMaxRequestsPerPeer* = 1 ## `MAX_REQUESTS_PER_PEER`
   DefaultRequestDelay* = ZeroDuration ## `REQUEST_DELAY`
   DefaultRequestTimeout* = 500.milliseconds ## `REQUEST_TIMEOUT`
@@ -96,6 +97,8 @@ type
     pushPeers*: int = DefaultPushPeers
     pushPhase*: Duration = DefaultPushPhase
     announceInterval*: Duration = DefaultAnnounceInterval
+    announcePeers*: int = DefaultAnnouncePeers
+      ## peers told per round of announcements; 0 tells every peer in one round
     maxRequestsPerPeer*: int = DefaultMaxRequestsPerPeer
     requestDelay*: Duration = DefaultRequestDelay
     requestTimeout*: Duration = DefaultRequestTimeout
@@ -149,6 +152,9 @@ type
     told: bool ## whether metadata was ever sent to the peer
     toldHave: ChunkSet
     toldRequest: ChunkSet
+    unsentHave: Opt[ChunkSet]
+      ## our `have` when an announcement to the peer could not be queued; the
+      ## peer is not announced to again until it changes
     outstanding: Table[int, Moment] ## the node's requests to the peer, by deadline
     failed: ChunkSet ## requests to the peer that timed out
 
@@ -165,6 +171,8 @@ type
     invalid: bool
     peers: Table[ConnectionId, Peer]
     announceAt: Opt[Moment]
+    lastAnnounced: Opt[ConnectionId]
+      ## the peer told last, from which the next round of announcements goes on
     requestAt: Opt[Moment]
 
   AggregatorKey = tuple[slot: Slot, aggregatorIndex: ValidatorIndex]
@@ -207,8 +215,10 @@ func announcesAndPulls*(config: WoofConfig): bool =
   config.pushPhase == ZeroDuration and config.requestDelay == ZeroDuration
 
 proc validate*(config: WoofConfig): Result[void, string] =
-  if config.pushPeers < 0 or config.maxRequestsPerPeer <= 0:
-    return err("WOOF push peers must be nonnegative and requests per peer positive")
+  if config.pushPeers < 0 or config.announcePeers < 0 or config.maxRequestsPerPeer <= 0:
+    return err(
+      "WOOF push and announce peers must be nonnegative and requests per peer positive"
+    )
   if config.pushPhase < ZeroDuration or config.announceInterval < ZeroDuration or
       config.requestDelay < ZeroDuration or config.requestTimeout <= ZeroDuration or
       config.requestTimeoutPerByte < ZeroDuration:
@@ -478,16 +488,55 @@ proc scheduleAnnounce(w: Woof, agg: Aggregate, now: Moment) =
     agg.announceAt = Opt.some(now + w.config.announceInterval)
     w.wake.fire()
 
-proc announce(w: Woof, topic: Topic, agg: Aggregate) =
-  ## Tell every subscriber whose view of our `have` is stale, except the peers
-  ## that hold every chunk.
+func announceDue(peer: Peer, have: ChunkSet): bool =
+  ## Whether a round of announcements should tell the peer our `have`.
+  peer.metadataDue(have) and peer.unsentHave != Opt.some(have)
+
+proc announce(w: Woof, topic: Topic, agg: Aggregate, now: Moment) =
+  ## One round of announcements: tell at most `announcePeers` subscribers whose
+  ## view of our `have` is stale, except the peers that hold every chunk. The
+  ## subscribers are taken in turn, from a random one for each aggregate, so
+  ## that each is told within `ceil(P / ANNOUNCE_PEERS)` rounds. Rounds go on
+  ## `announceInterval` apart until every subscriber was told.
   agg.announceAt = Opt.none(Moment)
   if agg.invalid or agg.have.isEmpty:
     return
-  for (connectionId, peerId) in w.subscribers(topic):
+  var connections = w.waggle.subscriberConnections(topic.id)
+  if connections.len == 0:
+    return
+  connections.sort(
+    proc(a, b: Subscriber): int =
+      cmp(a.connectionId, b.connectionId)
+  )
+  var start = 0
+  if agg.lastAnnounced.isNone:
+    start = w.random.rand(0, connections.len - 1)
+  else:
+    while start < connections.len and
+        connections[start].connectionId <= agg.lastAnnounced.get():
+      inc start
+    if start == connections.len:
+      start = 0
+  let limit =
+    if w.config.announcePeers == 0: connections.len else: w.config.announcePeers
+  var told = 0
+  var remaining = false
+  for offset in 0 ..< connections.len:
+    let (connectionId, peerId) = connections[(start + offset) mod connections.len]
     let peer = agg.peer(connectionId, peerId)
-    if peer.metadataDue(agg.have):
-      discard w.send(topic, agg, connectionId, peer)
+    if not peer.announceDue(agg.have):
+      continue
+    if told >= limit:
+      remaining = true
+      break
+    agg.lastAnnounced = Opt.some(connectionId)
+    if w.send(topic, agg, connectionId, peer):
+      peer.unsentHave = Opt.none(ChunkSet)
+      inc told
+    else:
+      peer.unsentHave = Opt.some(agg.have)
+  if remaining:
+    agg.announceAt = Opt.some(now + w.config.announceInterval)
 
 proc scheduleRequests(w: Woof, topic: Topic, agg: Aggregate, now: Moment) =
   ## Request missing chunks, rarest first, from peers that announced them, with at
@@ -768,7 +817,7 @@ proc tick(w: Woof, now: Moment) =
   for topic in w.topics.values:
     for agg in toSeq(topic.aggregates.values):
       if agg.announceAt.isSome and now >= agg.announceAt.get():
-        w.announce(topic, agg)
+        w.announce(topic, agg, now)
       var timedOut = false
       for peer in agg.peers.values:
         var expired: seq[int]

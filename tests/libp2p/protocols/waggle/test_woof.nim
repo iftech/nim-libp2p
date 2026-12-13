@@ -299,15 +299,16 @@ suite "WOOF dissemination":
           check (await server.waggle.send(target, topic, message(f.id, piece))).get()
           inc served
 
-    let serving = serveRequests()
-    defer:
-      await serving.cancelAndWait()
     check n.woof.subscribe(topic).get().added
     for raw in [silent, server]:
       discard raw.waggle.subscribe(topic).get()
       await connect(raw, n)
       await raw.waitForSubscribers()
     await n.waitForSubscribers(2)
+    # started only now: it drains the server's events, the subscription included
+    let serving = serveRequests()
+    defer:
+      await serving.cancelAndWait()
 
     for raw in [silent, server]:
       check (

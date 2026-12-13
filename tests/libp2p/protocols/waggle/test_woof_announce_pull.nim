@@ -86,9 +86,69 @@ suite "WOOF announce and pull":
         config.validate().isOk
         config.pushPeers == DefaultPushPeers
         config.announceInterval == DefaultAnnounceInterval
+        config.announcePeers == DefaultAnnouncePeers
         config.maxRequestsPerPeer == DefaultMaxRequestsPerPeer
         config.requestTimeout == DefaultRequestTimeout
         config.requestTimeoutPerByte == DefaultRequestTimeoutPerByte
+
+  test "ANNOUNCE_PEERS defaults to the EIP's value and must not be negative":
+    check:
+      DefaultAnnouncePeers == 6
+      WoofConfig(announcePeers: 0).validate().isOk
+      WoofConfig(announcePeers: -1).validate().isErr
+
+  asyncTest "a relay announces to ANNOUNCE_PEERS peers per round until every peer is told":
+    const
+      interval = 300.milliseconds
+      peers = 5
+    let relay = setupWoofNode(
+      WoofConfig(announceInterval: interval, announcePeers: 2)
+    )
+    let raws = setupWaggleNodes(peers)
+    await relay.start()
+    for raw in raws:
+      await raw.switch.start()
+    defer:
+      await stopAll(relay, raws)
+    check relay.woof.subscribe(topic).get().added
+    for raw in raws:
+      discard raw.waggle.subscribe(topic).get()
+      await connect(raw, relay)
+      await raw.waitForSubscribers()
+    await relay.waitForSubscribers(peers)
+    # the late subscriptions have nothing to announce yet
+    let f = fixture()
+    check (
+      await raws[0].waggle.send(
+        relay.switch.peerInfo.peerId, topic, message(f.id, Opt.some(f.piece(0, true)))
+      )
+    ).get()
+    let start = Moment.now()
+    let announcements = raws.mapIt(it.nextReceived())
+
+    proc told(): int =
+      announcements.countIt(it.finished)
+
+    # rounds at `interval`, 2 * `interval` and 3 * `interval`, the last one with
+    # the fifth peer alone
+    await sleepAsync(start + interval * 3 div 2 - Moment.now())
+    check told() == 2
+    await sleepAsync(start + interval * 5 div 2 - Moment.now())
+    check told() == 4
+    await sleepAsync(start + interval * 7 div 2 - Moment.now())
+    check told() == peers
+    for announcement in announcements:
+      let msg = announcement.read()
+      check:
+        msg.pieces.isNone
+        msg.have == chunkSet([0])
+
+    # once every peer was told, the rounds stop
+    let more = raws.mapIt(it.nextReceived())
+    await sleepAsync(interval * 2)
+    check more.allIt(not it.finished)
+    for future in more:
+      await future.cancelAndWait()
 
   asyncTest "a relay announces a new chunk and serves it on request, but never pushes it":
     let (relay, source, sink) =
