@@ -372,10 +372,13 @@ proc scheduleAdmissionProbe(
   let probe = kad.admitPeer(rtable, peerId, addrs, onAdmit)
   probe.addCallback(
     proc(udata: pointer) {.gcsafe, raises: [].} =
-      try:
-        kad.admissionSem.release()
-      except AsyncSemaphoreError:
-        raiseAssert "admissionSem released without acquire"
+      when compiles(kad.admissionSem.release2()):
+        kad.admissionSem.release2()
+      else:
+        try:
+          kad.admissionSem.release()
+        except AsyncSemaphoreError:
+          raiseAssert "admissionSem released without acquire"
   )
   kad.trackProbe(probeKey, probe)
   true

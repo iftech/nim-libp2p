@@ -502,10 +502,13 @@ proc dropUser(self: Dialer, peerId: PeerId, dialLock: DialLock) {.raises: [].} =
     self.dialLocks.del(peerId)
 
 proc releaseDialLock(self: Dialer, peerId: PeerId, dialLock: DialLock) {.raises: [].} =
-  try:
-    dialLock.lock.release()
-  except AsyncLockError as e:
-    raiseAssert "dial lock released without acquire: " & e.msg
+  when compiles(dialLock.lock.release2()):
+    dialLock.lock.release2()
+  else:
+    try:
+      dialLock.lock.release()
+    except AsyncLockError as e:
+      raiseAssert "dial lock released without acquire: " & e.msg
   self.dropUser(peerId, dialLock)
 
 proc acquireDialLock(

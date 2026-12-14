@@ -197,10 +197,13 @@ proc notifyAcceptClosed(self: WsTransport) {.raises: [].} =
     trace "Queue is full"
 
 proc releaseAcceptSlot(self: WsTransport) {.raises: [].} =
-  try:
-    self.acceptSem.release()
-  except AsyncSemaphoreError as e:
-    trace "WebSocket accept slot release failed", err = e.msg
+  when compiles(self.acceptSem.release2()):
+    self.acceptSem.release2()
+  else:
+    try:
+      self.acceptSem.release()
+    except AsyncSemaphoreError as e:
+      trace "WebSocket accept slot release failed", err = e.msg
 
 proc closeHttpStream(stream: AsyncStream) {.async: (raises: []).} =
   try:

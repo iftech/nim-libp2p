@@ -103,10 +103,13 @@ proc tryDial(
     debug "Dial timeout", err = exc.msg, addresses = addrs
     await stream.sendResponseError(DialError, "Dial timeout")
   finally:
-    try:
-      autonat.sem.release()
-    except AsyncSemaphoreError:
-      raiseAssert "semaphore released without acquire"
+    when compiles(autonat.sem.release2()):
+      autonat.sem.release2()
+    else:
+      try:
+        autonat.sem.release()
+      except AsyncSemaphoreError:
+        raiseAssert "semaphore released without acquire"
     futs.cancelSoon()
 
 proc handleDial(autonat: Autonat, stream: Stream, msg: AutonatMsg): Future[void] =

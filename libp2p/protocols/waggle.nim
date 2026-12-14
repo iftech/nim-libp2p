@@ -435,10 +435,13 @@ proc writeSession(
       return err(exc)
     return ok(true)
   finally:
-    try:
-      target.lock.release()
-    except AsyncLockError as exc:
-      raiseAssert exc.msg
+    when compiles(target.lock.release2()):
+      target.lock.release2()
+    else:
+      try:
+        target.lock.release()
+      except AsyncLockError as exc:
+        raiseAssert exc.msg
 
 proc beginWriter(p: Waggle, session: TopicSession) =
   session.queue = newAsyncQueue[ObjectPieces](p.maxQueued)

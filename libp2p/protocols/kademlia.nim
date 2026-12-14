@@ -74,10 +74,13 @@ proc checkAndEvictPeer(
     kad_routing_table_liveness_probes.inc(labelValues = ["skipped"])
     return
   defer:
-    try:
-      kad.livenessSem.release()
-    except AsyncSemaphoreError:
-      raiseAssert "livenessSem released without acquire"
+    when compiles(kad.livenessSem.release2()):
+      kad.livenessSem.release2()
+    else:
+      try:
+        kad.livenessSem.release()
+      except AsyncSemaphoreError:
+        raiseAssert "livenessSem released without acquire"
 
   # Candidate list is a snapshot; by the time a slot is free the peer may have
   # been refreshed (markUseful) or removed, and stop may have begun.
