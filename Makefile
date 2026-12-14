@@ -182,4 +182,4 @@ lint:
 
 test_linters:
 	nimble setup --requires:"lint#v1"
-	$(NIMC) r $(NIM_FLAGS) tests/tools/linters/test_all.nim
+	$(NIMC) r $(NIM_FLAGS) tools/linters/tests/test_all.nim

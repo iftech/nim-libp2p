@@ -2,7 +2,7 @@
 # Copyright (c) Status Research & Development GmbH
 
 import std/unittest
-import ../../../tools/linters/completed_cancel_linter
+import ../completed_cancel_linter
 import ./ast_helpers
 
 suite "Completed Cancel Linter":

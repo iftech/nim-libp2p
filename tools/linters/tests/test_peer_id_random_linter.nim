@@ -2,7 +2,7 @@
 # Copyright (c) Status Research & Development GmbH
 
 import std/unittest
-import ../../../tools/linters/peer_id_random_linter
+import ../peer_id_random_linter
 import ./ast_helpers
 
 suite "PeerId Random Linter":

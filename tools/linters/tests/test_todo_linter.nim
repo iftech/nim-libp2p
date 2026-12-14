@@ -1,6 +1,6 @@
 import compiler/ast
 import std/unittest
-import ../../../tools/linters/todo_linter
+import ../todo_linter
 
 suite "TODO Linter":
   test "Valid issue links":

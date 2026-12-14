@@ -2,7 +2,7 @@
 # Copyright (c) Status Research & Development GmbH
 
 import std/unittest
-import ../../../tools/linters/chronicles_linter
+import ../chronicles_linter
 import ./ast_helpers
 
 suite "Chronicles Linter":

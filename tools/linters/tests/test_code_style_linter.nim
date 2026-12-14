@@ -2,7 +2,7 @@
 # Copyright (c) Status Research & Development GmbH
 
 import std/unittest
-import ../../../tools/linters/code_style_linter
+import ../code_style_linter
 import ./ast_helpers
 
 suite "Code Style Linter":

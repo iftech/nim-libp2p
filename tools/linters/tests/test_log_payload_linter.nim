@@ -2,7 +2,7 @@
 # Copyright (c) Status Research & Development GmbH
 
 import std/unittest
-import ../../../tools/linters/log_payload_linter
+import ../log_payload_linter
 import ./ast_helpers
 
 suite "Log Payload Linter":

@@ -2,7 +2,7 @@
 # Copyright (c) Status Research & Development GmbH
 
 import std/unittest
-import ../../../tools/linters/check_until_timeout_linter
+import ../check_until_timeout_linter
 import ./ast_helpers
 
 suite "CheckUntilTimeout Linter":
