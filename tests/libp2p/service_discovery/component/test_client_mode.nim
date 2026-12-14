@@ -121,7 +121,9 @@ suite "Service Discovery Component - Client Mode":
 
   asyncTest "a downgrade to client mode stops new advertising":
     let advertiserNode = setupServiceDiscoveryNode()
-    let registrarNode = setupServiceDiscoveryNode()
+    let registrarNode = setupServiceDiscoveryNode(
+      discoConfig = ServiceDiscoveryConfig.new(safetyParam = 0.0)
+    )
     startAndDeferStop(@[advertiserNode, registrarNode])
     await connect(advertiserNode, registrarNode)
 

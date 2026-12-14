@@ -48,6 +48,36 @@ proc makeAdvertisementWithServices(
   )
   SignedExtendedPeerRecord.init(privateKey, extRecord).get()
 
+const FullCacheOccupancy = 100
+
+func safetyWait(config: ServiceDiscoveryConfig): Duration =
+  round(
+    config.advertExpiry.seconds.float64 * config.safetyParam * Second.nanoseconds.float64
+  ).int64.nanoseconds
+
+const
+  WaitTestAdvertExpiry = 10.secs
+  FractionalAdvertExpiry = 10500.millis
+  RetryTestWindow = 10.secs
+
+type OfferedWaitCase = object
+  name: string
+  advertExpiry: Duration
+  safetyParam: float64
+  offered: Duration
+
+proc firstRegisterAtWait(
+    advertExpiry: Duration, safetyParam: float64
+): kadprotobuf.RegisterMessage =
+  ## On an empty cache the wait is advertExpiry * safetyParam.
+  let disco = setupServiceDiscoveryNode(
+    discoConfig = ServiceDiscoveryConfig.new(
+      advertExpiry = advertExpiry, safetyParam = safetyParam, ipSimCoefficient = 0.0
+    )
+  )
+  let serviceName = "service"
+  disco.registerAd(serviceName.hashServiceId(), makeAdvertisement(serviceName))
+
 suite "Service Discovery Registrar - waitingTime":
   test "waitingTime returns low value for empty cache with no IP similarity":
     let registrar = Registrar.new()
@@ -58,13 +88,12 @@ suite "Service Discovery Registrar - waitingTime":
 
     let w = registrar.waitingTime(discoConfig, serviceId, ad.ipsFromAd(), now)
 
-    let expected =
-      round(discoConfig.advertExpiry.seconds.float64 * discoConfig.safetyParam)
-
-    check abs(w.inFloatSecs - expected) < 0.001
+    check:
+      w > ZeroDuration
+      w == discoConfig.safetyWait()
 
   test "waitingTime increases with cache occupancy":
-    # Small capacity so occupancy steps after round() are distinguishable.
+    # Small capacity so occupancy steps are distinguishable.
     let registrar = Registrar.new(100)
     let discoConfig = ServiceDiscoveryConfig.new()
     let serviceId1 = makeServiceId(1)
@@ -121,7 +150,7 @@ suite "Service Discovery Registrar - waitingTime":
 
     let w = registrar.waitingTime(discoConfig, serviceId, ad.ipsFromAd(), now)
 
-    check w == ZeroDuration
+    check w == discoConfig.safetyWait()
 
   test "waitingTime uses maximum IP score across multiple addresses":
     let registrar = Registrar.new()
@@ -159,9 +188,7 @@ suite "Service Discovery Registrar - waitingTime":
 
     let w = registrar.waitingTime(discoConfig, serviceId, ad.ipsFromAd(), now)
 
-    let expectedSecs =
-      round(discoConfig.advertExpiry.seconds.float64 * 100.0 * discoConfig.safetyParam)
-    check w.inFloatSecs >= expectedSecs - 1e-9
+    check w >= FullCacheOccupancy * discoConfig.safetyWait()
 
   test "waitingTime caps the formula at MaxLowerBoundFactor * advertExpiry":
     let registrar = Registrar.new(advertCacheCap = 10)
@@ -657,6 +684,69 @@ suite "Service Discovery Registrar - request handlers":
       disco.registrar.boundService[serviceId] -
         disco.registrar.timestampService[serviceId] == 2 * advertExpiry
 
+  test "registration offers the wait rounded up to a whole second and capped at advertExpiry":
+    let cases = [
+      OfferedWaitCase(
+        name: "1.2 s",
+        advertExpiry: WaitTestAdvertExpiry,
+        safetyParam: 0.12,
+        offered: 2.secs,
+      ),
+      OfferedWaitCase(
+        name: "0.4 s",
+        advertExpiry: WaitTestAdvertExpiry,
+        safetyParam: 0.04,
+        offered: 1.secs,
+      ),
+      OfferedWaitCase(
+        name: "2 s",
+        advertExpiry: WaitTestAdvertExpiry,
+        safetyParam: 0.2,
+        offered: 2.secs,
+      ),
+      # The formula truncates E to 10 s, so the wait is 10.2 s, under the cap, and rounds up to 11 s.
+      OfferedWaitCase(
+        name: "10.2 s under a 10.5 s expiry",
+        advertExpiry: FractionalAdvertExpiry,
+        safetyParam: 1.02,
+        offered: 11.secs,
+      ),
+    ]
+    for c in cases:
+      checkpoint c.name
+      let reply = firstRegisterAtWait(c.advertExpiry, c.safetyParam)
+
+      check:
+        reply.status == kadprotobuf.RegistrationStatus.Wait
+        reply.ticket.get().tWaitFor == c.offered
+
+  test "registration at the default wait confirms a retry presented at the start of the ticket window":
+    # A wide window keeps a stalled runner inside it.
+    let disco = setupServiceDiscoveryNode(
+      discoConfig = ServiceDiscoveryConfig.new(registrationWindow = RetryTestWindow)
+    )
+    # A new IP scores 0, so the wait is advertExpiry * safetyParam alone.
+    let connectionIps = @[parseIpAddress("198.51.100.42")]
+    let serviceName = "service"
+    let serviceId = serviceName.hashServiceId()
+    let ad = makeAdvertisement(serviceName)
+
+    let first = disco.registerAd(serviceId, ad, connectionIps)
+    check first.status == kadprotobuf.RegistrationStatus.Wait
+
+    # Move the ticket back in time so that now is the first second of its window.
+    var ticket = first.ticket.get()
+    let offered = ticket.tWaitFor.get()
+    ticket.tInit = ticket.tInit.get() - offered.seconds
+    ticket.tMod = ticket.tMod.get() - offered.seconds
+    check ticket.sign(disco.switch.localPeerInfo.privateKey).isOk()
+
+    let reply = disco.registerAd(serviceId, ad, connectionIps, ticket)
+
+    check:
+      reply.status == kadprotobuf.RegistrationStatus.Confirmed
+      disco.countAdsInCache(serviceId) == 1
+
   test "getAdvertisements replies empty to a message without a key":
     let disco = setupServiceDiscoveryNode()
     let serviceId = makeServiceId()
@@ -806,7 +896,7 @@ suite "Service Discovery Registrar - request handlers":
     check disco.countAdsInCache(serviceId) == 0
 
   test "same advertiser different payload replaces the slot":
-    # Subsecond expiry rounds wait to zero so a new ad is Confirmed, not Wait.
+    # A sub-second expiry truncates E to 0 s, so the wait is zero and the new ad is Confirmed.
     let disco = setupServiceDiscoveryNode(
       discoConfig =
         ServiceDiscoveryConfig.new(safetyParam = 0.0, advertExpiry = 999.millis)
