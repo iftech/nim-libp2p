@@ -72,8 +72,9 @@ proc signedTicket*(privateKey: PrivateKey): Ticket =
   doAssert res.isOk(), "sign failed in test helper"
   t
 
-proc makeMultiAddress*(ip: string): MultiAddress =
-  ma("/ip4/" & ip & "/tcp/9000")
+proc makeMultiAddress*(ip: string, port = 9000): MultiAddress =
+  ## TCP multiaddress for an IPv4 string.
+  ma("/ip4/" & ip & "/tcp/" & $port)
 
 proc makeAdvertisement*(
     serviceId: string = $1,
