@@ -119,9 +119,49 @@ cleanup:
   return ok;
 }
 
+// A disco call between stop and start fails (issue #3675).
+static bool rejectsDiscoAfterStop(void) {
+  LibP2PCtx *ctx = createDiscoNode();
+  if (!ctx)
+    return false;
+
+  bool ok = false;
+  BoolWaiter bw;
+  NimFfiStr service = nimffi_str("ffi-contract-paused");
+  const char *want =
+      "service discovery stopped; call libp2p_ctx_service_disco_start first";
+  if (!AWAIT_BOOL(bw, libp2p_ctx_start(ctx, on_bool, &bw), "start") ||
+      !AWAIT_BOOL(bw, libp2p_ctx_service_disco_stop(ctx, on_bool, &bw),
+                  "service_disco_stop"))
+    goto cleanup;
+
+  memset(&bw, 0, sizeof(bw));
+  libp2p_ctx_service_disco_register_interest(ctx, service, on_bool, &bw);
+  wait_done(&bw.done);
+  if (bw.err_code == 0 || strcmp(bw.err, want) != 0) {
+    fprintf(stderr, "register_interest after stop: want '%s', got %d '%s'\n",
+            want, bw.err_code, bw.err);
+    goto cleanup;
+  }
+
+  ok = AWAIT_BOOL(bw, libp2p_ctx_service_disco_start(ctx, on_bool, &bw),
+                  "service_disco_start") &&
+       AWAIT_BOOL(bw,
+                  libp2p_ctx_service_disco_register_interest(ctx, service,
+                                                             on_bool, &bw),
+                  "register_interest after resume");
+  if (ok)
+    printf("disco call after stop rejected: %s\n", want);
+
+cleanup:
+  libp2p_ctx_destroy(ctx);
+  return ok;
+}
+
 int main(void) {
   bool ok = rejectsBadConfigs();
   ok = rejectsDiscoBeforeStart() && ok;
   ok = reportsRepeatedInterest() && ok;
+  ok = rejectsDiscoAfterStop() && ok;
   return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }

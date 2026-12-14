@@ -58,6 +58,7 @@ type LibP2P* = ref object
   customProtocols: Table[ProtoCodec, LPProtocol]
   streams: StreamRegistry
   running: bool
+  discoStop: Future[void]
 
 declareLibrary("libp2p", LibP2P)
 
@@ -1088,11 +1089,29 @@ proc runningServiceDiscovery(lib: LibP2P): Result[ServiceDiscovery, string] =
     return err("switch not started; call libp2p_ctx_start first")
   ok(ServiceDiscovery(kad))
 
+const DiscoStoppingErr =
+  "service discovery stopping; wait for libp2p_ctx_service_disco_stop to complete"
+
+func discoStopping(lib: LibP2P): bool =
+  # KadDHT.stop clears `started` before its teardown ends, so the flags cannot tell.
+  not lib.discoStop.isNil() and not lib.discoStop.finished()
+
+proc startedServiceDiscovery(lib: LibP2P): Result[ServiceDiscovery, string] =
+  let disco = runningServiceDiscovery(lib).valueOr:
+    return err(error)
+  if lib.discoStopping():
+    return err(DiscoStoppingErr)
+  if not disco.started:
+    return err("service discovery stopped; call libp2p_ctx_service_disco_start first")
+  if disco.stopping:
+    return err(DiscoStoppingErr)
+  ok(disco)
+
 proc libp2pKadRandomRecords*(
     lib: LibP2P
 ): Future[Result[ExtendedRecordsResponse, string]] {.ffi.} =
   ## Extended peer records collected from a random DHT walk.
-  let disco = runningServiceDiscovery(lib).valueOr:
+  let disco = startedServiceDiscovery(lib).valueOr:
     return err(error)
   let records = await disco.lookupRandom()
   ok(toExtendedRecordsResponse(records))
@@ -1101,14 +1120,20 @@ proc libp2pServiceDiscoStart*(lib: LibP2P): Future[Result[bool, string]] {.ffi.}
   ## Resumes discovery after `libp2p_ctx_service_disco_stop`; `libp2p_ctx_start` already starts it.
   let disco = runningServiceDiscovery(lib).valueOr:
     return err(error)
+  if lib.discoStopping() or (disco.stopping and disco.started):
+    return err(DiscoStoppingErr)
   await disco.start()
   ok(true)
 
 proc libp2pServiceDiscoStop*(lib: LibP2P): Future[Result[bool, string]] {.ffi.} =
-  ## Stops the discovery loops while the switch keeps running.
+  ## Stops discovery while the switch runs; the other discovery calls fail until a resume.
   let disco = runningServiceDiscovery(lib).valueOr:
     return err(error)
-  await disco.stop()
+  if lib.discoStopping():
+    return err(DiscoStoppingErr)
+  let stopFut = disco.stop()
+  lib.discoStop = stopFut
+  await stopFut
   ok(true)
 
 proc libp2pServiceDiscoStartAdvertising*(
@@ -1117,7 +1142,7 @@ proc libp2pServiceDiscoStartAdvertising*(
   ## Advertises `serviceId` in this node's record, or publishes a non-empty
   ## `advertisement` (a signed XPR that must list `serviceId`) under its signer's key.
   ## A second call for the same `serviceId` replaces the advertisement.
-  let disco = runningServiceDiscovery(lib).valueOr:
+  let disco = startedServiceDiscovery(lib).valueOr:
     return err(error)
 
   disco.startAdvertising(
@@ -1132,7 +1157,7 @@ proc libp2pServiceDiscoStopAdvertising*(
     lib: LibP2P, serviceId: string
 ): Future[Result[bool, string]] {.ffi.} =
   ## Stops advertising `serviceId`.
-  let disco = runningServiceDiscovery(lib).valueOr:
+  let disco = startedServiceDiscovery(lib).valueOr:
     return err(error)
   await disco.stopAdvertising(serviceId)
   ok(true)
@@ -1141,7 +1166,7 @@ proc libp2pServiceDiscoRegisterInterest*(
     lib: LibP2P, serviceId: string
 ): Future[Result[bool, string]] {.ffi.} =
   ## Registers interest in `serviceId`; false when it is already registered.
-  let disco = runningServiceDiscovery(lib).valueOr:
+  let disco = startedServiceDiscovery(lib).valueOr:
     return err(error)
   ok(disco.registerInterest(serviceId))
 
@@ -1149,7 +1174,7 @@ proc libp2pServiceDiscoUnregisterInterest*(
     lib: LibP2P, serviceId: string
 ): Future[Result[bool, string]] {.ffi.} =
   ## Drops the interest previously registered for `serviceId`.
-  let disco = runningServiceDiscovery(lib).valueOr:
+  let disco = startedServiceDiscovery(lib).valueOr:
     return err(error)
   disco.unregisterInterest(serviceId)
   ok(true)
@@ -1158,7 +1183,7 @@ proc libp2pServiceDiscoLookup*(
     lib: LibP2P, req: LookupRequest
 ): Future[Result[ExtendedRecordsResponse, string]] {.ffi.} =
   ## Looks up the extended peer records advertising `serviceId`.
-  let disco = runningServiceDiscovery(lib).valueOr:
+  let disco = startedServiceDiscovery(lib).valueOr:
     return err(error)
   let service = ServiceInfo(id: req.serviceId, data: Opt.some(req.serviceData))
   let res = await disco.lookup(service, callTimeout(req.timeoutMs))
@@ -1170,7 +1195,7 @@ proc libp2pServiceDiscoRandomLookup*(
     lib: LibP2P
 ): Future[Result[ExtendedRecordsResponse, string]] {.ffi.} =
   ## Extended peer records from a random walk, whatever they advertise.
-  let disco = runningServiceDiscovery(lib).valueOr:
+  let disco = startedServiceDiscovery(lib).valueOr:
     return err(error)
   let records = await disco.lookupRandom()
   ok(toExtendedRecordsResponse(records))
