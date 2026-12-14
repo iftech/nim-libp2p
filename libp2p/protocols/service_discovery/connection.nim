@@ -105,6 +105,13 @@ proc send*(
     disco.recordDialFailure(peerId, addrs)
     return err(error, "failed to decode message response")
 
+  if reply.msgType != Opt.some(msgType):
+    disco.recordDialFailure(peerId, addrs)
+    return err(
+      "got " & $reply.msgType & ", want " & $msgType,
+      "reply type does not match the request",
+    )
+
   disco.clearDialFailures(peerId)
   return ok(reply)
 
