@@ -19,9 +19,12 @@ import
   ]
 import ../../../../libp2p/protocols/kademlia/protobuf as kad_protobuf
 import
-  ../../../tools/
-    [fault_stream, lifecycle, metrics_utils, multiaddress, switch_builder, unittest]
+  ../../../tools/[
+    bufferstream, fault_stream, lifecycle, metrics_utils, multiaddress, switch_builder,
+    unittest,
+  ]
 import ../utils
+import ../../kademlia/utils as kad_utils
 
 proc sendOver(
     stream: FaultStream
@@ -82,10 +85,13 @@ suite "Service Discovery Component - Fault Stream":
       )
       not junkReply.wasResetLocally()
 
-  asyncTest "records round-trip duration in milliseconds":
+  asyncTest "send records duration and message counters under the bare type":
     const replyDelay = 25.milliseconds
     let clientNode = setupServiceDiscoveryNode()
     startAndDeferStop(@[clientNode])
+
+    let reply = kad_protobuf.Message(msgType: Opt.some(kad_protobuf.MessageType.getAds))
+    let replyBytes = reply.encode()
 
     proc slowHandler(
         stream: Connection, proto: ProtoCodec
@@ -96,9 +102,7 @@ suite "Service Discovery Component - Fault Stream":
         discard await stream.readLp(ServiceDiscoveryMaxMsgSize)
         # Delay the reply so the round trip has a known lower bound.
         await sleepAsync(replyDelay)
-        let reply =
-          kad_protobuf.Message(msgType: Opt.some(kad_protobuf.MessageType.getAds))
-        await stream.writeLp(reply.encode())
+        await stream.writeLp(replyBytes)
       except LPStreamError as e:
         raiseAssert "unexpected error: " & e.msg
 
@@ -106,17 +110,20 @@ suite "Service Discovery Component - Fault Stream":
     server.mount(LPProtocol.new(@[clientNode.codec], slowHandler))
     startAndDeferStop(@[server])
 
-    let msgType = Opt.some(kad_protobuf.MessageType.getAds)
+    let msgType = kad_protobuf.MessageType.getAds
     let label = $msgType
     let countBefore =
       metricValueByName(cd_message_duration_ms, "cd_message_duration_ms_count", [label])
     let sumBefore =
       metricValueByName(cd_message_duration_ms, "cd_message_duration_ms_sum", [label])
+    let sentBefore = metricValue(cd_messages_sent, [label])
+    let receivedBefore = metricValue(cd_messages_received, [label])
+    let bytesSentBefore = metricValue(cd_message_bytes_sent, [label])
+    let bytesReceivedBefore = metricValue(cd_message_bytes_received, [label])
 
+    let request = kad_protobuf.Message(msgType: Opt.some(msgType), key: makeServiceId())
     clientNode.switch.peerStore[AddressBook][server.peerId] = server.peerAddrs
-    let res = await clientNode.send(
-      server.peerId, kad_protobuf.Message(msgType: msgType, key: makeServiceId())
-    )
+    let res = await clientNode.send(server.peerId, request)
     check res.isOk()
 
     let countAfter =
@@ -128,6 +135,37 @@ suite "Service Discovery Component - Fault Stream":
       countAfter == countBefore + 1.0
       observedMs >= replyDelay.toMilliseconds()
       observedMs < 5000.0
+      metricValue(cd_messages_sent, [label]) == sentBefore + 1.0
+      metricValue(cd_messages_received, [label]) == receivedBefore + 1.0
+      metricValue(cd_message_bytes_sent, [label]) ==
+        bytesSentBefore + float64(len(request.encode()))
+      metricValue(cd_message_bytes_received, [label]) ==
+        bytesReceivedBefore + float64(len(replyBytes))
+
+  asyncTest "answering a REGISTER or GET_ADS labels the metrics with the bare type":
+    let node = setupServiceDiscoveryNode()
+    for msgType in [kad_protobuf.MessageType.register, kad_protobuf.MessageType.getAds]:
+      let label = $msgType
+      checkpoint label
+      let receivedBefore = metricValue(cd_messages_received, [label])
+      let sentBefore = metricValue(cd_messages_sent, [label])
+      let bytesSentBefore = metricValue(cd_message_bytes_sent, [label])
+
+      let stream = RecordingStream.new()
+      defer:
+        await stream.close()
+      stream.peerId = PeerId.random()
+      await node.handleMessage(
+        stream, kad_protobuf.Message(msgType: Opt.some(msgType), key: makeServiceId())
+      )
+
+      check len(stream.writes) == 1
+      let payload = getMessage(stream.writes[0]).tryGet()
+      check:
+        metricValue(cd_messages_received, [label]) == receivedBefore + 1.0
+        metricValue(cd_messages_sent, [label]) == sentBefore + 1.0
+        metricValue(cd_message_bytes_sent, [label]) ==
+          bytesSentBefore + float64(len(payload))
 
   asyncTest "a lookup that ends cancels its queries":
     const LookupTimeout = 100.millis

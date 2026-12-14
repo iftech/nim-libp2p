@@ -44,6 +44,9 @@ proc retireStream(stream: Stream) {.async: (raises: []), gcsafe.} =
 proc send*(
     disco: ServiceDiscovery, peerId: PeerId, msg: Message
 ): Future[LPResult[Message]] {.async: (raises: [CancelledError]), gcsafe.} =
+  let msgType = msg.msgType.valueOr:
+    return err("outbound RPC without a message type")
+
   let addrs = disco.switch.peerStore[AddressBook][peerId]
   if addrs.len == 0:
     return err($peerId, "no address found for peer")
@@ -71,8 +74,8 @@ proc send*(
 
   let encodedMsg = msg.encode()
 
-  cd_messages_sent.inc(labelValues = [$msg.msgType])
-  cd_message_bytes_sent.inc(encodedMsg.len.float64, labelValues = [$msg.msgType])
+  cd_messages_sent.inc(labelValues = [$msgType])
+  cd_message_bytes_sent.inc(float64(len(encodedMsg)), labelValues = [$msgType])
 
   let started = Moment.now()
   try:
@@ -91,12 +94,12 @@ proc send*(
       disco.evictOnReset(peerId, e)
       return err(e, "connection reading failed")
   cd_message_duration_ms.observe(
-    Moment.since(started).toMilliseconds(), labelValues = [$msg.msgType]
+    Moment.since(started).toMilliseconds(), labelValues = [$msgType]
   )
   replyRead = true
 
-  cd_messages_received.inc(labelValues = [$msg.msgType])
-  cd_message_bytes_received.inc(replyBuf.len.float64, labelValues = [$msg.msgType])
+  cd_messages_received.inc(labelValues = [$msgType])
+  cd_message_bytes_received.inc(float64(len(replyBuf)), labelValues = [$msgType])
 
   let reply = Message.decode(replyBuf).valueOr:
     disco.recordDialFailure(peerId, addrs)
@@ -122,12 +125,13 @@ proc encodeWithinReadLimit*(msg: var Message): seq[byte] {.raises: [].} =
 proc handleMessage*(
     disco: ServiceDiscovery, stream: Stream, msg: Message
 ) {.async: (raises: [CancelledError]).} =
-  cd_messages_received.inc(labelValues = [$msg.msgType])
+  let msgType = msg.msgType.get()
+  cd_messages_received.inc(labelValues = [$msgType])
 
   let peerId = stream.peerId
 
   var response =
-    if msg.msgType.get() == MessageType.register:
+    if msgType == MessageType.register:
       # Prefer the wire address of this stream for IP-tree scoring.
       disco.registration(peerId, msg, stream.observedIps())
     else:
@@ -135,8 +139,8 @@ proc handleMessage*(
 
   let bytes = response.encodeWithinReadLimit()
 
-  cd_messages_sent.inc(labelValues = [$msg.msgType])
-  cd_message_bytes_sent.inc(bytes.len.float64, labelValues = [$msg.msgType])
+  cd_messages_sent.inc(labelValues = [$msgType])
+  cd_message_bytes_sent.inc(float64(len(bytes)), labelValues = [$msgType])
 
   let writeRes = catch:
     await stream.writeLp(bytes)
