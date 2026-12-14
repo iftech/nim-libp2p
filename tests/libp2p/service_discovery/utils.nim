@@ -44,6 +44,13 @@ converter toOptMessageType*(a: MessageType): Opt[MessageType] =
 converter toOptSeqByte*(a: seq[byte]): Opt[seq[byte]] =
   Opt.some(a)
 
+converter toOptTicket*(a: Ticket): Opt[Ticket] =
+  ## Lets a test pass a plain `Ticket` where an `Opt[Ticket]` is expected.
+  Opt.some(a)
+
+const ZeroWaitCacheCap* = 10_000_000_000_000'u64
+  ## Rounds the serviceSim wait to 0 ns at any advertExpiry up to 1000 s.
+
 proc makePeerInfo*(
     peerId: PeerId = PeerId.random(), addrs: seq[MultiAddress] = @[]
 ): PeerInfo =
@@ -263,6 +270,7 @@ proc registerAd*(
     serviceId: ServiceId,
     ad: Advertisement,
     connectionIps: seq[IpAddress] = @[],
+    ticket: Opt[Ticket] = Opt.none(Ticket),
 ): RegisterMessage =
   let inMsg = Message(
     msgType: MessageType.register,
@@ -271,7 +279,7 @@ proc registerAd*(
       RegisterMessage(
         advertisement: ad.encode().get(),
         status: Opt.none(RegistrationStatus),
-        ticket: Opt.none(Ticket),
+        ticket: ticket,
       )
     ),
   )

@@ -486,7 +486,9 @@ suite "Advertiser - removeProvidedService":
     checkTrackers()
 
   asyncTest "removes routing table and clears its pending actions":
-    let disco = setupServiceDiscoveryNode()
+    let disco = setupServiceDiscoveryNode(
+      discoConfig = ServiceDiscoveryConfig.new(safetyParam = 0.0)
+    )
     let s1 = makeServiceInfo("svc-1")
     let s2 = makeServiceInfo("svc-2")
     let sid1 = s1.id.hashServiceId()
@@ -505,7 +507,9 @@ suite "Advertiser - removeProvidedService":
       disco.advertiser.running.len() == 1
 
   asyncTest "cancels the service bootstrap future once the table is gone":
-    let disco = setupServiceDiscoveryNode()
+    let disco = setupServiceDiscoveryNode(
+      discoConfig = ServiceDiscoveryConfig.new(safetyParam = 0.0)
+    )
     let service = makeServiceInfo()
     let sid = service.id.hashServiceId()
 
@@ -538,7 +542,9 @@ suite "Advertiser - removeProvidedService":
     check not disco.rtManager.hasService(service.id.hashServiceId())
 
   asyncTest "removing one service leaves others intact":
-    let disco = setupServiceDiscoveryNode()
+    let disco = setupServiceDiscoveryNode(
+      discoConfig = ServiceDiscoveryConfig.new(safetyParam = 0.0)
+    )
     let s1 = makeServiceInfo("svc-1")
     let s2 = makeServiceInfo("svc-2")
 

@@ -104,14 +104,12 @@ proc waitingTime*(
   let serviceSim: float64 = c_s.float64 / advertCacheCap.float64
   let ipSim = registrar.ads.ipTree.ipsMaxScore(advertiserIps)
 
-  var w: float64 =
-    discoConfig.advertExpiry.seconds.float64 * occupancy *
+  let waitNs: float64 =
+    discoConfig.advertExpiry.seconds.float64 * Second.nanoseconds.float64 * occupancy *
     (serviceSim + discoConfig.ipSimCoefficient * ipSim + discoConfig.safetyParam)
 
-  let maxWait = (MaxLowerBoundFactor * discoConfig.advertExpiry).seconds.float64
-  w = round(w.clamp(0.0, maxWait))
-
-  var waitDuration = w.int64.secs
+  let maxWaitNs = (MaxLowerBoundFactor * discoConfig.advertExpiry).nanoseconds.float64
+  var waitDuration = round(waitNs.clamp(0.0, maxWaitNs)).int64.nanoseconds
 
   if serviceId in registrar.timestampService:
     let
@@ -377,7 +375,8 @@ proc registration*(
 
     return msg
 
-  tWait = min(disco.discoConfig.advertExpiry, tWait)
+  # the wire carries whole seconds; rounding down would open the window before the wait ends
+  tWait = min(disco.discoConfig.advertExpiry, tWait).ceilSeconds().seconds
 
   disco.registrar.updateLowerBounds(serviceId, ips, fullWait, now)
 
