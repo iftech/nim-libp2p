@@ -60,8 +60,6 @@ type
     maxReuseFailures: int
     senders: Table[PeerId, PeerMessageSender]
     cleanups: seq[Future[void]]
-      ## Streams given up outside an RPC's own turn: `stop` cancels the late
-      ## dials among them, then waits for all of them.
     stopped: bool
 
   PreparedStream = tuple[stream: Stream, reused: bool]

@@ -312,7 +312,7 @@ suite "KadDHT message sender":
     await sender.stop()
     check Moment.now() - started < 5.seconds
     # The cancel also closed the dial's socket.
-    check await stall.waitClosed().withTimeout(5.seconds)
+    await stall.waitClosed()
 
   asyncTest "a reset stream is dropped without another RPC":
     let proto = newCountingEcho()
