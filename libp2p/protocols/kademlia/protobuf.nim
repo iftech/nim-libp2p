@@ -33,8 +33,8 @@ type
     getProviders = 3
     findNode = 4
     ping = 5 # Deprecated
-    register = 16 # REGISTER for Service Discovery
-    getAds = 17 # GET_ADS for Service Discovery
+    register = 6 # REGISTER for Service Discovery
+    getAds = 7 # GET_ADS for Service Discovery
 
   ConnectionStatus* = enum
     notConnected = 0

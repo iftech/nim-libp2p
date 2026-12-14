@@ -21,7 +21,7 @@ export types
 const
   DefaultSelfSPRRereshTime* = 10.minutes
 
-  ExtendedServiceDiscoveryCodec* = ProtoCodec("/logos/service-discovery/1.0.0")
+  ExtendedServiceDiscoveryCodec* = ProtoCodec("/logos/service-discovery/1.1.0")
     ## Protocol id of extended service discovery.
 
   StreamRetireTimeout* = 5.seconds
