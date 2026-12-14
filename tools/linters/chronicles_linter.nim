@@ -289,11 +289,9 @@ proc runUnboundedFields(
 
 # --- linter ---------------------------------------------------------------
 
-let chronicles* = Linter()
-
-let messageEndsWithPunctuation* = chronicles.addCheck(runMessageEndsWithPunctuation)
-let messageMaxSentences* = chronicles.addCheck(runMessageMaxSentences)
-let fieldNameLength* = chronicles.addCheck(runFieldNameLength)
-let errForException* = chronicles.addCheck(runErrForException)
-let noPayloadWhenElevated* = chronicles.addCheck(runNoPayloadWhenElevated)
-let unboundedFields* = chronicles.addCheck(runUnboundedFields)
+let messageEndsWithPunctuation* = initCheck(runMessageEndsWithPunctuation)
+let messageMaxSentences* = initCheck(runMessageMaxSentences)
+let fieldNameLength* = initCheck(runFieldNameLength)
+let errForException* = initCheck(runErrForException)
+let noPayloadWhenElevated* = initCheck(runNoPayloadWhenElevated)
+let unboundedFields* = initCheck(runUnboundedFields)

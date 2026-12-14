@@ -56,5 +56,4 @@ proc runCompletedCancel(
     for i in countdown(node.safeLen - 1, 0):
       stack.add node[i]
 
-let cancellation* = Linter()
-let completedCancel* = cancellation.addCheck(runCompletedCancel)
+let completedCancel* = initCheck(runCompletedCancel)

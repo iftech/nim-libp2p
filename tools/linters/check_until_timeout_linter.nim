@@ -32,5 +32,4 @@ proc runCheckUntilTimeout(
     for i in countdown(node.safeLen - 1, 0):
       stack.add node[i]
 
-let polling* = Linter()
-let checkUntilTimeout* = polling.addCheck(runCheckUntilTimeout)
+let checkUntilTimeout* = initCheck(runCheckUntilTimeout)
