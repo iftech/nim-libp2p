@@ -1,0 +1,15 @@
+name: Linter tests
+
+on:
+  pull_request:
+    paths:
+      - "tools/linters/**"
+  workflow_dispatch:
+
+jobs:
+  build:
+    uses: status-im/nimbus-common-workflow/.github/workflows/common.yml@main
+    with:
+      nim-versions: '["version-2-4"]'
+      test-command: |
+        make test_linters
