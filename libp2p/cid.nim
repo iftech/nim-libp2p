@@ -283,7 +283,15 @@ proc `$`*(cid: Cid): string =
     ""
 
 func shortLog*(cid: Cid): string =
-  shortLog($cid)
+  const
+    maxLength = 60
+    prefixLength = (maxLength - 3) div 2
+    suffixLength = maxLength - 3 - prefixLength
+  let value = $cid
+  if value.len <= maxLength:
+    return value
+  value[0 ..< prefixLength] & "..." &
+    value[(value.len - suffixLength) .. value.high]
 
 chronicles.formatIt(Cid):
   shortLog(it)
