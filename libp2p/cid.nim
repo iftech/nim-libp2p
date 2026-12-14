@@ -290,8 +290,7 @@ func shortLog*(cid: Cid): string =
   let value = $cid
   if value.len <= maxLength:
     return value
-  value[0 ..< prefixLength] & "..." &
-    value[(value.len - suffixLength) .. value.high]
+  value[0 ..< prefixLength] & "..." & value[(value.len - suffixLength) .. value.high]
 
 chronicles.formatIt(Cid):
   shortLog(it)
