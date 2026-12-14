@@ -239,9 +239,8 @@ suite "KadDHT message sender":
 
     await client.connect(server)
 
-    # The cancellation lands in the dial, which is where it hurts: `Dialer.dial`
-    # closes the connection it reused when it is cancelled, which would take
-    # down every other stream the peer holds on that connection.
+    # Cancelling an RPC doesn't close the peer's connection. The next RPC still
+    # uses it.
     let cancelled = sender.sendRequest(server, @[byte 1], 5.seconds)
     await cancelled.cancelAndWait()
 
@@ -257,7 +256,6 @@ suite "KadDHT message sender":
 
     let sender = MessageSender.new(client, TestCodec, MaxTestMsgSize)
     defer:
-      # The stall server first: it frees the abandoned dial that `stop` waits for.
       await stall.stop()
       await sender.stop()
       await client.stop()
@@ -290,6 +288,31 @@ suite "KadDHT message sender":
 
     await rpc.cancelAndWait().wait(timeout div 5)
     check rpc.cancelled()
+
+  asyncTest "stop cancels a stalled dial instead of waiting it out":
+    let stall = startStallServer()
+    let client = makeStandardSwitch(TcpAutoAddress)
+    await client.start()
+
+    let sender = MessageSender.new(client, TestCodec, MaxTestMsgSize)
+    defer:
+      await stall.stop()
+      await sender.stop()
+      await client.stop()
+
+    let peerId = PeerId.random()
+    let reply =
+      await sender.sendRequest(peerId, @[stall.address], @[byte 1], 200.milliseconds)
+    require reply.isErr()
+    require reply.error().stage == dialStage
+
+    # The stall server is still up. Only a cancel ends the dial before the
+    # dialer's 30s timeout.
+    let started = Moment.now()
+    await sender.stop()
+    check Moment.now() - started < 5.seconds
+    # The cancel also closed the dial's socket.
+    check await stall.waitClosed().withTimeout(5.seconds)
 
   asyncTest "a reset stream is dropped without another RPC":
     let proto = newCountingEcho()
