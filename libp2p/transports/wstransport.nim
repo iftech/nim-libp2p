@@ -274,7 +274,7 @@ proc wsAcceptDispatcher(self: WsTransport) {.async: (raises: []).} =
 
         let finished =
           try:
-            await one(acceptFuts)
+            await race(acceptFuts)
           except ValueError:
             raiseAssert("accept futures should not be empty")
 

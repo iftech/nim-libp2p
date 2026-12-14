@@ -414,7 +414,7 @@ proc accept(s: Switch, transport: Transport) {.async: (raises: []).} =
         s.rejectedConnCloseFuts.trackFut(conn.close())
         s.connManager.triggerTrim()
         if s.rejectedConnCloseFuts.len >= MaxRejectedConnectionCloses:
-          discard await one(s.rejectedConnCloseFuts)
+          discard await race(s.rejectedConnCloseFuts)
         continue
 
       slot.get().trackConnection(conn)
@@ -467,9 +467,8 @@ proc refreshAddresses*(s: Switch) {.async: (raises: [CancelledError]).} =
     return
   s.addressManager.invalidate()
   s.requestAddressRefresh()
-  # `one(s.addressRefreshFut)` gives each caller its own future to wait on, so cancelling refreshAddresses
-  # does not cancel the shared worker or interrupt other callers.
-  discard await one(s.addressRefreshFut)
+  # Each caller can cancel its wait independently of the shared worker.
+  discard await race(s.addressRefreshFut)
 
 proc stop*(s: Switch) {.async: (raises: [CancelledError]).} =
   ## Stop listening on every transport, and
