@@ -577,7 +577,7 @@ method accept*(
   let finished =
     try:
       let acceptFutsCopy = self.acceptFuts
-      await one(acceptFutsCopy)
+      await race(acceptFutsCopy)
     except ValueError:
       raiseAssert "acceptFuts should never be empty"
     except CancelledError as exc:

@@ -64,10 +64,6 @@ type
     msgLen*: uint64 ## length of the incoming message, as declared by its prefix
     maxLen*: uint64 ## the limit that `msgLen` exceeded
 
-  StreamTracker* = ref object of TrackerBase
-    opened*: uint64
-    closed*: uint64
-
 func metricLabel*(dir: Direction): string =
   ($dir).toLowerAscii()
 
