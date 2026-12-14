@@ -238,10 +238,13 @@ proc handleDialRequest(
     await stream.sendDialResponse(ResponseStatus.EDialRefused)
     return
   defer:
-    try:
-      self.dialBackSem.release()
-    except AsyncSemaphoreError:
-      raiseAssert "semaphore released without acquire"
+    when compiles(self.dialBackSem.release2()):
+      self.dialBackSem.release2()
+    else:
+      try:
+        self.dialBackSem.release()
+      except AsyncSemaphoreError:
+        raiseAssert "semaphore released without acquire"
 
   # the spec exempts only a selected addr whose IP equals the observed IP
   if not ipAddrMatches(observedIPAddr, [req.addrs[addrIdx]]):

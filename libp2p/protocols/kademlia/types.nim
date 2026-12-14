@@ -749,7 +749,10 @@ template withRpcSlot*(kad: KadDHT) =
   ## released whether the scope exits normally, raises, or is cancelled.
   await kad.rpcSem.acquire()
   defer:
-    try:
-      kad.rpcSem.release()
-    except AsyncSemaphoreError:
-      raiseAssert "rpcSem released without acquire"
+    when compiles(kad.rpcSem.release2()):
+      kad.rpcSem.release2()
+    else:
+      try:
+        kad.rpcSem.release()
+      except AsyncSemaphoreError:
+        raiseAssert "rpcSem released without acquire"

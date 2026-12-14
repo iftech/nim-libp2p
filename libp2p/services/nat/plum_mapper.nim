@@ -57,10 +57,13 @@ func toMs(d: Duration): int32 =
 
 proc safeRelease(lock: AsyncLock) =
   ## Release from a defer block; releasing without holding is a developer error.
-  try:
-    lock.release()
-  except AsyncLockError as e:
-    raiseAssert "PlumMapper lock release failed: " & e.msg
+  when compiles(lock.release2()):
+    lock.release2()
+  else:
+    try:
+      lock.release()
+    except AsyncLockError as e:
+      raiseAssert "PlumMapper lock release failed: " & e.msg
 
 proc acquirePlum(
     filter: ProtocolFilter, discoverTimeout, mappingTimeout: Duration

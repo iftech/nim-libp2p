@@ -618,10 +618,13 @@ proc storeMuxer*(
 proc releaseSlot(sema: AsyncSemaphore) =
   if sema == nil:
     return
-  try:
-    sema.release()
-  except AsyncSemaphoreError:
-    raiseAssert "semaphore released without acquire"
+  when compiles(sema.release2()):
+    sema.release2()
+  else:
+    try:
+      sema.release()
+    except AsyncSemaphoreError:
+      raiseAssert "semaphore released without acquire"
 
 proc getIncomingSlot*(
     c: ConnManager

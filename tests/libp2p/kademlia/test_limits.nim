@@ -107,7 +107,10 @@ suite "KadDHT - Limits":
 
     let probes = move kad.admissionProbes
     await noCancel probes.values.toSeq().cancelAndWait()
-    kad.livenessSem.release()
+    when compiles(kad.livenessSem.release2()):
+      kad.livenessSem.release2()
+    else:
+      kad.livenessSem.release()
 
   test "updateShortlist caps shortlist at maxShortlistSize":
     let kad = setupKad()

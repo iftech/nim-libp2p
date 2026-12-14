@@ -582,10 +582,13 @@ proc acquireValidationSlot(
 proc releaseValidationSlot(g: GossipSub, peer: PubSubPeer, saltedId: SaltedId) =
   g.validationSeen.del(saltedId)
   libp2p_gossipsub_pending_validations.dec()
-  try:
-    peer.validationSlots.release()
-  except AsyncSemaphoreError:
-    raiseAssert "validation slot released without acquire"
+  when compiles(peer.validationSlots.release2()):
+    peer.validationSlots.release2()
+  else:
+    try:
+      peer.validationSlots.release()
+    except AsyncSemaphoreError:
+      raiseAssert "validation slot released without acquire"
 
 proc validateAndRelay(
     g: GossipSub, msg: Message, msgId: MessageId, saltedId: SaltedId, peer: PubSubPeer
