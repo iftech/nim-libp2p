@@ -45,6 +45,7 @@ type
     buffer*: seq[byte]
     offset*: int
     length*: int
+    stop: Opt[int] ## Exclusive end of a bounded field.
 
   Asn1Field* = object
     klass*: Asn1Class
@@ -94,14 +95,17 @@ template toOpenArray*(ac: Asn1Composite): untyped =
 template toOpenArray*(af: Asn1Field): untyped =
   toOpenArray(af.buffer, af.offset, af.offset + af.length - 1)
 
+func limit(ab: Asn1Buffer): int =
+  ab.stop.get(ab.buffer.len)
+
 template isEmpty*(ab: Asn1Buffer): bool =
-  ab.offset >= len(ab.buffer)
+  ab.offset >= ab.limit()
 
 template isEnough*(ab: Asn1Buffer, length: int64): bool =
-  length >= 0 and length <= int64(len(ab.buffer) - ab.offset)
+  length >= 0 and length <= int64(ab.limit() - ab.offset)
 
 proc len*[T: Asn1Buffer | Asn1Composite](abc: T): int =
-  len(abc.buffer) - abc.offset
+  abc.limit() - abc.offset
 
 proc len*(field: Asn1Field): int =
   field.length
@@ -373,11 +377,16 @@ proc getLength(ab: var Asn1Buffer): Asn1Result[int] =
     if octets > 8:
       return err(Asn1Error.Overflow)
     if ab.isEnough(octets + 1):
+      # DER requires the shortest length encoding.
+      if ab.buffer[ab.offset + 1] == 0x00'u8:
+        return err(Asn1Error.Incorrect)
       var lengthU: uint64 = 0
       for i in 0 ..< octets:
         lengthU = (lengthU shl 8) or safeConvert[uint64](ab.buffer[ab.offset + i + 1])
       if lengthU > uint64(int.high):
         return err(Asn1Error.Overflow)
+      if lengthU < 0x80'u64:
+        return err(Asn1Error.Incorrect)
       let length = int(lengthU)
       ab.offset = ab.offset + octets + 1
       return ok(length)
@@ -515,7 +524,9 @@ proc read*(ab: var Asn1Buffer): Asn1Result[Asn1Field] =
             ab.offset += length
             return ok(field)
           else:
-            # Positive integer with leading zero
+            # DER allows this padding only to keep the integer positive.
+            if (ab.buffer[ab.offset + 1] and 0x80'u8) == 0x00'u8:
+              return err(Asn1Error.Incorrect)
             field = Asn1Field(
               kind: Asn1Tag.Integer,
               klass: aclass,
@@ -646,8 +657,13 @@ proc read*(ab: var Asn1Buffer): Asn1Result[Asn1Field] =
       return err(Asn1Error.NoSupport)
 
 proc getBuffer*(field: Asn1Field): Asn1Buffer =
-  ## Return ``field`` as Asn1Buffer to enter composite types.
-  Asn1Buffer(buffer: field.buffer, offset: field.offset, length: field.length)
+  ## Read only the field contents. Offsets still index the whole buffer.
+  Asn1Buffer(
+    buffer: field.buffer,
+    offset: field.offset,
+    length: field.length,
+    stop: Opt.some(field.offset + field.length),
+  )
 
 proc `==`*(field: Asn1Field, data: openArray[byte]): bool =
   ## Compares field ``field`` data with ``data`` and returns ``true`` if both

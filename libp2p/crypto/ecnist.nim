@@ -672,10 +672,13 @@ proc init*(pubkey: var EcPublicKey, data: openArray[byte]): Result[void, Asn1Err
     curve = safeConvert[cint](Secp521r1)
   else:
     return err(Asn1Error.Incorrect)
+  if not ob.isEmpty():
+    return err(Asn1Error.Incorrect)
 
   raw = ?ib.read()
 
-  if raw.kind != Asn1Tag.BitString or raw.length == 0:
+  if raw.kind != Asn1Tag.BitString or raw.length == 0 or raw.ubits != 0 or
+      not ib.isEmpty():
     return err(Asn1Error.Incorrect)
 
   if checkPublic(raw.toOpenArray(), curve) != 0:

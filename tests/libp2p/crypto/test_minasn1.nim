@@ -3,6 +3,7 @@
 
 {.used.}
 
+from std/strutils import repeat
 import nimcrypto/utils as ncrutils
 import ../../../libp2p/crypto/minasn1
 import ../../tools/[unittest]
@@ -241,6 +242,25 @@ suite "Minimal ASN.1 encode/decode suite":
       decodeHex("A00302030101").error == Asn1Error.Incorrect
       decodeHex("030100").get().length == 0
       decodeHex("0201FF").get().vint == 0xFFFF_FFFF_FFFF_FFFF'u64
+
+  test "ASN.1 DER accepts only the shortest length and INTEGER encodings":
+    check:
+      # Non-minimal length encodings.
+      decodeHex("048101AA").error == Asn1Error.Incorrect
+      decodeHex("04820001AA").error == Asn1Error.Incorrect
+      # Redundant INTEGER padding.
+      decodeHex("02020001").error == Asn1Error.Incorrect
+      decodeHex("02020080").get().vint == 0x80'u64
+      decodeHex("0481" & "80" & "AA".repeat(0x80)).get().length == 0x80
+
+  test "ASN.1 DER contents cannot be read past the end of their SEQUENCE":
+    var ab = Asn1Buffer.init(fromHex("3000020105"))
+    let sequence = ab.read().get()
+    var inner = sequence.getBuffer()
+    check:
+      sequence.length == 0
+      inner.isEmpty()
+      inner.read().error == Asn1Error.Incomplete
 
   test "ASN.1 DER field string representation":
     check:

@@ -473,6 +473,14 @@ proc toBytes*(sig: Signature, data: var openArray[byte]): int =
     copyMem(addr data[0], addr encoded[0], blen)
   blen
 
+template isOnlyEncoding(key: typed, data: seq[byte]): bool =
+  ## RSA and ECDSA public keys require canonical DER on the wire.
+  when key is rsa.RsaPublicKey or key is ecnist.EcPublicKey:
+    let encoded = key.getBytes()
+    encoded.isOk() and encoded.get() == data
+  else:
+    true
+
 template initImpl[T: PrivateKey | PublicKey](key: var T, data: openArray[byte]): bool =
   var id: uint64
   var buffer: seq[byte]
@@ -513,8 +521,8 @@ template initImpl[T: PrivateKey | PublicKey](key: var T, data: openArray[byte]):
         parseOk = true
       except SerializationError, IOError:
         discard
-  if not parseOk or not (gotId and gotBuffer) or cast[int8](id) notin SupportedSchemesInt or
-      len(buffer) <= 0:
+  if not parseOk or not (gotId and gotBuffer) or id > uint64(high(int8)) or
+      cast[int8](id) notin SupportedSchemesInt or len(buffer) <= 0:
     false
   else:
     var scheme = cast[PKScheme](cast[int8](id))
@@ -525,7 +533,7 @@ template initImpl[T: PrivateKey | PublicKey](key: var T, data: openArray[byte]):
     case scheme
     of PKScheme.RSA:
       when supported(PKScheme.RSA):
-        if init(nkey.rsakey, buffer).isOk:
+        if init(nkey.rsakey, buffer).isOk and nkey.rsakey.isOnlyEncoding(buffer):
           key = nkey
           true
         else:
@@ -534,7 +542,8 @@ template initImpl[T: PrivateKey | PublicKey](key: var T, data: openArray[byte]):
         false
     of PKScheme.Ed25519:
       when supported(PKScheme.Ed25519):
-        if init(nkey.edkey, buffer):
+        if (T is PrivateKey or buffer.len == EdPublicKeySize) and
+            init(nkey.edkey, buffer):
           key = nkey
           true
         else:
@@ -543,7 +552,7 @@ template initImpl[T: PrivateKey | PublicKey](key: var T, data: openArray[byte]):
         false
     of PKScheme.ECDSA:
       when supported(PKScheme.ECDSA):
-        if init(nkey.eckey, buffer).isOk:
+        if init(nkey.eckey, buffer).isOk and nkey.eckey.isOnlyEncoding(buffer):
           key = nkey
           true
         else:
@@ -833,7 +842,7 @@ proc verify*(sig: Signature, message: openArray[byte], key: PublicKey): bool =
   of PKScheme.Ed25519:
     when supported(PKScheme.Ed25519):
       var signature: EdSignature
-      if signature.init(sig.data):
+      if sig.data.len == EdSignatureSize and signature.init(sig.data):
         signature.verify(message, key.edkey)
       else:
         false

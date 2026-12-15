@@ -721,6 +721,25 @@ suite "EC NIST-P256/384/521 test suite":
       parse(derSequence([algorithm, derBitString([])])).error == Asn1Error.Incorrect
       EcPublicKey.init(derUint(1)).error == EcKeyIncorrectError
 
+  test "A public key has one DER encoding":
+    let pair = EcKeyPair.random(Secp256r1, rng()).expect("random key")
+    let
+      algorithmFields = @[
+        derField(Asn1Tag.Oid, Asn1OidEcPublicKey),
+        derField(Asn1Tag.Oid, Asn1OidSecp256r1),
+      ]
+      algorithm = derSequence(algorithmFields)
+      algorithmWithExtraField = derSequence(algorithmFields & @[derNull()])
+      key = derBitString(pair.pubkey.getRawBytes().expect("raw bytes"))
+      der = derSequence([algorithm, key])
+    check:
+      EcPublicKey.init(der).expect("public key") == pair.pubkey
+      # Empty outer SEQUENCE followed by its intended contents.
+      EcPublicKey.init(@[0x30'u8, 0x00] & der[2 ..^ 1]).isErr()
+      # Extra fields inside a SEQUENCE.
+      EcPublicKey.init(derSequence([algorithm, key, derNull()])).isErr()
+      EcPublicKey.init(derSequence([algorithmWithExtraField, key])).isErr()
+
   test "Nil and uninitialized keys and signatures":
     var buf = newSeq[byte](256)
     let

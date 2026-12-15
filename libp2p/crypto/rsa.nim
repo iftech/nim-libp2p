@@ -543,12 +543,12 @@ proc init*(key: var RsaPublicKey, data: openArray[byte]): Result[void, Asn1Error
 
   field = ?ob.read()
 
-  if field.kind != Asn1Tag.Null:
+  if field.kind != Asn1Tag.Null or not ob.isEmpty():
     return err(Asn1Error.Incorrect)
 
   field = ?ib.read()
 
-  if field.kind != Asn1Tag.BitString:
+  if field.kind != Asn1Tag.BitString or field.ubits != 0 or not ib.isEmpty():
     return err(Asn1Error.Incorrect)
 
   var vb = field.getBuffer()
@@ -567,7 +567,7 @@ proc init*(key: var RsaPublicKey, data: openArray[byte]): Result[void, Asn1Error
 
   rawe = ?sb.read()
 
-  if rawe.kind != Asn1Tag.Integer:
+  if rawe.kind != Asn1Tag.Integer or not sb.isEmpty() or not vb.isEmpty():
     return err(Asn1Error.Incorrect)
 
   if validKeySize(bitLength(rawn)) and validPublicExponent(rawe):
