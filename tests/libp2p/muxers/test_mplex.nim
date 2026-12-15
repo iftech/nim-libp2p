@@ -588,46 +588,52 @@ suite "Mplex":
       await mplex.close()
       await handleFut
 
-    proc stalledReaderIsReset(lastFrame: seq[byte]) {.async.} =
-      ## Channel 0 never reads, so `lastFrame` waits behind its queued frame.
+    proc stalledReaderIsReset(lastType: MessageType, lastData: seq[byte]) {.async.} =
+      ## An unread frame blocks the next delivery until Mplex resets the channel.
+      const
+        stalledId = 0'u64
+        probeId = 1'u64
       let
-        handlerGate = Future[void].Raising([]).init(
-            "test_mplex.handlerGate", {FutureFlag.OwnCancelSchedule}
-          )
-        nextHandled = newFuture[void]("test_mplex.nextHandled")
         conn = RecordingStream.new()
         mplex = Mplex.new(conn, maxPushDelay = 50.millis)
-      var stream: LPChannel
+        releaseStalled = Future[void].Raising([]).init(
+            "test_mplex.releaseStalled", {FutureFlag.OwnCancelSchedule}
+          )
+        probeOpened = newFuture[void]("test_mplex.probeOpened")
+      var stalled: LPChannel
       mplex.streamHandler = proc(s: MuxedStream) {.async: (raises: []).} =
-        if LPChannel(s).id == 0:
-          stream = LPChannel(s)
-          await handlerGate
-        else:
-          nextHandled.complete()
+        let channel = LPChannel(s)
+        if channel.id == stalledId:
+          stalled = channel
+          await releaseStalled
+        elif channel.id == probeId:
+          probeOpened.complete()
         await s.close()
 
       let handleFut = mplex.handle()
       defer:
-        handlerGate.complete()
+        releaseStalled.complete()
         await noCancel mplex.close()
         await noCancel handleFut
 
-      await conn.pushData(
-        encodeMessage(0, MessageType.New, @[]) &
-          encodeMessage(0, MessageType.MsgOut, @[1'u8]) & lastFrame &
-          encodeMessage(1, MessageType.New, @[])
+      let frames = concat(
+        encodeMessage(stalledId, MessageType.New, @[]),
+        encodeMessage(stalledId, MessageType.MsgOut, @[1'u8]),
+        encodeMessage(stalledId, lastType, lastData),
+        encodeMessage(probeId, MessageType.New, @[]),
       )
+      await conn.pushData(frames)
 
-      await nextHandled
+      await probeOpened.wait(2.seconds)
       check:
-        encodeMessage(0, MessageType.ResetIn, @[]) in conn.writes
-        not stream.handlerFut.finished()
+        encodeMessage(stalledId, MessageType.ResetIn, @[]) in conn.writes
+        not stalled.isNil() and not stalled.handlerFut.finished()
 
     asyncTest "resets a stream whose reader leaves data waiting":
-      await stalledReaderIsReset(encodeMessage(0, MessageType.MsgOut, @[2'u8]))
+      await stalledReaderIsReset(MessageType.MsgOut, @[2'u8])
 
     asyncTest "resets a stream whose reader leaves a close waiting":
-      await stalledReaderIsReset(encodeMessage(0, MessageType.CloseOut, @[]))
+      await stalledReaderIsReset(MessageType.CloseOut, @[])
 
     asyncTest "drops data left unread when the stream handler returns":
       let
