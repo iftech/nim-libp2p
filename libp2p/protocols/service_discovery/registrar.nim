@@ -66,14 +66,14 @@ proc pruneExpiredAdsThrottled*(registrar: Registrar, advertExpiry: Duration) =
 proc advertiserIps*(
     disco: ServiceDiscovery, advertiser: PeerId, connectionIps: seq[IpAddress] = @[]
 ): seq[IpAddress] {.raises: [].} =
-  ## Prefer IPs from the live connection (`stream.observedAddr`).
-  ## Fall back to peerstore, then self listen addrs for local registration
-  ## when no connection IP is available.
+  ## Remote registrations use only IPs observed on the connection.
   if connectionIps.len > 0:
     return connectionIps
+  if advertiser != disco.switch.peerInfo.peerId:
+    return @[]
 
   var addrs = disco.switch.peerStore[AddressBook][advertiser]
-  if addrs.len == 0 and advertiser == disco.switch.peerInfo.peerId:
+  if addrs.len == 0:
     addrs = disco.switch.peerInfo.addrs
 
   addrs.getIPs()
