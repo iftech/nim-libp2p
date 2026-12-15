@@ -724,7 +724,7 @@ method handle*(m: Yamux) {.async: (raises: []).} =
           if not channel.isSending:
             channel.sendLoopFut = channel.sendLoop()
         else:
-          if header.length.int > channel.recvWindow.int:
+          if header.length.int64 > channel.recvWindow.int64:
             # check before allocating the buffer
             raise newException(YamuxError, "Peer exhausted the recvWindow")
 
