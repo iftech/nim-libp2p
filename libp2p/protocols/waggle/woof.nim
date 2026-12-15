@@ -12,11 +12,15 @@
 ## EIP, and uses Waggle for subscriptions, queues, and the wire. Consensus
 ## checks stay with the application: it validates aggregate IDs and headers,
 ## verifies reconstructed proofs, compresses pieces, and prunes slots.
+##
+## `WoofMode` selects one of the two parameter sets the devnets compare: announce
+## and pull, where only the aggregator pushes, and WOOF with pushes, where every
+## node also pushes for a while after its first chunk.
 
 {.push raises: [], gcsafe.}
 
 import std/[tables, sequtils, algorithm]
-import chronos, chronicles
+import chronos, chronicles, metrics
 import ../waggle, ./woof/[messages, merkle]
 import ../../peerid, ../../crypto/rng
 
@@ -25,15 +29,37 @@ export waggle, messages, merkle
 logScope:
   topics = "libp2p woof"
 
+declareCounter(
+  libp2p_woof_chunks_sent,
+  "WOOF chunks queued to peers, pushed or served on request",
+  labels = ["kind"],
+)
+declareCounter(
+  libp2p_woof_chunks_received,
+  "valid WOOF chunks received, new or already held",
+  labels = ["kind"],
+)
+declareCounter(
+  libp2p_woof_headers,
+  "WOOF signed headers sent, and received for an aggregate whose header was held",
+  labels = ["kind"],
+)
+declareCounter(
+  libp2p_woof_requests, "WOOF chunk requests made and timed out", labels = ["kind"]
+)
+
 const
   DefaultPushPeers* = 2 ## `PUSH_PEERS`
   DefaultPushPhase* = ZeroDuration ## `PUSH_PHASE`
   DefaultAnnounceInterval* = 50.milliseconds ## `ANNOUNCE_INTERVAL`
+  DefaultAnnouncePeers* = 6 ## `ANNOUNCE_PEERS`
   DefaultMaxRequestsPerPeer* = 1 ## `MAX_REQUESTS_PER_PEER`
   DefaultRequestDelay* = ZeroDuration ## `REQUEST_DELAY`
   DefaultRequestTimeout* = 500.milliseconds ## `REQUEST_TIMEOUT`
   DefaultRequestTimeoutPerByte* = 16.microseconds ## `REQUEST_TIMEOUT_PER_BYTE`
   DefaultMaxAggregates* = 512
+  WithPushesPushPhase* = 250.milliseconds ## `PUSH_PHASE` of WOOF with pushes
+  WithPushesRequestDelay* = 100.milliseconds ## `REQUEST_DELAY` of WOOF with pushes
 
 type
   WoofVerdict* = enum
@@ -71,12 +97,34 @@ type
     pushPeers*: int = DefaultPushPeers
     pushPhase*: Duration = DefaultPushPhase
     announceInterval*: Duration = DefaultAnnounceInterval
+    announcePeers*: int = DefaultAnnouncePeers
+      ## peers told per round of announcements; 0 tells every peer in one round
     maxRequestsPerPeer*: int = DefaultMaxRequestsPerPeer
     requestDelay*: Duration = DefaultRequestDelay
     requestTimeout*: Duration = DefaultRequestTimeout
     requestTimeoutPerByte*: Duration = DefaultRequestTimeoutPerByte
     maxAggregates*: int = DefaultMaxAggregates ## tracked aggregates per topic
     maxMessageSize*: int = MaxWoofMessageSize
+
+  WoofMode* = enum
+    ## The parameter sets of ethereum/network-specs#2.
+    AnnouncePull
+      ## `PUSH_PHASE` and `REQUEST_DELAY` are zero: only the aggregator pushes;
+      ## every other node announces what it holds and requests what it lacks
+      ## as soon as it learns of it.
+    WithPushes
+      ## Every node pushes the chunks that become valid within `PUSH_PHASE` of its
+      ## first chunk, and waits `REQUEST_DELAY` before requesting.
+
+  WoofStats* = object ## Counters of one `Woof` instance, across its topics.
+    chunksPushed*: uint64 ## chunks sent unrequested
+    chunksServed*: uint64 ## chunks sent in answer to a request
+    chunksReceived*: uint64 ## valid chunks that were new to the node
+    duplicateChunks*: uint64 ## valid chunks that the node already held
+    headersSent*: uint64
+    duplicateHeaders*: uint64 ## headers received while one was held
+    chunksRequested*: uint64
+    requestTimeouts*: uint64
 
   WoofEventKind* = enum
     Completed ## every chunk is held and matches the root; `proof` is set
@@ -104,6 +152,9 @@ type
     told: bool ## whether metadata was ever sent to the peer
     toldHave: ChunkSet
     toldRequest: ChunkSet
+    unsentHave: Opt[ChunkSet]
+      ## our `have` when an announcement to the peer could not be queued; the
+      ## peer is not announced to again until it changes
     outstanding: Table[int, Moment] ## the node's requests to the peer, by deadline
     failed: ChunkSet ## requests to the peer that timed out
 
@@ -120,6 +171,8 @@ type
     invalid: bool
     peers: Table[ConnectionId, Peer]
     announceAt: Opt[Moment]
+    lastAnnounced: Opt[ConnectionId]
+      ## the peer told last, from which the next round of announcements goes on
     requestAt: Opt[Moment]
 
   AggregatorKey = tuple[slot: Slot, aggregatorIndex: ValidatorIndex]
@@ -147,10 +200,25 @@ type
     running: bool
     wake: AsyncEvent
     loop: Future[void]
+    counters: WoofStats
+
+func init*(T: typedesc[WoofConfig], mode: WoofMode): WoofConfig =
+  ## The EIP's parameters with `PUSH_PHASE` and `REQUEST_DELAY` of `mode`.
+  case mode
+  of WoofMode.AnnouncePull:
+    WoofConfig(pushPhase: ZeroDuration, requestDelay: ZeroDuration)
+  of WoofMode.WithPushes:
+    WoofConfig(pushPhase: WithPushesPushPhase, requestDelay: WithPushesRequestDelay)
+
+func announcesAndPulls*(config: WoofConfig): bool =
+  ## Whether only the aggregator pushes and requests start at once.
+  config.pushPhase == ZeroDuration and config.requestDelay == ZeroDuration
 
 proc validate*(config: WoofConfig): Result[void, string] =
-  if config.pushPeers < 0 or config.maxRequestsPerPeer <= 0:
-    return err("WOOF push peers must be nonnegative and requests per peer positive")
+  if config.pushPeers < 0 or config.announcePeers < 0 or config.maxRequestsPerPeer <= 0:
+    return err(
+      "WOOF push and announce peers must be nonnegative and requests per peer positive"
+    )
   if config.pushPhase < ZeroDuration or config.announceInterval < ZeroDuration or
       config.requestDelay < ZeroDuration or config.requestTimeout <= ZeroDuration or
       config.requestTimeoutPerByte < ZeroDuration:
@@ -344,10 +412,27 @@ proc send(
     peer.sent.incl(chunk.get())
     if includeHeader:
       peer.headerSent = true
+      inc w.counters.headersSent
+      libp2p_woof_headers.inc(labelValues = ["sent"])
   if announce:
     peer.told = true
     peer.toldHave = agg.have
     peer.toldRequest = request
+  true
+
+proc sendRequested(
+    w: Woof,
+    topic: Topic,
+    agg: Aggregate,
+    connectionId: ConnectionId,
+    peer: Peer,
+    index: int,
+): bool =
+  ## Serve one requested chunk.
+  if not w.send(topic, agg, connectionId, peer, Opt.some(index)):
+    return false
+  inc w.counters.chunksServed
+  libp2p_woof_chunks_sent.inc(labelValues = ["serve"])
   true
 
 proc subscribers(w: Woof, topic: Topic): seq[Subscriber] =
@@ -384,6 +469,9 @@ proc push(
     let peer = agg.peer(candidate.connectionId, candidate.peerId)
     if w.send(topic, agg, candidate.connectionId, peer, Opt.some(index)):
       inc sent
+  w.counters.chunksPushed += uint64(sent)
+  if sent > 0:
+    libp2p_woof_chunks_sent.inc(int64(sent), labelValues = ["push"])
   sent
 
 proc serve(
@@ -393,23 +481,62 @@ proc serve(
   if agg.invalid:
     return
   for index in peer.requested * agg.have - peer.sent:
-    discard w.send(topic, agg, connectionId, peer, Opt.some(index))
+    discard w.sendRequested(topic, agg, connectionId, peer, index)
 
 proc scheduleAnnounce(w: Woof, agg: Aggregate, now: Moment) =
   if agg.announceAt.isNone:
     agg.announceAt = Opt.some(now + w.config.announceInterval)
     w.wake.fire()
 
-proc announce(w: Woof, topic: Topic, agg: Aggregate) =
-  ## Tell every subscriber whose view of our `have` is stale, except the peers
-  ## that hold every chunk.
+func announceDue(peer: Peer, have: ChunkSet): bool =
+  ## Whether a round of announcements should tell the peer our `have`.
+  peer.metadataDue(have) and peer.unsentHave != Opt.some(have)
+
+proc announce(w: Woof, topic: Topic, agg: Aggregate, now: Moment) =
+  ## One round of announcements: tell at most `announcePeers` subscribers whose
+  ## view of our `have` is stale, except the peers that hold every chunk. The
+  ## subscribers are taken in turn, from a random one for each aggregate, so
+  ## that each is told within `ceil(P / ANNOUNCE_PEERS)` rounds. Rounds go on
+  ## `announceInterval` apart until every subscriber was told.
   agg.announceAt = Opt.none(Moment)
   if agg.invalid or agg.have.isEmpty:
     return
-  for (connectionId, peerId) in w.subscribers(topic):
+  var connections = w.waggle.subscriberConnections(topic.id)
+  if connections.len == 0:
+    return
+  connections.sort(
+    proc(a, b: Subscriber): int =
+      cmp(a.connectionId, b.connectionId)
+  )
+  var start = 0
+  if agg.lastAnnounced.isNone:
+    start = w.random.rand(0, connections.len - 1)
+  else:
+    while start < connections.len and
+        connections[start].connectionId <= agg.lastAnnounced.get():
+      inc start
+    if start == connections.len:
+      start = 0
+  let limit =
+    if w.config.announcePeers == 0: connections.len else: w.config.announcePeers
+  var told = 0
+  var remaining = false
+  for offset in 0 ..< connections.len:
+    let (connectionId, peerId) = connections[(start + offset) mod connections.len]
     let peer = agg.peer(connectionId, peerId)
-    if peer.metadataDue(agg.have):
-      discard w.send(topic, agg, connectionId, peer)
+    if not peer.announceDue(agg.have):
+      continue
+    if told >= limit:
+      remaining = true
+      break
+    agg.lastAnnounced = Opt.some(connectionId)
+    if w.send(topic, agg, connectionId, peer):
+      peer.unsentHave = Opt.none(ChunkSet)
+      inc told
+    else:
+      peer.unsentHave = Opt.some(agg.have)
+  if remaining:
+    agg.announceAt = Opt.some(now + w.config.announceInterval)
 
 proc scheduleRequests(w: Woof, topic: Topic, agg: Aggregate, now: Moment) =
   ## Request missing chunks, rarest first, from peers that announced them, with at
@@ -468,6 +595,8 @@ proc scheduleRequests(w: Woof, topic: Topic, agg: Aggregate, now: Moment) =
       continue
     best.outstanding[index] = now + w.requestTimeout(agg)
     changed[bestConnection] = best
+    inc w.counters.chunksRequested
+    libp2p_woof_requests.inc(labelValues = ["sent"])
   for connectionId, peer in changed:
     discard w.send(topic, agg, connectionId, peer, withMetadata = true)
 
@@ -515,7 +644,7 @@ proc addChunk(
   discard w.push(topic, agg, index, source)
   for connectionId, peer in agg.peers:
     if connectionId != source and index in peer.requested and index notin peer.sent:
-      discard w.send(topic, agg, connectionId, peer, Opt.some(index))
+      discard w.sendRequested(topic, agg, connectionId, peer, index)
   w.scheduleAnnounce(agg, now)
   if agg.have == AllChunks:
     w.complete(topic, agg)
@@ -552,6 +681,15 @@ proc receivePiece(
     if not verifyChunk(piece.chunk.chunk, piece.chunk.inclusionProof, index, root):
       return Opt.some("invalid chunk inclusion proof")
   peer.received.incl(index)
+  if piece.signedHeader.isSome and not newHeader:
+    inc w.counters.duplicateHeaders
+    libp2p_woof_headers.inc(labelValues = ["duplicate"])
+  if index in agg.have:
+    inc w.counters.duplicateChunks
+    libp2p_woof_chunks_received.inc(labelValues = ["duplicate"])
+  else:
+    inc w.counters.chunksReceived
+    libp2p_woof_chunks_received.inc(labelValues = ["new"])
   if newHeader:
     agg.header = piece.signedHeader.get()
     agg.root = root
@@ -679,7 +817,7 @@ proc tick(w: Woof, now: Moment) =
   for topic in w.topics.values:
     for agg in toSeq(topic.aggregates.values):
       if agg.announceAt.isSome and now >= agg.announceAt.get():
-        w.announce(topic, agg)
+        w.announce(topic, agg, now)
       var timedOut = false
       for peer in agg.peers.values:
         var expired: seq[int]
@@ -690,6 +828,9 @@ proc tick(w: Woof, now: Moment) =
           peer.outstanding.del(index)
           peer.failed.incl(index)
           timedOut = true
+        w.counters.requestTimeouts += uint64(expired.len)
+        if expired.len > 0:
+          libp2p_woof_requests.inc(int64(expired.len), labelValues = ["timeout"])
       if timedOut or (agg.requestAt.isSome and now >= agg.requestAt.get()):
         w.scheduleRequests(topic, agg, now)
 
@@ -827,6 +968,13 @@ proc held*(w: Woof, topicId: TopicId, id: AggregateId): ChunkSet =
     return EmptyChunks
   let agg = topic.aggregates.getOrDefault(id)
   if agg == nil: EmptyChunks else: agg.have
+
+func config*(w: Woof): WoofConfig =
+  w.config
+
+func stats*(w: Woof): WoofStats =
+  ## Counters since the instance was created; `stop` does not reset them.
+  w.counters
 
 proc trackedAggregates*(w: Woof, topicId: TopicId): int =
   let topic = w.topics.getOrDefault(topicId)

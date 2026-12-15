@@ -167,9 +167,50 @@ The parameters follow the EIP's recommended values and can be changed in
 | `maxMessageSize` | `MaxWoofMessageSize` | Bound on an encoded Waggle message |
 
 With the defaults, only the aggregator pushes; every other node announces what
-it holds and pulls what it lacks. Pushes prefer the connections with the fewest
+it holds and pulls what it lacks.
+
+### Announce and pull, or pushes
+
+[ethereum/network-specs#2](https://github.com/ethereum/network-specs/issues/2)
+names two parameter sets, which the `pq-devnet-2-waggle-announce-pull` and
+`pq-devnet-2-waggle` networks compare. `WoofConfig.init(mode)` returns the EIP's
+values with the `pushPhase` and `requestDelay` of a `WoofMode`:
+
+| `WoofMode` | `pushPhase` | `requestDelay` | Behaviour |
+| --- | --- | --- | --- |
+| `AnnouncePull` | 0 ms | 0 ms | Only the aggregator pushes. Every other node announces new chunks within `announceInterval` and requests missing ones as soon as a peer announces them. |
+| `WithPushes` | 250 ms | 100 ms | A node also pushes the chunks that become valid within 250 ms of its first chunk of the aggregate, and requests nothing during the first 100 ms of tracking it. |
+
+```nim
+let config = WoofConfig.init(WoofMode.AnnouncePull)
+woof = Woof.new(waggle, codec, validateId, validateHeader, onEvent, config)
+```
+
+`config.announcesAndPulls()` tells whether a configuration is announce and pull.
+`WoofConfig()` already is, since those are the EIP's recommended values.
+
+### Counters
+
+`woof.stats` returns the counters of an instance, which `stop` does not reset:
+
+| Field | Counts |
+| --- | --- |
+| `chunksPushed` | Chunks sent unrequested |
+| `chunksServed` | Chunks sent in answer to a request |
+| `chunksReceived` | Valid chunks that were new |
+| `duplicateChunks` | Valid chunks already held, from another peer |
+| `headersSent` | Signed headers sent with a chunk |
+| `duplicateHeaders` | Headers received while one was held |
+| `chunksRequested` | Chunks requested |
+| `requestTimeouts` | Requests that timed out |
+
+The same counts are exported as the metrics `libp2p_woof_chunks_sent{kind=push|serve}`,
+`libp2p_woof_chunks_received{kind=new|duplicate}`,
+`libp2p_woof_headers{kind=sent|duplicate}` and
+`libp2p_woof_requests{kind=sent|timeout}`. Pushes prefer the connections with the fewest
 queued messages. A node announces new chunks to every peer except one known to
-hold all 64, which only receives metadata that carries a request. Requests go rarest-first to peers that announced the chunk, and
+hold all 64, which only receives metadata that carries a request. Requests go
+rarest-first to peers that announced the chunk, and
 move to another peer after a timeout. Requested chunks are served at once,
 unless the peer already received them. The header goes with the first chunk a
 peer receives from us, unless the peer showed it holds a chunk.
@@ -182,7 +223,11 @@ reach new subscribers as they appear. WOOF queues messages through Waggle with
 
 [`test_woof.nim`](../tests/libp2p/protocols/waggle/test_woof.nim) covers chunking
 and the commitment, SSZ encoding and the size limits, push and pull over
-switches, serving requests, request timeouts, and each rejection rule. The tests
+switches, serving requests, request timeouts, and each rejection rule.
+[`test_woof_announce_pull.nim`](../tests/libp2p/protocols/waggle/test_woof_announce_pull.nim)
+compares the two modes: relays that announce and serve but never push, pushes
+that stop after `pushPhase`, `requestDelay`, a proof that crosses a line of
+relays by requests alone, and the push counts over a mesh. The tests
 use an uncompressed codec and a stand-in header whose first 32 bytes are the root.
 
 ---

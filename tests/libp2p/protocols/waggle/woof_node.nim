@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # Copyright (c) Status Research & Development GmbH
 
+import std/sequtils
 import chronos
 import ./waggle_node
 import ../../../../libp2p/[switch, protocols/waggle/woof]
@@ -140,3 +141,68 @@ proc nextReceived*(node: WaggleNode): Future[ObjectPieces] {.async.} =
     let event = await node.events.popFirst()
     if event.kind == WaggleEventKind.Received:
       return event.message
+
+# Aggregates and raw messages
+
+proc randomProof*(length: int): seq[byte] =
+  rng().generateBytes(length)
+
+proc randomRoot*(): Root =
+  rng().generate(Root)
+
+type Fixture* = object ## An aggregate as its aggregator holds it.
+  id*: AggregateId
+  proof*: seq[byte]
+  chunks*: ProofChunks
+  tree*: ChunkTree
+  header*: seq[byte]
+
+proc fixture*(length = 5000, slot = 7'u64, aggregator = 3'u64): Fixture =
+  let proof = randomProof(length)
+  let chunks = proofChunks(proof).get()
+  let tree = chunkTree(chunks)
+  Fixture(
+    id: AggregateId(slot: slot, aggregatorIndex: aggregator, headerRoot: randomRoot()),
+    proof: proof,
+    chunks: chunks,
+    tree: tree,
+    header: testHeader(tree.root()),
+  )
+
+proc piece*(f: Fixture, index: int, withHeader: bool): AggregatePiece =
+  AggregatePiece(
+    signedHeader:
+      if withHeader:
+        Opt.some(f.header)
+      else:
+        Opt.none(seq[byte]),
+    chunk: ProofChunk(
+      index: uint8(index), chunk: f.chunks[index], inclusionProof: f.tree.branch(index)
+    ),
+  )
+
+proc message*(
+    id: AggregateId,
+    piece = Opt.none(AggregatePiece),
+    metadata = Opt.none(ProofChunkMetadata),
+): ObjectPieces =
+  ## A raw WOOF message as a plain Waggle node sends it.
+  var msg = ObjectPieces(objectId: id.encode())
+  if piece.isSome:
+    msg.pieces = Opt.some(piece.get().encode())
+  if metadata.isSome:
+    msg.piecesMetadata = Opt.some(metadata.get().encode())
+  msg
+
+proc metadata*(have, request: ChunkSet): Opt[ProofChunkMetadata] =
+  Opt.some(ProofChunkMetadata(have: have, request: request))
+
+proc decodePiece*(msg: ObjectPieces): Opt[AggregatePiece] =
+  if msg.pieces.isNone:
+    return Opt.none(AggregatePiece)
+  Opt.some(AggregatePiece.decode(msg.pieces.get()).get())
+
+proc headersReceived*(node: WoofNode): int =
+  node.received.countIt(
+    it.message.pieces.isSome and decodePiece(it.message).get().signedHeader.isSome
+  )
