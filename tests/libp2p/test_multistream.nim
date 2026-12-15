@@ -384,7 +384,7 @@ suite "Multistream select":
     await connector(accepted = false)
     # check that the dialers aren't finished
     check:
-      (await dialers[0].withTimeout(10.milliseconds)) == false #nolint
+      await dialers[0].isBlockedAfter(10.milliseconds)
 
     # unblock the dialers
     blocker.done()

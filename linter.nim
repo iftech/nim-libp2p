@@ -104,7 +104,8 @@ runLint:
   step "Tests lints":
     ignoredPatterns = [
       "./libp2p/**/*", "./examples/**/*", "./tools/**/*", "./interop/**/*",
-      "./linter.nim", "./tests/benchmarks/**/*",
+      "./linter.nim", "./tests/benchmarks/**/*", "./cbind/libp2p.nim",
+      "./cbind/libp2p/**/*",
     ]
     check checkUntilTimeout:
       severity = hint
