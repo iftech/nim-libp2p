@@ -1511,6 +1511,28 @@ suite "Service Discovery Registrar - AdvertisementCache":
     check ads.ipTree.ipsLen == counterBefore
     check ads.getCachedAd(serviceId, ad.data.peerId).get().timestamp == newTime
 
+  test "put counts an IP once when two multiaddresses share it":
+    let ads = AdvertisementCache.new()
+    let serviceId = makeServiceId()
+    let ip = "10.0.0.1"
+    let ports = [4001, 4002]
+    let dup = makeAdvertisement(addrs = ports.mapIt(makeMultiAddress(ip, it)))
+    let other = makeAdvertisement(addrs = @[makeMultiAddress(ip)])
+    let expiry = 2.secs
+    let dupTime = initMoment(1000)
+    let otherTime = dupTime + expiry * 2
+
+    ads.putAd(serviceId, dup, dupTime)
+    check ads.ipTree.ipsLen == 1
+
+    ads.putAd(serviceId, other, otherTime)
+    check ads.ipTree.ipsLen == 2
+
+    # counters clamp at 0, so only a second ad on the IP shows an extra decrement
+    check ads.pruneExpired(otherTime, expiry) == 1
+    check ads.ipTree.ipsLen == 1
+    check ads.contains(serviceId, other.data.peerId)
+
   test "contains reports by advertiser peerId":
     let ads = AdvertisementCache.new()
     let serviceId = makeServiceId()
