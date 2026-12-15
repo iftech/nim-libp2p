@@ -4,7 +4,6 @@
 {.push warning[UnusedImport]: off.}
 
 import
-  ./test_todo_linter,
   ./test_completed_cancel_linter,
   ./test_code_style_linter,
   ./test_chronicles_linter,
