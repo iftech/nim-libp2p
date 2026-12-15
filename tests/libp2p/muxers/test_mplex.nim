@@ -624,7 +624,7 @@ suite "Mplex":
       )
       await conn.pushData(frames)
 
-      await probeOpened.wait(2.seconds)
+      await probeOpened
       check:
         encodeMessage(stalledId, MessageType.ResetIn, @[]) in conn.writes
         not stalled.isNil() and not stalled.handlerFut.finished()
