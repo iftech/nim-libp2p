@@ -6,7 +6,6 @@ import lint/checks
 
 import tools/linters/chronicles_linter
 import tools/linters/log_payload_linter
-import tools/linters/check_until_timeout_linter
 import tools/linters/completed_cancel_linter
 import tools/linters/peer_id_random_linter
 import tools/linters/todo_linter
@@ -107,8 +106,18 @@ runLint:
       "./libp2p/**/*", "./examples/**/*", "./tools/**/*", "./interop/**/*",
       "./linter.nim", "./tests/benchmarks/**/*",
     ]
-    check checkUntilTimeout:
+    check patterns:
       severity = hint
+      settings:
+        forbidden = [
+          r"\bcheckUntilTimeout\b(?:\s*[:(]|[ \t]+\S)",
+          r"\bcheckUntilTimeoutCustom\b(?:\s*[:(]|[ \t]+\S)",
+        ]
+        findingMsg =
+          "Consider avoiding `checkUntilTimeout`: polling hides the event being awaited, adds latency, " &
+          "and can make tests depend on timing. Prefer awaiting a future, `AsyncEvent`, " &
+          "or `AsyncQueue` (or other future-based synchronization) that signals the expected outcome."
+
     semCheck peerIdRandom:
       severity = error
     check patterns:
