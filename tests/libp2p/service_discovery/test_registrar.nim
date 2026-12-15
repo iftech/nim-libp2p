@@ -1114,6 +1114,7 @@ suite "Service Discovery Registrar - request handlers":
     let serviceId = serviceName.hashServiceId()
     let ad = makeAdvertisement(serviceName)
     let senderId = ad.data.peerId
+    disco.switch.peerStore[AddressBook][senderId] = @[makeMultiAddress("198.51.100.7")]
 
     let inMsg = kadprotobuf.Message(
       msgType: kadprotobuf.MessageType.register,
