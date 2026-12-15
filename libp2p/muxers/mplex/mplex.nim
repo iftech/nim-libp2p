@@ -160,6 +160,7 @@ proc pushOrReset(
   except AsyncTimeoutError:
     debug "Mplex channel reader too slow, resetting",
       muxer = m, channel, timeout = m.maxPushDelay
+    await push.cancelAndWait()
     await channel.reset()
 
 method handle*(m: Mplex) {.async: (raises: []).} =
