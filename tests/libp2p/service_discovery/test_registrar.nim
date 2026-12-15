@@ -290,6 +290,18 @@ suite "Service Discovery Registrar - waitingTime":
 
     check w >= 500.secs
 
+  test "waitingTime carries the no-IP bound across services":
+    let registrar = Registrar.new()
+    let discoConfig = ServiceDiscoveryConfig.new()
+    let issuedAt = initMoment(1000)
+    let elapsed = 100.secs
+    let bound = 5000.secs
+
+    registrar.updateLowerBounds(makeServiceId(), @[], bound, issuedAt)
+
+    let w = registrar.waitingTime(discoConfig, makeServiceId(), @[], issuedAt + elapsed)
+    check w == bound - elapsed
+
   test "waitingTime IP lower bound is per IP address":
     let registrar = Registrar.new()
     let discoConfig = ServiceDiscoveryConfig.new()
@@ -1233,6 +1245,17 @@ suite "Service Discovery Registrar - updateLowerBounds":
 
     updateLowerBounds(registrar, serviceId, ad.ipsFromAd(), 1200.secs, initMoment(2000))
     check registrar.boundService[serviceId] == initMoment(3200)
+
+  test "updateLowerBounds keys a registration with no IP on the shared no-IP bound":
+    let registrar = Registrar.new()
+    let now = initMoment(1000)
+    let w = 500.secs
+
+    updateLowerBounds(registrar, makeServiceId(), @[], w, now)
+
+    check:
+      registrar.boundIp[NoIpKey] == now + w
+      registrar.timestampIp[NoIpKey] == now
 
   test "updateLowerBounds with zero w":
     let registrar = Registrar.new()

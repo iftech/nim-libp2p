@@ -64,7 +64,7 @@ suite "Advertiser - republish on address change":
       second.completed()
       disco.xprPublishLoop != loopBefore
 
-  asyncTest "stop drains the pending republish before it clears the advertiser":
+  asyncTest "stop drains the pending republish before it cancels the registrations":
     let disco = setupServiceDiscoveryNode(services = @[makeServiceInfo()])
     startAndDeferStop(@[disco])
     await disco.settleStartupRepublish()
@@ -86,7 +86,8 @@ suite "Advertiser - republish on address change":
       pending.finished()
       disco.addressRepublish.isNil()
       disco.addressObserver.isNil()
-      disco.advertiser.providedAdverts.len == 0
+      len(disco.advertiser.running) == 0
+      len(disco.advertiser.providedAdverts) == 1
 
     disco.switch.publishTestAddresses(@[makeMultiAddress("10.0.0.3")])
     check disco.addressRepublish.isNil()
@@ -396,6 +397,89 @@ suite "Advertiser - caller-supplied advertisement":
       before.cancelled()
       not disco.xprPublishLoop.finished()
 
+suite "Advertiser - stop and start":
+  teardown:
+    checkTrackers()
+
+  asyncTest "start registers again the adverts that stop kept":
+    let own = makeServiceInfo("own")
+    let supplied = makeServiceInfo("supplied")
+    let ownId = own.id.hashServiceId()
+    let suppliedId = supplied.id.hashServiceId()
+    let advert = makeAdvertisement(supplied.id).encode()
+    let disco = setupServiceDiscoveryNode(services = @[own])
+    disco.populateAdvertisementTable(ownId)
+    disco.populateAdvertisementTable(suppliedId)
+    startAndDeferStop(@[disco])
+    check disco.startAdvertising(supplied, Opt.some(advert)).isOk()
+
+    await disco.stop()
+    check:
+      len(disco.advertiser.running) == 0
+      disco.localRegistrationLoop.isNil()
+
+    await disco.start()
+    checkpoint "both kept adverts register again"
+    check:
+      len(disco.advertiser.providedAdverts) == 2
+      disco.advertiser.providedAdverts[suppliedId].bytes == advert
+      disco.advertiser.running.anyIt(it.serviceId == ownId)
+      disco.advertiser.running.anyIt(it.serviceId == suppliedId)
+      not disco.localRegistrationLoop.finished()
+
+    checkpoint "advertising a kept service again replaces it"
+    check:
+      disco.startAdvertising(own).isOk()
+      disco.startAdvertising(supplied, Opt.some(advert)).isOk()
+
+  asyncTest "an advert removed while stopped does not come back on start":
+    let own = makeServiceInfo("own")
+    let kept = makeServiceInfo("kept")
+    let ownId = own.id.hashServiceId()
+    let keptId = kept.id.hashServiceId()
+    let disco = setupServiceDiscoveryNode(services = @[own, kept])
+    disco.populateAdvertisementTable(ownId)
+    disco.populateAdvertisementTable(keptId)
+    startAndDeferStop(@[disco])
+    await disco.stop()
+
+    await disco.stopAdvertising(own.id)
+    check:
+      ownId notin disco.advertiser.providedAdverts
+      keptId in disco.advertiser.providedAdverts
+
+    await disco.start()
+    checkpoint "only the kept service registers again"
+    check:
+      ownId notin disco.advertiser.providedAdverts
+      keptId in disco.advertiser.providedAdverts
+      len(disco.services) == 1
+      not disco.advertiser.running.anyIt(it.serviceId == ownId)
+      disco.advertiser.running.anyIt(it.serviceId == keptId)
+
+    checkpoint "the removed service can be advertised again"
+    check disco.startAdvertising(own).isOk()
+
+  asyncTest "start rebuilds this node's advert from the addresses that changed while stopped":
+    let service = makeServiceInfo()
+    let serviceId = service.id.hashServiceId()
+    let disco = setupServiceDiscoveryNode(services = @[service])
+    startAndDeferStop(@[disco])
+    let before = disco.advertiser.providedAdverts[serviceId].bytes
+
+    await disco.stop()
+    let moved = makeMultiAddress("10.0.0.2")
+    disco.switch.publishTestAddresses(@[moved])
+    check disco.advertiser.providedAdverts[serviceId].bytes == before
+
+    await disco.start()
+    let ad =
+      Advertisement.decode(disco.advertiser.providedAdverts[serviceId].bytes).get()
+    check:
+      len(ad.data.addresses) == 1
+      ad.data.addresses[0].address == moved
+      disco.advertiser.providedAdverts[serviceId].bytes != before
+
 suite "Advertiser - maintainRegistrations":
   teardown:
     checkTrackers()
@@ -432,6 +516,26 @@ suite "Advertiser - maintainRegistrations":
     check:
       disco.localRegistrationLoop.isNil()
       disco.advertiser.running.len() == 0
+
+  asyncTest "a republish of only caller-supplied adverts still schedules registrations":
+    let disco = setupServiceDiscoveryNode()
+    let service = makeServiceInfo()
+    let serviceId = service.id.hashServiceId()
+    let advert = makeAdvertisement(service.id).encode()
+    defer:
+      await disco.stopRegistrations()
+
+    disco.populateAdvertisementTable(serviceId)
+    check disco.startAdvertising(service, Opt.some(advert)).isOk()
+    await disco.stopRegistrations()
+    check len(disco.advertiser.running) == 0
+
+    await disco.republishProvidedAdverts()
+
+    check:
+      len(disco.advertiser.running) == disco.discoConfig.kRegister
+      not disco.localRegistrationLoop.finished()
+      disco.advertiser.providedAdverts[serviceId].bytes == advert
 
   asyncTest "skips a routing table key that is not a peer id":
     let disco = setupServiceDiscoveryNode()

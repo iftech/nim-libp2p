@@ -78,6 +78,15 @@ proc advertiserIps*(
 
   addrs.getIPs()
 
+const NoIpKey* = "noip"
+  ## Lower-bound key shared by every registration with no observed IP.
+
+func ipKeys(ips: seq[IpAddress]): seq[string] =
+  if ips.len == 0:
+    @[NoIpKey]
+  else:
+    ips.mapIt($it)
+
 # Near a full cache the formula reaches uint32.high s; the cap keeps bounds prunable.
 const MaxLowerBoundFactor* = 24
 
@@ -120,8 +129,7 @@ proc waitingTime*(
     if waitDuration < prevWaitDuration - elapsedDuration:
       waitDuration = prevWaitDuration - elapsedDuration
 
-  for ip in advertiserIps:
-    let ipKey = $ip
+  for ipKey in ipKeys(advertiserIps):
     if ipKey in registrar.timestampIp:
       let
         prevTimestamp = registrar.timestampIp.getOrDefault(ipKey, now)
@@ -149,8 +157,7 @@ proc updateLowerBounds*(
     registrar.boundService[serviceId] = now + waitDuration
     registrar.timestampService[serviceId] = now
 
-  for ip in advertiserIps:
-    let ipKey = $ip
+  for ipKey in ipKeys(advertiserIps):
     let prevTimestamp = registrar.timestampIp.getOrDefault(ipKey, now)
     let prevBoundTimestamp = registrar.boundIp.getOrDefault(ipKey, now)
     let prevWait = prevBoundTimestamp - prevTimestamp
