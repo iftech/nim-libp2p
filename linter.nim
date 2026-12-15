@@ -28,8 +28,7 @@ runLint:
         findingMsg = "Missing or incorrect license header."
 
   step "Check TODO issue references":
-    ignoredPatterns = ["./tools/linters/tests/test_todo_linter.nim"]
-    check todoWithIssue:
+    check todo:
       severity = error
 
   step "Check future cancellation":
