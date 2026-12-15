@@ -126,14 +126,15 @@ suite "ZeroQueue":
       readLen = 3
     var q: ZeroQueue
     var buf: array[bufLen, byte]
+    let secondChunk = @[4'u8, 5, 6] & newSeq[byte](1024)
     q.push(@[1'u8, 2, 3])
-    q.push(@[4'u8, 5, 6])
+    q.push(secondChunk)
 
     check q.popChunkSeq(1) == @[1'u8]
     check q.consumeTo(buf[0].addr, readLen) == readLen
     check buf[0 ..< readLen] == @[2'u8, 3, 4]
-    check q.len() == 2
-    check q.popChunkSeq(bufLen) == @[5'u8, 6]
+    check q.len() == secondChunk.len - 1
+    check q.popChunkSeq(high(int)) == secondChunk[1 ..^ 1]
     check q.isEmpty()
 
   test "popChunkSeq after partial consumeTo returns the unread remainder":
@@ -147,8 +148,30 @@ suite "ZeroQueue":
     check buf == [1'u8, 2]
     check q.popChunkSeq(1) == @[3'u8]
     check q.len() == 2
-    check q.popChunkSeq(bufLen) == @[4'u8]
-    check q.popChunkSeq(bufLen) == @[5'u8]
+    check q.popChunkSeq(bufLen) == @[4'u8, 5]
+    check q.isEmpty()
+
+  test "small pushes join the last chunk, large ones start a new one":
+    var q: ZeroQueue
+    let large = newSeq[byte](4096)
+    q.push(@[1'u8])
+    q.push(@[2'u8])
+    q.push(large)
+    q.push(@[7'u8])
+    check q.len() == large.len + 3
+    check q.popChunkSeq(high(int)) == @[1'u8, 2]
+    check q.popChunkSeq(high(int)) == large & @[7'u8]
+    check q.isEmpty()
+
+  test "a full chunk stops taking small pushes":
+    const
+      joinLimit = 64 * 1024
+      pushLen = 1024
+    var q: ZeroQueue
+    for i in 0 ..< joinLimit div pushLen + 1:
+      q.push(newSeq[byte](pushLen))
+    check q.popChunkSeq(high(int)).len == joinLimit
+    check q.popChunkSeq(high(int)).len == pushLen
     check q.isEmpty()
 
   test "consumeTo with negative nbytes reads nothing":

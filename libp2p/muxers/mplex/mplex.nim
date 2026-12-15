@@ -25,6 +25,8 @@ const
   MaxChannelCount = 200
   MaxBufferedBytes* = 4 * MaxMsgSize
     ## Maximum unread data across four fully decoded frames.
+  MaxPushDelay* = 5.seconds
+    ## How long a channel's reader may leave a received frame waiting
 
 when defined(libp2p_expensive_metrics):
   declareGauge(libp2p_mplex_channels, "mplex channels", labels = ["initiator", "peer"])
@@ -42,6 +44,7 @@ type
     oid*: Oid
     maxChannCount: int
     maxBufferedBytes: int
+    maxPushDelay: Duration
 
 func shortLog*(m: Mplex): auto =
   shortLog(m.connection)
@@ -147,6 +150,18 @@ proc handleStream(m: Mplex, chann: LPChannel) {.async: (raises: []).} =
     # Nobody will read the data the handler left behind.
     chann.dropBuffered()
 
+proc pushOrReset(
+    m: Mplex,
+    channel: LPChannel,
+    push: Future[void].Raising([CancelledError, LPStreamError]),
+) {.async: (raises: [CancelledError, LPStreamError]).} =
+  try:
+    await push.wait(m.maxPushDelay)
+  except AsyncTimeoutError:
+    debug "Mplex channel reader too slow, resetting",
+      muxer = m, channel, timeout = m.maxPushDelay
+    await channel.reset()
+
 method handle*(m: Mplex) {.async: (raises: []).} =
   trace "Mplex handler started", muxer = m
   try:
@@ -213,7 +228,7 @@ method handle*(m: Mplex) {.async: (raises: []).} =
 
         trace "Pushing data to channel", muxer = m, channel, len = data.len
         try:
-          await channel.pushData(data)
+          await m.pushOrReset(channel, channel.pushData(data))
           trace "Pushed data to channel", muxer = m, channel, len = data.len
         except LPStreamClosedError as exc:
           # Channel is being closed, but `cleanupChann` was not yet triggered.
@@ -221,7 +236,7 @@ method handle*(m: Mplex) {.async: (raises: []).} =
             err = exc.msg, muxer = m, channel, messageSize = data.len
           discard # Ignore message, same as if `cleanupChann` had completed.
       of MessageType.CloseIn, MessageType.CloseOut:
-        await channel.pushEof()
+        await m.pushOrReset(channel, channel.pushEof())
       of MessageType.ResetIn, MessageType.ResetOut:
         await channel.resetChannel(isLocal = false)
   except CancelledError:
@@ -243,6 +258,7 @@ proc new*(
     outTimeout: Duration = DefaultChanTimeout,
     maxChannCount: int = MaxChannelCount,
     maxBufferedBytes: int = MaxBufferedBytes,
+    maxPushDelay: Duration = MaxPushDelay,
 ): Mplex =
   M(
     connection: conn,
@@ -251,6 +267,7 @@ proc new*(
     oid: genOid(),
     maxChannCount: maxChannCount,
     maxBufferedBytes: maxBufferedBytes,
+    maxPushDelay: maxPushDelay,
   )
 
 method newStream*(

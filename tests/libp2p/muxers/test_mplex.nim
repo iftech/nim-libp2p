@@ -588,6 +588,47 @@ suite "Mplex":
       await mplex.close()
       await handleFut
 
+    proc stalledReaderIsReset(lastFrame: seq[byte]) {.async.} =
+      ## Channel 0 never reads, so `lastFrame` waits behind its queued frame.
+      let
+        handlerGate = Future[void].Raising([]).init(
+            "test_mplex.handlerGate", {FutureFlag.OwnCancelSchedule}
+          )
+        nextHandled = newFuture[void]("test_mplex.nextHandled")
+        conn = RecordingStream.new()
+        mplex = Mplex.new(conn, maxPushDelay = 50.millis)
+      var stream: LPChannel
+      mplex.streamHandler = proc(s: MuxedStream) {.async: (raises: []).} =
+        if LPChannel(s).id == 0:
+          stream = LPChannel(s)
+          await handlerGate
+        else:
+          nextHandled.complete()
+        await s.close()
+
+      let handleFut = mplex.handle()
+      defer:
+        handlerGate.complete()
+        await noCancel mplex.close()
+        await noCancel handleFut
+
+      await conn.pushData(
+        encodeMessage(0, MessageType.New, @[]) &
+          encodeMessage(0, MessageType.MsgOut, @[1'u8]) & lastFrame &
+          encodeMessage(1, MessageType.New, @[])
+      )
+
+      await nextHandled
+      check:
+        encodeMessage(0, MessageType.ResetIn, @[]) in conn.writes
+        not stream.handlerFut.finished()
+
+    asyncTest "resets a stream whose reader leaves data waiting":
+      await stalledReaderIsReset(encodeMessage(0, MessageType.MsgOut, @[2'u8]))
+
+    asyncTest "resets a stream whose reader leaves a close waiting":
+      await stalledReaderIsReset(encodeMessage(0, MessageType.CloseOut, @[]))
+
     asyncTest "drops data left unread when the stream handler returns":
       let
         conn = TestBufferStream.new()
