@@ -7,7 +7,6 @@ import lint/checks
 import tools/linters/chronicles_linter
 import tools/linters/log_payload_linter
 import tools/linters/completed_cancel_linter
-import tools/linters/peer_id_random_linter
 import tools/linters/todo_linter
 import tools/linters/code_style_linter
 
@@ -26,7 +25,7 @@ runLint:
       severity = error
       settings:
         header = fileHeader
-        findingMsg = "missing or incorrect license header"
+        findingMsg = "Missing or incorrect license header."
 
   step "Check TODO issue references":
     ignoredPatterns = ["./tools/linters/tests/test_todo_linter.nim"]
@@ -56,7 +55,9 @@ runLint:
       settings:
         forbidden = [r"\bsleepAsync\s+\S+\b", r"\bsleepAsync\(\S+\)"]
         findingMsg =
-          "Avoid `sleepAsync`, especially to work around races. If it is necessary, explain why and use #nolint."
+          "Avoid `sleepAsync`, especially to work around races. Await a future, `AsyncEvent`, " &
+          "or `AsyncQueue` that signals the expected outcome instead. If a delay is necessary, " &
+          "explain why and use #nolint."
 
   # -------------------------------
   # library source linter
@@ -106,6 +107,8 @@ runLint:
       "./libp2p/**/*", "./examples/**/*", "./tools/**/*", "./interop/**/*",
       "./linter.nim", "./tests/benchmarks/**/*",
     ]
+
+    # Polling with checkUntilTimeout or checkUntilTimeoutCustom.
     check patterns:
       severity = hint
       settings:
@@ -118,13 +121,24 @@ runLint:
           "and can make tests depend on timing. Prefer awaiting a future, `AsyncEvent`, " &
           "or `AsyncQueue` (or other future-based synchronization) that signals the expected outcome."
 
-    semCheck peerIdRandom:
+    # RNG-taking PeerId.random calls instead of shared test helpers.
+    check patterns:
       severity = error
+      settings:
+        forbidden =
+          [r"\bPeerId\.random\s*\(\s*rng\b", r"\bPeerId\.random\s*\([^(),\r\n]+,\s*\S"]
+        findingMsg =
+          "Use the shared `PeerId.random` test helper without the RNG " &
+          "argument; keep the count argument for batches."
+
+    # Unconditional failures written as check false.
     check patterns:
       severity = error
       settings:
         forbidden = [r"\bcheck\s+false\b", r"\bcheck\(false\)"]
-        findingMsg = "Use `raiseAssert \"msg\"` instead of $forbiddenMatch"
+        findingMsg = "Use `raiseAssert \"msg\"` instead of $forbiddenMatch."
+
+    # Explicit duration arguments to wait.
     check patterns:
       severity = error
       settings:
@@ -133,13 +147,21 @@ runLint:
           r"\bwait\(\s*\w+\s*,\s*\d+\.\w+\s*\)",
         ]
         findingMsg =
-          "Avoid `wait` with a timeout; `asyncTest` already has an execution timeout. If needed to cancel a future that would otherwise never finish, explain why and use #nolint."
+          "Avoid `wait` with a timeout; remove the timeout argument and rely on the " &
+          "`asyncTest` execution timeout instead. If needed to cancel a future that would " &
+          "otherwise never finish, explain why and use #nolint."
+
+    # Per-future timeouts via withTimeout.
     check patterns:
       severity = error
       settings:
         forbidden = [r"\bwithTimeout\s+\S+\b", r"\bwithTimeout\(\S+\)"]
         findingMsg =
-          "Avoid `withTimeout`; `asyncTest` already has an execution timeout. If needed to cancel a future that would otherwise never finish, explain why and use #nolint."
+          "Avoid `withTimeout`; await the future directly and rely on the `asyncTest` " &
+          "execution timeout instead. If needed to cancel a future that would otherwise " &
+          "never finish, explain why and use #nolint."
+
+    # Debug output written directly to stdout.
     check patterns:
       severity = error
       settings:
