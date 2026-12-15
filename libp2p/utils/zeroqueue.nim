@@ -30,19 +30,27 @@ proc isEmpty*(q: ZeroQueue): bool =
 proc len*(q: ZeroQueue): int64 =
   q.queuedBytes
 
-const
-  SmallPushLen = 1024 ## Coalesce small pushes to reduce allocations.
-  MaxJoinedLen = 64 * 1024 ## Maximum size of a coalesced chunk.
-
 proc push*(q: var ZeroQueue, b: sink seq[byte]) =
   if b.len > 0:
     q.queuedBytes += b.len.int64
-    if b.len <= SmallPushLen and q.chunks.len > 0:
-      let last = q.chunks.peekLast()
-      if last.data.len + b.len <= MaxJoinedLen:
-        last.data.add(b)
-        return
     q.chunks.addLast(newChunk(b))
+
+proc pushCoalesced*(q: var ZeroQueue, b: sink seq[byte]) =
+  ## Append pushes of up to 1 KiB to the tail when it can stay within 64 KiB.
+  const
+    SmallPushLen = 1024
+    MaxJoinedLen = 64 * 1024
+
+  if b.len in 1 .. SmallPushLen and q.chunks.len > 0:
+    let
+      last = q.chunks.peekLast()
+      offset = last.data.len
+    if offset + b.len <= MaxJoinedLen:
+      last.data.setLen(offset + b.len)
+      copyMem(last.data[offset].addr, b[0].addr, b.len)
+      q.queuedBytes += b.len.int64
+      return
+  q.push(move(b))
 
 func nextReadLen(q: ZeroQueue, count: int): int =
   min(q.chunks.peekFirst().len(), count)
