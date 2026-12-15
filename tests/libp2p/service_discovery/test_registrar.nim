@@ -747,6 +747,21 @@ suite "Service Discovery Registrar - request handlers":
       reply.status == kadprotobuf.RegistrationStatus.Confirmed
       disco.countAdsInCache(serviceId) == 1
 
+  test "registration rejects a message without a key or with a short key":
+    let disco = setupServiceDiscoveryNode()
+    let shortKey = Key.fromBytes(@[1'u8])
+
+    for key in [Opt.none(Key), shortKey]:
+      checkpoint "key: " & $key.isSome()
+      let reply = disco.registration(
+        PeerId.random(),
+        kadprotobuf.Message(msgType: kadprotobuf.MessageType.register, key: key),
+      )
+
+      check:
+        reply.msgType == Opt.some(kadprotobuf.MessageType.register)
+        reply.register.get().status == Opt.some(kadprotobuf.RegistrationStatus.Rejected)
+
   test "getAdvertisements replies empty to a message without a key":
     let disco = setupServiceDiscoveryNode()
     let serviceId = makeServiceId()

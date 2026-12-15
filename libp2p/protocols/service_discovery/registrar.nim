@@ -275,12 +275,9 @@ proc registration*(
     inMsg: Message,
     connectionIps: seq[IpAddress] = @[],
 ): Message =
-  let serviceId = inMsg.key.valueOr:
-    trace "Key not set: registration", msg = inMsg
-    return
-
-  if serviceId.len != IdLength:
-    trace "Key does not have service id length: registration", msg = inMsg
+  let serviceId = inMsg.key.valueOr(default(Key))
+  if serviceId.len != IdLength: #nolint
+    trace "Key not set or not of service id length: registration", msg = inMsg
 
     cd_register_requests.inc(
       labelValues = [$kademlia_protobuf.RegistrationStatus.Rejected]
