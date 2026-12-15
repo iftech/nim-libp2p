@@ -69,7 +69,7 @@ proc advertiserIps*(
   ## Remote registrations use only IPs observed on the connection.
   if connectionIps.len > 0:
     return connectionIps
-  if advertiser != disco.switch.peerInfo.peerId:
+  if advertiser != disco.switch.peerId:
     return @[]
 
   var addrs = disco.switch.peerStore[AddressBook][advertiser]
