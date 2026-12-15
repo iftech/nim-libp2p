@@ -313,8 +313,10 @@ suite "EC NIST-P256/384/521 test suite":
       var skey2 = newSeq[byte](256)
       var pair = EcKeyPair.random(Secp256r1, rng()).expect("random key")
       var skey1 = pair.pubkey.getBytes().expect("bytes")
+      let written = pair.pubkey.toBytes(skey2).expect("bytes")
+      skey2.setLen(written)
       check:
-        pair.pubkey.toBytes(skey2).expect("bytes") > 0
+        written == skey1.len
         rkey1.init(skey1).isOk
         rkey2.init(skey2).isOk
       var rkey3 = EcPublicKey.init(skey1).expect("public key")
@@ -428,8 +430,10 @@ suite "EC NIST-P256/384/521 test suite":
       var skey2 = newSeq[byte](256)
       var pair = EcKeyPair.random(Secp384r1, rng()).expect("random key")
       var skey1 = pair.pubkey.getBytes().expect("bytes")
+      let written = pair.pubkey.toBytes(skey2).expect("bytes")
+      skey2.setLen(written)
       check:
-        pair.pubkey.toBytes(skey2).expect("bytes") > 0
+        written == skey1.len
         rkey1.init(skey1).isOk
         rkey2.init(skey2).isOk
       var rkey3 = EcPublicKey.init(skey1).expect("public key")
@@ -543,8 +547,10 @@ suite "EC NIST-P256/384/521 test suite":
       var skey2 = newSeq[byte](256)
       var pair = EcKeyPair.random(Secp521r1, rng()).expect("random key")
       var skey1 = pair.pubkey.getBytes().expect("bytes")
+      let written = pair.pubkey.toBytes(skey2).expect("bytes")
+      skey2.setLen(written)
       check:
-        pair.pubkey.toBytes(skey2).expect("bytes") > 0
+        written == skey1.len
         rkey1.init(skey1).isOk
         rkey2.init(skey2).isOk
       var rkey3 = EcPublicKey.init(skey1).expect("public key")
@@ -734,6 +740,7 @@ suite "EC NIST-P256/384/521 test suite":
       der = derSequence([algorithm, key])
     check:
       EcPublicKey.init(der).expect("public key") == pair.pubkey
+      EcPublicKey.init(der & derNull()).isErr()
       # Empty outer SEQUENCE followed by its intended contents.
       EcPublicKey.init(@[0x30'u8, 0x00] & der[2 ..^ 1]).isErr()
       # Extra fields inside a SEQUENCE.

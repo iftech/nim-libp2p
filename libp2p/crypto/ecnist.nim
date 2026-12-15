@@ -630,8 +630,7 @@ proc init*(key: var EcPrivateKey, data: openArray[byte]): Result[void, Asn1Error
     err(Asn1Error.Incorrect)
 
 proc init*(pubkey: var EcPublicKey, data: openArray[byte]): Result[void, Asn1Error] =
-  ## Initialize EC public key ``pubkey`` from ASN.1 DER binary representation
-  ## ``data``.
+  ## Initialize EC public key ``pubkey`` from a single ASN.1 DER object.
   ##
   ## Procedure returns ``Result[void, Asn1Error]``.
   var raw, oid, field: Asn1Field
@@ -641,7 +640,7 @@ proc init*(pubkey: var EcPublicKey, data: openArray[byte]): Result[void, Asn1Err
 
   field = ?ab.read()
 
-  if field.kind != Asn1Tag.Sequence:
+  if field.kind != Asn1Tag.Sequence or not ab.isEmpty():
     return err(Asn1Error.Incorrect)
 
   var ib = field.getBuffer()

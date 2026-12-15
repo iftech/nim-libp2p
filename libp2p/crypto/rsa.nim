@@ -514,15 +514,15 @@ proc init*(key: var RsaPrivateKey, data: openArray[byte]): Result[void, Asn1Erro
     err(Asn1Error.Incorrect)
 
 proc init*(key: var RsaPublicKey, data: openArray[byte]): Result[void, Asn1Error] =
-  ## Initialize RSA public key ``key`` from ASN.1 DER binary representation
-  ## ``data``. The public exponent must be odd and in [3, 2^31 - 1].
+  ## Initialize RSA public key ``key`` from a single ASN.1 DER object.
+  ## The public exponent must be odd and in [3, 2^31 - 1].
   ## Invalid exponents return ``Asn1Error.Incorrect``.
   var field, rawn, rawe: Asn1Field
   var ab = Asn1Buffer.init(data)
 
   field = ?ab.read()
 
-  if field.kind != Asn1Tag.Sequence:
+  if field.kind != Asn1Tag.Sequence or not ab.isEmpty():
     return err(Asn1Error.Incorrect)
 
   var ib = field.getBuffer()

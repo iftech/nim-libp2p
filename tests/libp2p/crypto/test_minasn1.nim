@@ -260,6 +260,7 @@ suite "Minimal ASN.1 encode/decode suite":
     check:
       sequence.length == 0
       inner.isEmpty()
+      $inner == ""
       inner.read().error == Asn1Error.Incomplete
 
   test "ASN.1 DER field string representation":

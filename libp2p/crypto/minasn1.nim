@@ -86,17 +86,17 @@ const
   Asn1False* = [0x01'u8, 0x01'u8, 0x00'u8] ## Encoded boolean ``FALSE``.
   Asn1Null* = [0x05'u8, 0x00'u8] ## Encoded ``NULL`` value.
 
+func limit(ab: Asn1Buffer): int =
+  ab.stop.get(ab.buffer.len)
+
 template toOpenArray*(ab: Asn1Buffer): untyped =
-  toOpenArray(ab.buffer, ab.offset, ab.buffer.high)
+  toOpenArray(ab.buffer, ab.offset, ab.limit() - 1)
 
 template toOpenArray*(ac: Asn1Composite): untyped =
-  toOpenArray(ac.buffer, ac.offset, ac.buffer.high)
+  toOpenArray(ac.buffer, ac.offset, ac.limit() - 1)
 
 template toOpenArray*(af: Asn1Field): untyped =
   toOpenArray(af.buffer, af.offset, af.offset + af.length - 1)
-
-func limit(ab: Asn1Buffer): int =
-  ab.stop.get(ab.buffer.len)
 
 template isEmpty*(ab: Asn1Buffer): bool =
   ab.offset >= ab.limit()

@@ -357,8 +357,10 @@ suite "RSA 2048/3072/4096 test suite":
       var restored, restoredFromBuffer: typeof(key)
       var buffer = newSeq[byte](4096)
       let encoded = key.getBytes().expect("bytes")
-      check key.toBytes(buffer).expect("bytes") > 0
+      let written = key.toBytes(buffer).expect("bytes")
+      buffer.setLen(written)
       check:
+        written == encoded.len
         restored.init(encoded).isOk()
         restoredFromBuffer.init(buffer).isOk()
       let decoded = typeof(key).init(encoded).expect("key initialization")
@@ -621,6 +623,7 @@ suite "RSA 2048/3072/4096 test suite":
       contents = der[4 ..^ 1] # Skip the outer SEQUENCE header.
     check:
       RsaPublicKey.init(der).isOk()
+      RsaPublicKey.init(der & derNull()).isErr()
       # Empty outer SEQUENCE followed by its intended contents.
       RsaPublicKey.init(@[0x30'u8, 0x00] & contents).isErr()
       # Length with a leading zero.
