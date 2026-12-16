@@ -12,8 +12,6 @@ import
   ../../../signed_envelope,
   ../../../utils/[protobuf, shortlog]
 
-export EnvelopeError, PeerId, Result
-
 # Circuit Relay V1 Message
 
 type

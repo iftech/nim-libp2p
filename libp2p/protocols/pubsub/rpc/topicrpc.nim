@@ -8,8 +8,6 @@ import ./messages
 import ../../../utils/protobuf
 import ../../../peerid
 
-export PartialMessageExtensionRPC, PubSubMessage, Result, RPCMsg
-
 type
   TopicRPCHeader* {.proto2.} = object
     topic* {.fieldNumber: 1.}: Opt[string]

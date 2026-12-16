@@ -12,7 +12,7 @@ import ./[automode, key_value, protobuf, message_sender]
 
 export tables, sets, heapqueue, automode, key_value, message_sender
 
-export KadPeer, PeerAddressPolicy, PeerInfo, UnixTimestamp
+export KadPeer, PeerAddressPolicy, PeerId, PeerInfo, Switch, UnixTimestamp
 
 logScope:
   topics = "libp2p kademlia"

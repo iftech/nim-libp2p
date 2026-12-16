@@ -7,8 +7,6 @@ import std/[sequtils, sets]
 import chronicles
 import ./pubsub, ./pubsubpeer, ./rpc/[messages, protobuf, fragmentation]
 
-export MessagePriority, Opt, PubSub, PubSubPeer, RPCMsg, SaltedId
-
 logScope:
   topics = "libp2p pubsub"
 

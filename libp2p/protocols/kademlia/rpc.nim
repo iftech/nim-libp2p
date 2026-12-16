@@ -10,10 +10,6 @@ import ../../[multiaddress, peerid, switch]
 import ../../utils/moment
 import ./[protobuf, types, kademlia_metrics]
 
-export
-  KadDHT, KadMessage, KadMessageType, LPResult, MultiAddress, Opt, PeerId, Result,
-  SendError
-
 proc countSent*[T](
     res: Result[T, SendError], msgType: MessageType, sentBytes: int64
 ) {.gcsafe, raises: [].} =

@@ -20,10 +20,6 @@ import
     utils/future,
   ]
 
-export
-  BackoffTable, ControlGraft, ControlIHave, ControlIWant, ControlMessage, ControlPrune,
-  GossipSub, MeshMetrics, MessageId, PeerId, PeerInfoMsg, PubSubMessage, PubSubPeer
-
 logScope:
   topics = "libp2p gossipsub"
 

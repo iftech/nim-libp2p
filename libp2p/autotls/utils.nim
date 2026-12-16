@@ -14,8 +14,6 @@ import
   ../nameresolving/nameresolver,
   ./acme/client
 
-export api.ACMEDomain, KeyAuthorization, LPResultError, NameResolver, PeerId, Result
-
 logScope:
   topics = "libp2p auto-tls"
 

@@ -8,8 +8,6 @@ import protobuf_serialization/pkg/results
 import ../../../peerid
 import ./messages
 
-export RPCMsg
-
 logScope:
   topics = "libp2p pubsub"
 

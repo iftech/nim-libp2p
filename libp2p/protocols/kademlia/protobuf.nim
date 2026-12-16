@@ -102,7 +102,6 @@ type
 
 type
   KadMessage* = Message
-  KadMessageType* = MessageType
   KadPeer* = Peer
 
 func shortLog*(record: Record): auto =

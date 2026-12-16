@@ -7,8 +7,6 @@ from peerinfo import PeerId
 from muxers/muxer import Muxer
 from stream/connection import Direction
 
-export Direction, Muxer, PeerId, Result
-
 type MuxerStore* = ref object
   muxed: Table[PeerId, seq[Muxer]]
 

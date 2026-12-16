@@ -13,8 +13,6 @@ import ../../[address_manager, multiaddress, results]
 
 import ./socketoptions
 
-export LPResult, MultiAddress, NetworkInterfaceProvider
-
 const
   MdnsPort* = 5353
   MdnsMulticastHopLimit = 255.cint

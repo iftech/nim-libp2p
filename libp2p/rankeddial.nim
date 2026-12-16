@@ -9,8 +9,6 @@ import pkg/[chronos, chronicles, metrics]
 
 import dialcandidate, muxers/muxer, utils/collections, utils/future
 
-export DialCandidate, Muxer
-
 logScope:
   topics = "libp2p dialer"
 

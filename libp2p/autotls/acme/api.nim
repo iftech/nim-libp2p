@@ -14,8 +14,6 @@ import ../../transports/tls/certificate
 
 export results
 
-export RsaPrivateKey
-
 const
   ACMEAccountDoesNotExist* = "urn:ietf:params:acme:error:accountDoesNotExist"
   LetsEncryptDirectoryURL* = parseUri("https://acme-v02.api.letsencrypt.org/directory")
@@ -24,8 +22,6 @@ const
 
 type Authorization* = string
 type Domain* = string
-type ACMEDomain* = Domain
-
 type Kid* = string
 type Nonce* = string
 
