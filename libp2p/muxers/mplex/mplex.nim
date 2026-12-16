@@ -17,8 +17,6 @@ import
 
 export muxer
 
-export LPChannel
-
 logScope:
   topics = "libp2p mplex"
 

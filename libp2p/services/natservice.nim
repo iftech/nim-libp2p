@@ -18,7 +18,7 @@ export portmapper, reachabilityobservers
 export OnReservationHandler, AutonatV2ServiceConfig, AutonatV2Service
 export Relay, RelayClient
 
-export Rng, Switch
+export MultiAddress, Rng, Switch
 
 logScope:
   topics = "libp2p nat-traversal"

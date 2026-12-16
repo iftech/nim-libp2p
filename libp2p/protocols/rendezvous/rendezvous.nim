@@ -21,10 +21,6 @@ import
 
 export chronicles, registrations
 
-export
-  Cookie, Discover, LPResult, Opt, PeerId, Register, RendezVousResponseStatus, Rng,
-  RoutingPeerRecord, Stream, Switch, Unregister
-
 logScope:
   topics = "libp2p rendezvous"
 

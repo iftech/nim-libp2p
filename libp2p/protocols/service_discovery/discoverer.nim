@@ -13,8 +13,6 @@ import
     discovery_tracker,
   ]
 
-export Advertisement, LPResult, ServiceDiscovery, ServiceId
-
 logScope:
   topics = "libp2p service-discovery"
 

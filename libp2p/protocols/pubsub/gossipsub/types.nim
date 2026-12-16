@@ -16,8 +16,6 @@ export results, tables, sets
 export TopicStreamsConfig
 export RateLimit # downstream code names it through this module
 
-export PeerId
-
 const
   GossipSubCodec_13* = ProtoCodec("/meshsub/1.3.0") ## Protocol id of GossipSub v1.3.
   GossipSubCodec_12* = ProtoCodec("/meshsub/1.2.0") ## Protocol id of GossipSub v1.2.

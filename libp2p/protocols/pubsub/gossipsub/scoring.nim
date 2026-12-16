@@ -12,9 +12,6 @@ import ../rpc/messages
 import "../../.."/[peerid, multiaddress, switch, utils/heartbeat, utils/future]
 import ../pubsub
 
-export
-  GossipSub, MultiAddress, PeerId, PeerStats, PubSubMessage, PubSubPeer, TopicParams
-
 logScope:
   topics = "libp2p gossipsub"
 

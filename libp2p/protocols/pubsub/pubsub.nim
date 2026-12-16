@@ -31,7 +31,7 @@ export PubSubPeer, PubSubObserver, RateLimit, protocol, pubsub_errors
 
 export
   CustomStreamCallbacks, MessageId, MessagePriority, PubSubMessage, PubSubPeerEvent,
-  Rng, RPCMsg, Switch
+  Rng, Switch
 
 logScope:
   topics = "libp2p pubsub"

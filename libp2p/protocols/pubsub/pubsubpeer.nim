@@ -21,7 +21,7 @@ import
 
 export peerid, connection, deques, extensions, outboundqueue
 
-export PubSubMessage, SaltedId
+export PubSubMessage
 
 logScope:
   topics = "libp2p pubsub"

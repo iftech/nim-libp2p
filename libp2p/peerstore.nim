@@ -40,7 +40,7 @@ import
   ./muxers/muxer,
   utils/opt
 
-export Direction, Identify, IdentifyInfo, MultiAddress, Muxer, Opt, PeerId, ProtoCodec
+export MultiAddress, Opt, PeerId, ProtoCodec
 
 when defined(libp2p_agents_metrics):
   import utils/agents

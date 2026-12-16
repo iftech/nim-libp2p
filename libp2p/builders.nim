@@ -49,8 +49,8 @@ export
   mdns.MdnsDefaultMaxPendingCallbacks
 
 export
-  AutoModeConfig, AutonatV2Config, AutotlsConfig, KadDHTConfig, QuicEngineConfig, Relay,
-  RendezVousConfig
+  AutoModeConfig, AutonatV2Config, AutotlsConfig, KadDHTConfig, NameResolver,
+  QuicEngineConfig, Relay, RendezVousConfig
 
 logScope:
   topics = "libp2p builders"

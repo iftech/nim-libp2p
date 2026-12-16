@@ -10,8 +10,6 @@ import peerid, stream/connection, transports/transport
 
 export results
 
-export MultiAddress, PeerId, ProtoCodec, Stream, Transport
-
 type
   Dial* = ref object of RootObj
   DialFailedError* = object of LPError

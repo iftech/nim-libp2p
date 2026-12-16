@@ -13,7 +13,7 @@ import utils/shortlog
 
 export results
 
-export MultiCodec, MultiHash, VBuffer
+export MultiCodec, MultiHash
 
 type
   CidError* {.pure.} = enum

@@ -6,8 +6,6 @@ import ../../../[peerid]
 import ../rpc/messages
 import ./[extensions_types]
 
-export PeerExtensions, PeerId, RPCMsg
-
 type
   PingPongExtensionConfig* = object
     sendPong*: proc(peerID: PeerId, pong: seq[byte]) {.gcsafe, raises: [].}

@@ -23,7 +23,7 @@ import
 
 export address_manager
 
-export LocalPeerInfo, PeerInfo, Result, Stream
+export LocalPeerInfo, PeerId, PeerInfo, Result, Stream
 
 logScope:
   topics = "libp2p identify"

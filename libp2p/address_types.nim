@@ -6,8 +6,6 @@
 import chronos
 import ./multiaddress
 
-export MultiAddress
-
 type
   AddressResolution* = object
     revision*: uint64 ## Input revision captured when resolve was called.

@@ -14,7 +14,7 @@ import ./mdns/[network, ratelimit]
 
 export network.MdnsPort
 
-export DnsMessage, LPResult, NetworkInterfaceProvider, PeerId, PeerInfo, Switch
+export LPResult, NetworkInterfaceProvider, PeerId, PeerInfo, Switch
 
 const
   MdnsServiceName* = "_p2p._udp"

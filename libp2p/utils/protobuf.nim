@@ -5,8 +5,6 @@
 
 import std/macros, results, protobuf_serialization
 
-export Protobuf
-
 when defined(libp2p_protobuf_metrics):
   import ./protobuf_metrics
 

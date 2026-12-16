@@ -6,8 +6,6 @@
 import stew/byteutils
 import ./opt
 
-export Opt
-
 const ShortDumpMax = 12
 const ShortCollectionMax* = 5
 

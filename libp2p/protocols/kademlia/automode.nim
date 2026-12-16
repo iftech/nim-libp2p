@@ -13,8 +13,6 @@ import ../connectivity/autonat/types
 
 export NetworkReachability
 
-export Opt
-
 const
   DefaultPromotionWindow* = 1.minutes
   DefaultDemotionWindow* = 1.minutes

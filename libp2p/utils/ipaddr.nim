@@ -6,8 +6,6 @@ import chronos
 
 import ../multiaddress, ../multicodec
 
-export MultiAddress, Opt, Result
-
 logScope:
   topics = "libp2p ip-address"
 

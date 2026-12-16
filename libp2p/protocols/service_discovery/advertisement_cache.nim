@@ -9,8 +9,6 @@ import ./types
 
 export types
 
-export PeerId
-
 proc len*(c: AdvertisementCache): int =
   c.count
 

@@ -14,8 +14,6 @@ import ../relay/relay
 
 export chronicles
 
-export Switch
-
 type Dcutr* = ref object of LPProtocol
 
 proc hasDirectConnection(switch: Switch, peerId: PeerId): bool =

@@ -14,8 +14,6 @@ import chronos, results
 import ../../peerid
 import ./[types, routing_table]
 
-export Key, LPResult, NetworkSizeEstimator, PeerId, RoutingTable, XorDistance
-
 const
   MaxMeasurementAge = 2.hours
   MinMeasurementsThreshold = 5 ## per index, before an estimate is produced

@@ -10,8 +10,6 @@ import results
 import ../../peerid
 import ./[types, routing_table]
 
-export Key, Opt, PeerId, RoutingTable, XorDHasher
-
 type RegionPrefix* = seq[byte]
   ## Leading bits of a hashed key, trailing bits of the last byte cleared.
 

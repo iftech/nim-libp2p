@@ -13,9 +13,6 @@ import
   ../../../peerid,
   ./types
 
-export
-  AutonatV2Response, DialResponse, MultiAddress, NetworkReachability, PeerId, Switch
-
 proc hasEnoughIncomingSlots*(switch: Switch): bool =
   # a margin, because a peer can connect to us while we wait for the dial back
   switch.connManager.availableSlots(In) >= 2

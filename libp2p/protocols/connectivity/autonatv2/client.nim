@@ -14,10 +14,6 @@ import
   ./types,
   ./utils
 
-export
-  AutonatV2Response, DialDataRequest, DialResponse, LPResult, MultiAddress, PeerId, Rng,
-  Stream, Switch
-
 logScope:
   topics = "libp2p autonat"
 

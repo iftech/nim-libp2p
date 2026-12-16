@@ -8,8 +8,6 @@ import ../switch
 
 export NetworkInterfaceProvider, getAddresses
 
-export Switch
-
 logScope:
   topics = "libp2p wildcard-addresses"
 

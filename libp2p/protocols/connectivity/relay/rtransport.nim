@@ -13,8 +13,6 @@ import
   ../../../stream/connection,
   ../../../transports/transport
 
-export Direction, LPResult, MultiAddress, Opt, PeerId, RawConn, RelayClient, Upgrade
-
 logScope:
   topics = "libp2p relay"
 

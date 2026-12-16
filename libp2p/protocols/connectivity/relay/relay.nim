@@ -33,7 +33,7 @@ import
 import std/times
 export chronicles
 
-export RelayMessage, Stream, Switch
+export Stream, Switch
 
 const
   RelayMsgSize* = 4096

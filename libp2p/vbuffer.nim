@@ -7,8 +7,6 @@
 
 import varint, strutils
 
-export LPSomeUVarint, PBSomeUVarint
-
 type VBuffer* = object
   buffer*: seq[byte]
   offset*: int

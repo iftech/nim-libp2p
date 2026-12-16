@@ -11,8 +11,6 @@ import
   ./types,
   ./server
 
-export AutonatV2Config
-
 type AutonatV2Mock* = ref object of LPProtocol
   config*: AutonatV2Config
   response*: seq[byte]

@@ -25,7 +25,7 @@ import
   ../upgrademngrs/upgrade,
   websock/websock
 
-export AutotlsService, Connection, Rng, Upgrade
+export AutotlsService, Rng, Upgrade
 
 logScope:
   topics = "libp2p websocket"

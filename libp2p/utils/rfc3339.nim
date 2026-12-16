@@ -6,8 +6,6 @@
 import times
 import ../results
 
-export LPResultError, Result
-
 const InvalidRfc3339DateTime* = "Invalid RFC 3339 date-time"
 
 func digit(value: string, index: int): int =

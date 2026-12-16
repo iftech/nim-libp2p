@@ -25,9 +25,7 @@ import ./cid
 
 export results, opt, shortlog, collections
 
-export
-  Cid, FieldHeader, InputStream, OutputStream, PrivateKey, ProtobufExt, PublicKey, Rng,
-  SerializationError, VBuffer
+export Cid, PrivateKey, PublicKey, Rng
 
 const
   maxInlineKeyLength* = 42

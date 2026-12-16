@@ -10,7 +10,7 @@ import utils/future
 
 export results
 
-export Direction, MuxedStream, Muxer, PeerId, RawConn
+export Direction, PeerId
 
 logScope:
   topics = "libp2p connection-manager"

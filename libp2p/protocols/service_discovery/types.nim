@@ -18,9 +18,6 @@ export extended_peer_record.MaxXPRSize
 export extended_peer_record.isValid
 export types
 
-export
-  ExtendedPeerRecord, KadPeer, LPResult, PeerInfo, ServiceInfo, SignedExtendedPeerRecord
-
 const
   DefaultSelfSPRRereshTime* = 10.minutes
 

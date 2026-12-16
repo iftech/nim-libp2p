@@ -29,8 +29,6 @@ import
 
 export dial, dial_backoff, errors, results, MaxDialCandidates, MaxParallelDials
 
-export ConnManager, MultistreamSelect, Muxer, NameResolver, PeerStore
-
 logScope:
   topics = "libp2p dialer"
 

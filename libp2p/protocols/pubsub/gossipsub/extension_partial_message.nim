@@ -7,8 +7,6 @@ import ../../../[peerid]
 import ../rpc/messages
 import ./[extensions_types, partial_message]
 
-export GroupId, PartsMetadata, PeerExtensions, PeerId, RPCMsg
-
 logScope:
   topics = "libp2p gossipsub"
 

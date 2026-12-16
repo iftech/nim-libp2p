@@ -8,8 +8,6 @@ import bearssl/[rand, hash]
 import results
 import ../utils/redact
 
-export HmacDrbgContext, Opt
-
 type Rng* = ref object
   drbg: ref HmacDrbgContext
 

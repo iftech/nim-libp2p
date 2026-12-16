@@ -11,8 +11,6 @@ import ../../errors
 import ./certificate_ffi
 import ../../../libp2p/peerid
 
-export CertError, CryptoKeyPair, LPResult, Opt, PeerId, PublicKey, Result
-
 logScope:
   topics = "libp2p tls"
 

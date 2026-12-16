@@ -8,8 +8,6 @@ import chronos
 import ./[shard, messages]
 import ../../peerid
 
-export ConnectionId, ObjectId, ObjectPieces, Opt, PeerId, Result, TopicId, WaggleShard
-
 const DefaultObjectLifetime* = 5.minutes
 
 type

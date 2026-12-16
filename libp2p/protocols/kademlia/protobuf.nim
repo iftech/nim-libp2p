@@ -15,8 +15,6 @@ import protobuf_serialization/std/enums
 import ../../utils/[protobuf, protobuf_chronos_sec, protobuf_distinct_seq]
 import ./key_value
 
-export CryptoError, PrivateKey, PublicKey, Result
-
 const ticketDomain = "logos-service-discovery-ticket-v1"
 
 distinctByteSeqSerialization(Key)
@@ -99,10 +97,6 @@ type
     providerStatus* {.fieldNumber: 11, ext.}: Opt[AddProviderStatus]
     register* {.fieldNumber: 21.}: Opt[RegisterMessage]
     getAds* {.fieldNumber: 22.}: Opt[GetAdsMessage]
-
-type
-  KadMessage* = Message
-  KadPeer* = Peer
 
 func shortLog*(record: Record): auto =
   (

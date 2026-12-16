@@ -20,9 +20,7 @@ import
 import stew/[base32, endians2]
 export results, vbuffer, errors, opt, shortlog, collections
 
-export
-  FieldHeader, InputStream, MultiBase, MultiCodec, OutputStream, PeerId, ProtobufExt,
-  SerializationError
+export MultiBase, MultiCodec, PeerId
 
 logScope:
   topics = "libp2p multiaddress"

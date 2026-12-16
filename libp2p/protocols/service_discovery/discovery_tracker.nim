@@ -6,10 +6,6 @@ import chronos, chronicles, results, stew/byteutils
 import ../../peerid
 import ./[types, service_discovery_metrics]
 
-export
-  Advertisement, DiscoverySource, DiscoveryTracker, Opt, PeerId, ProviderDiscovery,
-  ServiceDiscovery, ServiceId
-
 logScope:
   topics = "libp2p service-discovery"
 

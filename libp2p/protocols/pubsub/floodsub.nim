@@ -21,8 +21,7 @@ import
   ../../utils/opt
 
 export
-  InitializationError, MessageId, Opt, PeerId, ProtoCodec, PublishParams, PubSubPeer,
-  SaltedId
+  InitializationError, MessageId, Opt, PeerId, ProtoCodec, PublishParams, PubSubPeer
 
 ## Simple flood-based publishing.
 
