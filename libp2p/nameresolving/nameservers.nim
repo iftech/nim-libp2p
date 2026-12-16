@@ -6,8 +6,6 @@
 import chronos
 import ./nameservers/posix
 
-export TransportAddress
-
 when defined(windows):
   import ./nameservers/windows
 

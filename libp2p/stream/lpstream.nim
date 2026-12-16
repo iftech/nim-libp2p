@@ -14,8 +14,6 @@ import ../utils/future
 
 export errors
 
-export Future
-
 declareGauge libp2p_open_streams, "open stream instances", labels = ["type", "dir"]
 declarePublicCounter libp2p_stream_resets,
   "streams reset locally", labels = ["type", "direction"]

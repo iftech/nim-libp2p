@@ -10,8 +10,8 @@ import
   ./[routing_table, protobuf, probe_backoff, types, rpc, kademlia_metrics, ip_diversity]
 
 export
-  AdmitHook, DiversityCaps, Future, KadDHT, KadMessage, KadPeer, Key, LPResult,
-  MultiAddress, Opt, PeerAddressPolicy, PeerId, PeerInfo, RoutingTable, Stream, Switch
+  AdmitHook, DiversityCaps, KadDHT, KadMessage, KadPeer, Key, LPResult, MultiAddress,
+  Opt, PeerAddressPolicy, PeerId, PeerInfo, RoutingTable, Stream, Switch
 
 logScope:
   topics = "libp2p kademlia"

@@ -16,7 +16,7 @@ import
 
 export protocol, results
 
-export Connection, Duration, MultiAddress, RawConn
+export Connection, MultiAddress, RawConn
 
 logScope:
   topics = "libp2p secure-channel"

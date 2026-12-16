@@ -11,7 +11,7 @@ import ../../utils/[shortlog, zeroqueue]
 
 export muxer
 
-export Connection, Duration
+export Connection
 
 logScope:
   topics = "libp2p yamux"

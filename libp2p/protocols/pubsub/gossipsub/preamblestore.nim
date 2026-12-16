@@ -5,7 +5,7 @@ import chronos, std/[tables, heapqueue, sets]
 import ../rpc/messages
 import ../../../peerid
 
-export MessageId, Moment, Opt, PeerId, Preamble
+export MessageId, Opt, PeerId, Preamble
 
 type
   PeerSet = object

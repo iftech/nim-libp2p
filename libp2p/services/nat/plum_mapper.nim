@@ -17,7 +17,7 @@ import ./portmapper, ../../results
 
 export ProtocolFilter
 
-export Future, LPResult, MappedPort, MapProto
+export LPResult, MappedPort, MapProto
 
 logScope:
   topics = "libp2p nat-traversal"

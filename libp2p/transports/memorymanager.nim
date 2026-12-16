@@ -9,7 +9,7 @@ import ../multiaddress
 import ../stream/connection
 import ../stream/bridgestream
 
-export Future, RawConn
+export RawConn
 
 type
   MemoryTransportError* = object of transport.TransportError

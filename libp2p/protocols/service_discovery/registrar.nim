@@ -20,8 +20,8 @@ import
   ]
 
 export
-  Advertisement, Duration, KadMessage, LPResult, Moment, Opt, PeerId, RegisterMessage,
-  Registrar, ServiceDiscovery, ServiceDiscoveryConfig, ServiceId, Ticket, UnixTimestamp
+  Advertisement, KadMessage, LPResult, Opt, PeerId, RegisterMessage, Registrar,
+  ServiceDiscovery, ServiceDiscoveryConfig, ServiceId, Ticket, UnixTimestamp
 
 logScope:
   topics = "libp2p service-discovery"

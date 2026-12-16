@@ -9,7 +9,7 @@ import ./types
 
 export types
 
-export Duration, Moment, PeerId
+export PeerId
 
 proc len*(c: AdvertisementCache): int =
   c.count

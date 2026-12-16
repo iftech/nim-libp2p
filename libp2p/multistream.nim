@@ -7,7 +7,7 @@ import std/[strutils, sequtils]
 import chronos, results, chronicles, stew/byteutils
 import stream/connection, protocols/protocol, utils/opt
 
-export Future, InternalRaisesFuture, LPProtocol, LPProtoHandler, Opt, ProtoCodec, Stream
+export LPProtocol, LPProtoHandler, Opt, ProtoCodec, Stream
 
 logScope:
   topics = "libp2p multistream"

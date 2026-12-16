@@ -15,7 +15,7 @@ import ../rpc/[messages, message, protobuf, topicrpc]
 
 export topicrpc, outboundqueue
 
-export Future, Opt, PeerId, Stream, UpdatePeerBehaviorPenaltyProc
+export Opt, PeerId, Stream, UpdatePeerBehaviorPenaltyProc
 
 const
   TopicStreamsCodec* = ProtoCodec("/gsts/v0beta")

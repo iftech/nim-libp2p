@@ -5,8 +5,6 @@
 
 import chronos
 
-export Duration, Moment
-
 proc since*(T: typedesc[Moment], start: Moment): Duration {.inline.} =
   ## The time elapsed from `start` until now.
   Moment.now() - start

@@ -20,7 +20,7 @@ import
   ./types,
   ./utils
 
-export AddrState, AutonatV2Client, Future, MultiAddress, Opt, Switch
+export AddrState, AutonatV2Client, MultiAddress, Opt, Switch
 
 logScope:
   topics = "libp2p autonat"

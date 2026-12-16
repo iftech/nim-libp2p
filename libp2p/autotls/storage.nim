@@ -7,7 +7,7 @@ import chronos, tables, uri
 
 import ./acme/api, ../results, ../utils/opt
 
-export Future, LPResult, Opt
+export LPResult, Opt
 
 type AutotlsStorageKey* = object
   ## Identifies state belonging to one AutoTLS identity and ACME deployment.

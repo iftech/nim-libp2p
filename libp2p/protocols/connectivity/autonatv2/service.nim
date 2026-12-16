@@ -15,7 +15,7 @@ import
 
 export reachabilityobservers
 
-export AutonatV2Client, Duration, Switch
+export AutonatV2Client, Switch
 
 logScope:
   topics = "libp2p autonat"

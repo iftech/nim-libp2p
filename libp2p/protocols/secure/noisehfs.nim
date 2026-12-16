@@ -39,7 +39,7 @@ import secure, noisecommon
 
 export NoiseHandshakeError
 
-export Future, Opt, PeerId, PrivateKey, ProtoCodec, RawConn, Rng, SecureConn
+export Opt, PeerId, PrivateKey, ProtoCodec, RawConn, Rng, SecureConn
 
 logScope:
   topics = "libp2p noisehfs"

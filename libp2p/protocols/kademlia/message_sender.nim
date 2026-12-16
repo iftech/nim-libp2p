@@ -19,7 +19,7 @@ import ./kademlia_metrics
 
 export results
 
-export Duration, Future, MultiAddress, PeerId, ProtoCodec, Switch
+export MultiAddress, PeerId, ProtoCodec, Switch
 
 logScope:
   topics = "libp2p kademlia"

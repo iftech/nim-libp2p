@@ -7,8 +7,8 @@ import ../../peerid
 import ./[types, service_discovery_metrics]
 
 export
-  Advertisement, DiscoverySource, DiscoveryTracker, Moment, Opt, PeerId,
-  ProviderDiscovery, ServiceDiscovery, ServiceId
+  Advertisement, DiscoverySource, DiscoveryTracker, Opt, PeerId, ProviderDiscovery,
+  ServiceDiscovery, ServiceId
 
 logScope:
   topics = "libp2p service-discovery"

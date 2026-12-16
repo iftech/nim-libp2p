@@ -14,7 +14,7 @@ import
 
 export DcutrError
 
-export Duration, Future, MultiAddress, PeerId, Result, Switch
+export MultiAddress, PeerId, Result, Switch
 
 type DcutrClient* = ref object
   connectTimeout: Duration

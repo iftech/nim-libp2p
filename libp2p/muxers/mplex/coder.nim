@@ -6,7 +6,7 @@
 import pkg/[chronos, chronicles, stew/byteutils]
 import ../../stream/connection, ../../varint, ../../vbuffer, ../muxer
 
-export Future, RawConn
+export RawConn
 
 logScope:
   topics = "libp2p mplex"

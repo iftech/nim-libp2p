@@ -18,8 +18,6 @@ import
   ../upgrademngrs/upgrade,
   ../utils/future
 
-export ServerFlags
-
 logScope:
   topics = "libp2p tcp"
 

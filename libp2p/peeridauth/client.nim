@@ -8,7 +8,7 @@ import chronos, chronos/apps/http/httpclient, results, chronicles
 import ../local_peer_info, ../crypto/crypto, ../varint.nim
 import ../utils/rfc3339
 
-export Future, LocalPeerInfo, LPResult, Opt, PublicKey, Rng
+export LocalPeerInfo, LPResult, Opt, PublicKey, Rng
 
 logScope:
   topics = "libp2p peer-id-auth"

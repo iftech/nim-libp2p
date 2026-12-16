@@ -13,9 +13,7 @@ import ../../[address_manager, multiaddress, results]
 
 import ./socketoptions
 
-export
-  DatagramTransport, Duration, Future, LPResult, MultiAddress, NetworkInterface,
-  NetworkInterfaceProvider, TransportAddress
+export LPResult, MultiAddress, NetworkInterfaceProvider
 
 const
   MdnsPort* = 5353

@@ -7,8 +7,6 @@ import chronos, chronicles
 
 export chronicles
 
-export Duration
-
 logScope:
   topics = "libp2p heartbeat"
 

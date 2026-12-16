@@ -22,7 +22,7 @@ export
   keyspace, provider, ping, kademlia_metrics, netsize, probe_backoff, ip_diversity,
   store
 
-export CancelledError, ReachabilityHandler
+export ReachabilityHandler
 
 logScope:
   topics = "libp2p kademlia"

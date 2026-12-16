@@ -16,7 +16,7 @@ import ./memorymanager
 export connection
 export MemoryTransportError, MemoryTransportAcceptStopped
 
-export Future, Upgrade
+export Upgrade
 
 const MemoryAutoAddress* = "/memorytransport/*"
 

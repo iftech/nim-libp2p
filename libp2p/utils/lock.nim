@@ -3,8 +3,6 @@
 
 import chronos
 
-export AsyncLock
-
 template withLock*(a: AsyncLock, body: untyped) =
   ## Acquires the given lock, executes the statements in body and
   ## releases the lock after the statements finish executing.

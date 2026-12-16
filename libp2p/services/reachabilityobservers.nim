@@ -11,7 +11,7 @@ import ../utils/[collections, future]
 
 export types.NetworkReachability
 
-export Future, MultiAddress, Opt
+export MultiAddress, Opt
 
 type
   ReachabilityHandler* = proc(

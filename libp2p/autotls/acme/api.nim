@@ -14,7 +14,7 @@ import ../../transports/tls/certificate
 
 export results
 
-export Future, HttpClientFlags, RsaPrivateKey
+export RsaPrivateKey
 
 const
   ACMEAccountDoesNotExist* = "urn:ietf:params:acme:error:accountDoesNotExist"

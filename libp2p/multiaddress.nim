@@ -22,7 +22,7 @@ export results, vbuffer, errors, opt, shortlog, collections
 
 export
   FieldHeader, InputStream, MultiBase, MultiCodec, OutputStream, PeerId, ProtobufExt,
-  SerializationError, TransportAddress
+  SerializationError
 
 logScope:
   topics = "libp2p multiaddress"

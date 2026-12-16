@@ -10,8 +10,6 @@ import lpstream, ../multiaddress, ../peerinfo, ../errors, ../protocodec
 
 export lpstream, peerinfo, errors, results, protocodec
 
-export Duration
-
 logScope:
   topics = "libp2p connection"
 

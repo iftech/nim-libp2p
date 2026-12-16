@@ -7,7 +7,7 @@ import chronos
 import ../../../peerid, ../../../multiaddress, ../../../switch
 import ./client, ./types
 
-export AutonatV2Response, Future, MultiAddress, PeerId
+export AutonatV2Response, MultiAddress, PeerId
 
 type AutonatV2ClientMock* = ref object of AutonatV2Client
   response*: AutonatV2Response

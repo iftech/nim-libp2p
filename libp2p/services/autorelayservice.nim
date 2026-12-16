@@ -7,7 +7,7 @@ import chronos, chronicles, times, tables, sequtils
 import ../logging
 import ../switch, ../protocols/connectivity/relay/[client, utils]
 
-export AsyncEvent, Future, MultiAddress, RelayClient, Rng, Switch
+export MultiAddress, RelayClient, Rng, Switch
 
 logScope:
   topics = "libp2p auto-relay"

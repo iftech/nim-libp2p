@@ -14,8 +14,8 @@ import ../../peerid
 import ../../crypto/crypto
 
 export
-  Bucket, Duration, Key, Moment, Opt, PeerId, PeerRegistry, Rng, RoutingTable,
-  RoutingTableConfig, XorDHasher
+  Bucket, Key, Opt, PeerId, PeerRegistry, Rng, RoutingTable, RoutingTableConfig,
+  XorDHasher
 
 logScope:
   topics = "libp2p kademlia"

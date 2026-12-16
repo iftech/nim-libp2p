@@ -16,7 +16,7 @@ import
   ../../../stream/connection,
   ../../../signed_envelope
 
-export Future, LPResult, MultiAddress, PeerId, RawConn, RelayConnection, Stream
+export LPResult, MultiAddress, PeerId, RawConn, RelayConnection, Stream
 
 logScope:
   topics = "libp2p relay"

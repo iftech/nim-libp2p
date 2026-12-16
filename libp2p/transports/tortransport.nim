@@ -18,9 +18,7 @@ import
   ../multiaddress,
   ../upgrademngrs/upgrade
 
-export
-  Direction, Future, LPError, MultiAddress, Opt, PeerId, RawConn, Rng, ServerFlags,
-  Transport, TransportAddress, Upgrade
+export Direction, LPError, MultiAddress, Opt, PeerId, RawConn, Rng, Transport, Upgrade
 
 logScope:
   topics = "libp2p tor"

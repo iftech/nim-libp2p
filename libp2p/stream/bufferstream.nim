@@ -10,8 +10,6 @@ import ../utils/zeroqueue
 
 export connection
 
-export Duration, Future
-
 logScope:
   topics = "libp2p buffer-stream"
 

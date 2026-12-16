@@ -5,8 +5,6 @@
 
 import chronos
 
-export TransportAddress
-
 const
   WindowsDnsHeaders = """#include <winsock2.h>
 #include <iphlpapi.h>"""

@@ -11,7 +11,7 @@ import ../kademlia/types
 import
   ./[types, service_discovery_metrics, registrar, dial_backoff, routing_table_manager]
 
-export Future, KadMessage, LPResult, PeerId, ServiceDiscovery, Stream
+export KadMessage, LPResult, PeerId, ServiceDiscovery, Stream
 
 logScope:
   topics = "libp2p service-discovery"

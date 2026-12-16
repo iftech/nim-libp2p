@@ -24,8 +24,8 @@ import
 export multiaddress
 
 export
-  AlreadyExpectingConnectionError, CancelledError, ConnManager, DialFailedError,
-  Direction, Future, Muxer, Stream
+  AlreadyExpectingConnectionError, ConnManager, DialFailedError, Direction, Muxer,
+  Stream
 
 const DcutrCodec* = ProtoCodec("/libp2p/dcutr") ## Protocol id of DCUtR.
 

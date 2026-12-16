@@ -22,7 +22,7 @@ import protocols/connectivity/autonat/types
 
 export NetworkReachability, peeraddrpolicy, address_types
 
-export AddressFamily, Duration, InterfaceAddress, Opt, PeerId
+export Opt, PeerId
 
 logScope:
   topics = "libp2p address-manager"

@@ -8,8 +8,6 @@ import chronos/timer, results
 
 export results
 
-export Duration, Moment
-
 const Timeout* = 10.seconds # default timeout in ms
 
 type

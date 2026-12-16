@@ -5,7 +5,7 @@ import ./service, ./acme/client, ./broker
 import ../crypto/crypto, ../crypto/rsa, websock/websock
 from times import now
 
-export AutotlsCert, AutotlsConfig, Future, LPResult, Rng
+export AutotlsCert, AutotlsConfig, LPResult, Rng
 
 type MockAutotlsService* = ref object of AutotlsService
   mockedCert*: TLSCertificate

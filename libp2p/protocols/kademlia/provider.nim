@@ -17,7 +17,7 @@ import ../protocol
 import
   ./[key_value, protobuf, store, types, find, rpc, keyspace, netsize, kademlia_metrics]
 
-export Cid, Future, KadDHT, KadMessage, Key, LPResult, PeerId, Provider, Stream
+export Cid, KadDHT, KadMessage, Key, LPResult, PeerId, Provider, Stream
 
 logScope:
   topics = "libp2p kademlia"

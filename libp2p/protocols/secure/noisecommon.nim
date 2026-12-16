@@ -25,9 +25,7 @@ import ../../utils/[opt, shortlog, bytesview, protobuf, redact]
 
 import secure, ../../crypto/[crypto, chacha20poly1305, curve25519, hkdf]
 
-export
-  ChaChaPolyKey, Curve25519Key, Future, Opt, PeerId, PrivateKey, ProtoCodec, RawConn,
-  Rng
+export ChaChaPolyKey, Curve25519Key, Opt, PeerId, PrivateKey, ProtoCodec, RawConn, Rng
 
 when defined(libp2p_dump):
   import ../../utils/debug

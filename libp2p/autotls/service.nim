@@ -31,9 +31,7 @@ import
   ../utils/future,
   ../wire
 
-export
-  Duration, HttpClientFlags, NameResolver, Rng, Switch, TLSCertificate, TLSPrivateKey,
-  TransportAddress
+export NameResolver, Rng, Switch
 
 logScope:
   topics = "libp2p auto-tls"

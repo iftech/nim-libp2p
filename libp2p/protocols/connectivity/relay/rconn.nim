@@ -7,7 +7,7 @@ import chronos
 
 import ../../../stream/connection
 
-export Connection, Future, Stream
+export Connection, Stream
 
 type RelayConnection* = ref object of Connection
   stream*: Stream

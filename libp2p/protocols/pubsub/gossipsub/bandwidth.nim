@@ -4,8 +4,6 @@
 import chronos
 import std/atomics
 
-export Moment
-
 const DefaultAlpha = 0.3
 const InitialRate = 2_500_000 #bytes per second
 

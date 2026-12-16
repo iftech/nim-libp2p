@@ -11,7 +11,7 @@ import ./types
 import ../../peerid
 import ../../utils/opt
 
-export Duration, KadPeerRecord, Key, Membership, Moment, Opt, PeerId, PeerRegistry
+export KadPeerRecord, Key, Membership, Opt, PeerId, PeerRegistry
 
 {.push raises: [].}
 

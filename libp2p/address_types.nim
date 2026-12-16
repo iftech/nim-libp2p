@@ -6,7 +6,7 @@
 import chronos
 import ./multiaddress
 
-export Future, MultiAddress
+export MultiAddress
 
 type
   AddressResolution* = object
