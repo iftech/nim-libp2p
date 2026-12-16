@@ -91,6 +91,8 @@ runLint:
       settings:
         ignoredTypes =
           @["Duration", "MultiAddress", "IpAddress", "GroupId", "RateLimit"]
+
+    # `echo` used for logging.
     check patterns:
       severity = error
       settings:
