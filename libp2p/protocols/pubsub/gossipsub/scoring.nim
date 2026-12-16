@@ -386,15 +386,11 @@ proc rewardDelivered*(
     return
 
   g.withPeerStats(peer.peerId) do(stats: var PeerStats):
-    stats.topicInfos.withValue(topic, tstats):
-      if first:
-        tstats[].firstMessageDeliveries.addCapped(
-          1, topicParams.firstMessageDeliveriesCap
-        )
+    let tstats = addr(stats.topicInfos.mgetOrPut(topic))
+    if first:
+      tstats[].firstMessageDeliveries.addCapped(
+        1, topicParams.firstMessageDeliveriesCap
+      )
 
-      if tstats[].inMesh:
-        tstats[].meshMessageDeliveries.addCapped(
-          1, topicParams.meshMessageDeliveriesCap
-        )
-    do:
-      stats.topicInfos[topic] = TopicInfo(meshMessageDeliveries: 1)
+    if tstats[].inMesh:
+      tstats[].meshMessageDeliveries.addCapped(1, topicParams.meshMessageDeliveriesCap)
