@@ -22,6 +22,21 @@ proc ipBytes(ip: IpAddress): seq[uint8] {.raises: [].} =
   of IpAddressFamily.IPv6:
     @(ip.address_v6)
 
+func canonicalIp*(ip: IpAddress): IpAddress {.raises: [].} =
+  ## Maps an IPv4-mapped IPv6 address to its IPv4 address; other IPs are unchanged.
+  if ip.family != IpAddressFamily.IPv6:
+    return ip
+  for i in 0 .. 9:
+    if ip.address_v6[i] != 0'u8:
+      return ip
+  if ip.address_v6[10] != 0xff'u8 or ip.address_v6[11] != 0xff'u8:
+    return ip
+  IpAddress(
+    family: IpAddressFamily.IPv4,
+    address_v4:
+      [ip.address_v6[12], ip.address_v6[13], ip.address_v6[14], ip.address_v6[15]],
+  )
+
 proc treeRoot(ipTree: IpTree, ip: IpAddress): IpTreeNode =
   case ip.family
   of IpAddressFamily.IPv4: ipTree.root

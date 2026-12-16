@@ -67,19 +67,45 @@ proc advertiserIps*(
     disco: ServiceDiscovery, advertiser: PeerId, connectionIps: seq[IpAddress] = @[]
 ): seq[IpAddress] {.raises: [].} =
   ## Remote registrations use only IPs observed on the connection.
-  if connectionIps.len > 0:
-    return connectionIps
-  if advertiser != disco.switch.peerId:
-    return @[]
+  let rawIps =
+    if connectionIps.len > 0:
+      connectionIps
+    elif advertiser != disco.switch.peerId:
+      @[]
+    else:
+      var addrs = disco.switch.peerStore[AddressBook][advertiser]
+      if addrs.len == 0:
+        addrs = disco.switch.peerInfo.addrs
+      addrs.getIPs()
 
-  var addrs = disco.switch.peerStore[AddressBook][advertiser]
-  if addrs.len == 0:
-    addrs = disco.switch.peerInfo.addrs
-
-  addrs.getIPs()
+  rawIps.mapIt(it.canonicalIp()).deduplicate()
 
 # Near a full cache the formula reaches uint32.high s; the cap keeps bounds prunable.
 const MaxLowerBoundFactor* = 24
+
+# Advertisers with no IP share an IP bound per service, as master's total-wait bound did.
+func noAddressKey(serviceId: ServiceId): string =
+  "noaddr/" & serviceId.toBytes().toHex()
+
+type
+  IpWait* = object
+    key*: string
+    wait*: Duration
+
+  WaitingTime* = object
+    service*: Duration
+    ips*: seq[IpWait]
+
+func clampWait(ns, maxNs: float64): Duration =
+  round(ns.clamp(0.0, maxNs)).int64.nanoseconds
+
+func total*(w: WaitingTime): Duration {.raises: [].} =
+  ## Sum of the service component and the largest IP component.
+  var maxIp = ZeroDuration
+  for ip in w.ips:
+    if ip.wait > maxIp:
+      maxIp = ip.wait
+  w.service + maxIp
 
 proc waitingTime*(
     registrar: Registrar,
@@ -87,7 +113,7 @@ proc waitingTime*(
     serviceId: ServiceId,
     advertiserIps: seq[IpAddress],
     now: Moment,
-): Duration =
+): WaitingTime =
   let advertCacheCap = registrar.ads.capacity
   let c = registrar.ads.len.uint64
   let c_s = registrar.ads.serviceCacheAdsLen(serviceId)
@@ -100,26 +126,48 @@ proc waitingTime*(
       let base = max(MinOccupancyBase, 1.0 - ratio)
       1.0 / pow(base, min(discoConfig.occupancyExp, MaxP_occ))
 
+  let expiryNs = discoConfig.advertExpiry.seconds.float64 * Second.nanoseconds.float64
+  let maxNs = (MaxLowerBoundFactor * discoConfig.advertExpiry).nanoseconds.float64
   let serviceSim: float64 = c_s.float64 / advertCacheCap.float64
-  let ipSim = registrar.ads.ipTree.ipsMaxScore(advertiserIps)
+  let serviceBase =
+    clampWait(expiryNs * occupancy * (serviceSim + discoConfig.safetyParam), maxNs)
 
-  let waitNs: float64 =
-    discoConfig.advertExpiry.seconds.float64 * Second.nanoseconds.float64 * occupancy *
-    (serviceSim + discoConfig.ipSimCoefficient * ipSim + discoConfig.safetyParam)
-
-  let maxWaitNs = (MaxLowerBoundFactor * discoConfig.advertExpiry).nanoseconds.float64
-  var waitDuration = round(waitNs.clamp(0.0, maxWaitNs)).int64.nanoseconds
-
+  var serviceWait = serviceBase
   if serviceId in registrar.timestampService:
     let
       prevTimestamp = registrar.timestampService.getOrDefault(serviceId, now)
       prevBound = registrar.boundService.getOrDefault(serviceId, now)
       elapsedDuration = now - prevTimestamp
       prevWaitDuration = prevBound - prevTimestamp
-    if waitDuration < prevWaitDuration - elapsedDuration:
-      waitDuration = prevWaitDuration - elapsedDuration
+    let remaining = prevWaitDuration - elapsedDuration
+    if serviceWait < remaining:
+      serviceWait = remaining
+
+  var w = WaitingTime(service: serviceWait)
+  if advertiserIps.len == 0:
+    let ipBase =
+      clampWait(expiryNs * occupancy * discoConfig.ipSimCoefficient * 1.0, maxNs)
+    var ipWait = ipBase
+    let ipKey = noAddressKey(serviceId)
+    if ipKey in registrar.timestampIp:
+      let
+        prevTimestamp = registrar.timestampIp.getOrDefault(ipKey, now)
+        prevBound = registrar.boundIp.getOrDefault(ipKey, now)
+        elapsedDuration = now - prevTimestamp
+        prevWaitDuration = prevBound - prevTimestamp
+      let remaining = prevWaitDuration - elapsedDuration
+      if ipWait < remaining:
+        ipWait = remaining
+    w.ips.add(IpWait(key: ipKey, wait: ipWait))
+    return w
 
   for ip in advertiserIps:
+    let ipBase = clampWait(
+      expiryNs * occupancy * discoConfig.ipSimCoefficient *
+        registrar.ads.ipTree.ipScore(ip),
+      maxNs,
+    )
+    var ipWait = ipBase
     let ipKey = $ip
     if ipKey in registrar.timestampIp:
       let
@@ -127,37 +175,31 @@ proc waitingTime*(
         prevBound = registrar.boundIp.getOrDefault(ipKey, now)
         elapsedDuration = now - prevTimestamp
         prevWaitDuration = prevBound - prevTimestamp
-      if waitDuration < prevWaitDuration - elapsedDuration:
-        waitDuration = prevWaitDuration - elapsedDuration
-
-  return waitDuration
+      let remaining = prevWaitDuration - elapsedDuration
+      if ipWait < remaining:
+        ipWait = remaining
+    w.ips.add(IpWait(key: ipKey, wait: ipWait))
+  w
 
 proc updateLowerBounds*(
-    registrar: Registrar,
-    serviceId: ServiceId,
-    advertiserIps: seq[IpAddress],
-    waitDuration: Duration,
-    now: Moment,
+    registrar: Registrar, serviceId: ServiceId, w: WaitingTime, now: Moment
 ) =
   let prevTimestamp = registrar.timestampService.getOrDefault(serviceId, now)
   let prevBoundTimestamp = registrar.boundService.getOrDefault(serviceId, now)
   let prevWait = prevBoundTimestamp - prevTimestamp
   let elapsedDuration = now - prevTimestamp
-
-  if waitDuration >= prevWait - elapsedDuration:
-    registrar.boundService[serviceId] = now + waitDuration
+  if w.service >= prevWait - elapsedDuration:
+    registrar.boundService[serviceId] = now + w.service
     registrar.timestampService[serviceId] = now
 
-  for ip in advertiserIps:
-    let ipKey = $ip
-    let prevTimestamp = registrar.timestampIp.getOrDefault(ipKey, now)
-    let prevBoundTimestamp = registrar.boundIp.getOrDefault(ipKey, now)
+  for ipWait in w.ips:
+    let prevTimestamp = registrar.timestampIp.getOrDefault(ipWait.key, now)
+    let prevBoundTimestamp = registrar.boundIp.getOrDefault(ipWait.key, now)
     let prevWait = prevBoundTimestamp - prevTimestamp
     let elapsedDuration = now - prevTimestamp
-
-    if waitDuration >= prevWait - elapsedDuration:
-      registrar.boundIp[ipKey] = now + waitDuration
-      registrar.timestampIp[ipKey] = now
+    if ipWait.wait >= prevWait - elapsedDuration:
+      registrar.boundIp[ipWait.key] = now + ipWait.wait
+      registrar.timestampIp[ipWait.key] = now
 
 const OversizedAdvertisementCause* = "oversized"
 
@@ -356,7 +398,7 @@ proc registration*(
 
   let ips = disco.advertiserIps(peerId, connectionIps)
   let fullWait = disco.registrar.waitingTime(disco.discoConfig, serviceId, ips, now)
-  var tWait = fullWait
+  var tWait = fullWait.total
 
   disco.updateWaitAfterRetry(ticketOpt, unixNow, tWait)
 
@@ -374,7 +416,7 @@ proc registration*(
   # the wire carries whole seconds; rounding down would open the window before the wait ends
   tWait = min(disco.discoConfig.advertExpiry, tWait).ceilSeconds().seconds
 
-  disco.registrar.updateLowerBounds(serviceId, ips, fullWait, now)
+  disco.registrar.updateLowerBounds(serviceId, fullWait, now)
 
   var ticket = Ticket(
     advertisement: regMsg.advertisement,

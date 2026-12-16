@@ -38,6 +38,19 @@ suite "IpTree":
     check tree.root6.right.isNil
     check tree.ipsLen == 0
 
+  test "canonicalIp maps IPv4-mapped IPv6 to IPv4":
+    check canonicalIp(parseIpAddress("::ffff:10.0.0.1")) == ip4(10, 0, 0, 1)
+    check canonicalIp(parseIpAddress("::ffff:192.168.1.1")) == ip4(192, 168, 1, 1)
+
+  test "canonicalIp leaves IPv4 and non-mapped IPv6 unchanged":
+    let v4 = ip4(10, 0, 0, 1)
+    let v6 = ip6(0x20, 0x01, 1)
+    let compatible = parseIpAddress("::10.0.0.1")
+    check:
+      canonicalIp(v4) == v4
+      canonicalIp(v6) == v6
+      canonicalIp(compatible) == compatible
+
   test "insertIps / removeIps / ipsMaxScore / ipsLen":
     let tree = IpTree.new()
     let ips = @[ip4(192, 168, 1, 1), ip4(192, 168, 1, 2), ip6(0x20, 0x01, 1)]
