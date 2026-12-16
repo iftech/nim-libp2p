@@ -35,23 +35,6 @@ proc push*(q: var ZeroQueue, b: sink seq[byte]) =
     q.queuedBytes += b.len.int64
     q.chunks.addLast(newChunk(b))
 
-proc pushCoalesced*(q: var ZeroQueue, b: sink seq[byte]) =
-  ## Append pushes of up to 1 KiB to the tail when it can stay within 64 KiB.
-  const
-    SmallPushLen = 1024
-    MaxJoinedLen = 64 * 1024
-
-  if b.len in 1 .. SmallPushLen and q.chunks.len > 0:
-    let
-      last = q.chunks.peekLast()
-      offset = last.data.len
-    if offset + b.len <= MaxJoinedLen:
-      last.data.setLen(offset + b.len)
-      copyMem(last.data[offset].addr, b[0].addr, b.len)
-      q.queuedBytes += b.len.int64
-      return
-  q.push(move(b))
-
 func nextReadLen(q: ZeroQueue, count: int): int =
   min(q.chunks.peekFirst().len(), count)
 

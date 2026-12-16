@@ -329,7 +329,7 @@ proc gotDataFromRemote(
     channel: YamuxChannel, b: sink seq[byte]
 ) {.async: (raises: [CancelledError, LPStreamError]).} =
   channel.recvWindow -= b.len
-  channel.recvQueue.pushCoalesced(move(b))
+  channel.recvQueue.push(move(b))
   channel.receivedData.fire()
   when defined(libp2p_yamux_metrics):
     libp2p_yamux_recv_queue.observe(channel.recvQueue.len.int64)

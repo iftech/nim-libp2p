@@ -151,40 +151,6 @@ suite "ZeroQueue":
     check q.popChunkSeq(bufLen) == @[5'u8]
     check q.isEmpty()
 
-  test "small pushes join the last chunk, large ones start a new one":
-    var q: ZeroQueue
-    let large = newSeq[byte](4096)
-    q.pushCoalesced(@[1'u8])
-    q.pushCoalesced(@[2'u8])
-    q.pushCoalesced(large)
-    q.pushCoalesced(@[7'u8])
-    check q.len() == large.len + 3
-    check q.popChunkSeq(high(int)) == @[1'u8, 2]
-    check q.popChunkSeq(high(int)) == large & @[7'u8]
-    check q.isEmpty()
-
-  test "a full chunk stops taking small pushes":
-    const
-      joinLimit = 64 * 1024
-      pushLen = 1024
-    var q: ZeroQueue
-    for i in 0 ..< joinLimit div pushLen + 1:
-      q.pushCoalesced(newSeq[byte](pushLen))
-    check q.len() == joinLimit + pushLen
-    check q.popChunkSeq(high(int)).len == joinLimit
-    check q.popChunkSeq(high(int)).len == pushLen
-    check q.isEmpty()
-
-  test "coalescing preserves a partially consumed chunk's unread bytes":
-    var q: ZeroQueue
-    q.pushCoalesced(@[1'u8, 2, 3])
-    check q.popChunkSeq(1) == @[1'u8]
-    q.pushCoalesced(@[])
-    q.pushCoalesced(@[4'u8, 5])
-    check q.len() == 4
-    check q.popChunkSeq(high(int)) == @[2'u8, 3, 4, 5]
-    check q.isEmpty()
-
   test "consumeTo with negative nbytes reads nothing":
     var q: ZeroQueue
     q.push(@[1'u8, 2])
