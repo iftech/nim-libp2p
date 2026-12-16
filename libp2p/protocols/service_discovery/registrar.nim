@@ -97,9 +97,8 @@ proc waitingTime*(
       100.0
     else:
       let ratio = c.float64 / advertCacheCap.float64
-      let base = max(1e-9, 1.0 - ratio)
-      let exp = min(discoConfig.occupancyExp, 10.0)
-      1.0 / pow(base, exp)
+      let base = max(MinOccupancyBase, 1.0 - ratio)
+      1.0 / pow(base, min(discoConfig.occupancyExp, MaxP_occ))
 
   let serviceSim: float64 = c_s.float64 / advertCacheCap.float64
   let ipSim = registrar.ads.ipTree.ipsMaxScore(advertiserIps)
