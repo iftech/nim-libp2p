@@ -310,9 +310,9 @@ proc save*[E](
       rdv.dropExpiredIfDue()
     if not rdv.namespaces.hasKey(nsSalted) and
         rdv.namespaces.len >= rdv.config.namespaceLimit():
-      return err(LPResultError.init("Namespace limit reached"))
+      return err("Namespace limit reached")
     if rdv.registered.len >= rdv.config.registrationLimit():
-      return err(LPResultError.init("Registration limit reached"))
+      return err("Registration limit reached")
 
   let reg = RegisteredData(
     peerId: peerId,
@@ -323,13 +323,10 @@ proc save*[E](
   rdv.store(rdv.namespaces.mgetOrPut(nsSalted, @[]), reg, update)
   ok()
 
-proc traceRegister(peerId: PeerId, namespace: string) =
-  trace "Register received", peerId, namespace
-
 proc register*[E](
     rdv: GenericRendezVous[E], stream: Stream, r: Register, peerRecord: E
 ): Future[void] {.async: (raises: [CancelledError, LPStreamError], raw: true).} =
-  traceRegister(stream.peerId, r.ns)
+  trace "Register received", peerId = stream.peerId, namespace = r.ns
   libp2p_rendezvous_register.inc()
   if r.ns.len < MinimumNamespaceLen or r.ns.len > MaximumNamespaceLen:
     return stream.sendRegisterResponseError(InvalidNamespace)
@@ -350,11 +347,8 @@ proc register*[E](
   libp2p_rendezvous_namespaces.set(int64(rdv.namespaces.len))
   stream.sendRegisterResponse(ttl)
 
-proc traceUnregister(peerId: PeerId, namespace: string) =
-  trace "Unregister received", peerId, namespace
-
 proc unregister*[E](rdv: GenericRendezVous[E], stream: Stream, u: Unregister) =
-  traceUnregister(stream.peerId, u.ns)
+  trace "Unregister received", peerId = stream.peerId, namespace = u.ns
   let nsSalted = u.ns & rdv.salt
   for index in rdv.namespaces.getOrDefault(nsSalted):
     if rdv.registered[index].peerId == stream.peerId:
@@ -373,13 +367,10 @@ iterator discoverIds[E](
     for entry in rdv.registered.entriesFrom(first):
       yield entry.id
 
-proc traceDiscover(peerId: PeerId, namespace: Opt[string]) =
-  trace "Discover received", peerId, namespace
-
 proc discover*[E](
     rdv: GenericRendezVous[E], stream: Stream, d: Discover
 ) {.async: (raises: [CancelledError, LPStreamError]).} =
-  traceDiscover(stream.peerId, d.ns)
+  trace "Discover received", peerId = stream.peerId, namespace = d.ns
   libp2p_rendezvous_discover.inc()
   if d.ns.isSome() and d.ns.get().len > MaximumNamespaceLen:
     await stream.sendDiscoverResponseError(InvalidNamespace)
@@ -482,12 +473,6 @@ proc advertisePeer[E](
     return false
   response.status == ResponseStatus.Ok
 
-proc logSigningFailure(error: CryptoError) =
-  info "Can't create the signed peer record", err = error
-
-proc logAdvertised(namespace: string, peersCount, registeredCount: int) =
-  debug "Advertise completed", namespace, peersCount, registeredCount
-
 proc advertise*[E](
     rdv: GenericRendezVous[E],
     ns: string,
@@ -498,7 +483,7 @@ proc advertise*[E](
   let signedPeerRecord = SignedPayload[E].init(
     rdv.switch.localPeerInfo.privateKey, customPeerRecord
   ).valueOr:
-    logSigningFailure(error)
+    info "Can't create the signed peer record", err = error
     return
 
   let pBuff = signedPeerRecord.encode()
@@ -526,7 +511,7 @@ proc advertise*[E](
   await allFutures(futs.mapIt(it.withTimeout(5.seconds)))
 
   let registeredCount = futs.countIt(it.completed() and it.value())
-  logAdvertised(ns, peers.len, registeredCount)
+  debug "Advertise completed", namespace = ns, peersCount = peers.len, registeredCount
 
 method advertise*(
     rdv: RendezVous, ns: string, ttl: Opt[Duration] = Opt.none(Duration)
@@ -579,7 +564,7 @@ proc requestPeer[E](
   if msgRcv.msgType != MessageType.DiscoverResponse:
     return err($msgRcv.msgType, "Unexpected discover response")
   let resp = msgRcv.discoverResponse.valueOr:
-    return err(LPResultError.init("Discover response is empty"))
+    return err("Discover response is empty")
   if resp.status != ResponseStatus.Ok:
     let text = resp.text.get("")
     return err(fmt"{resp.status} {text}", "Cannot discover")
@@ -588,12 +573,6 @@ proc requestPeer[E](
       rdv.cookiesSaved.mgetOrPut(peer, initTable[string, seq[byte]]())[ns.get()] =
         cookie
   return ok(resp.registrations)
-
-proc traceRequestFailure(peer: PeerId, namespace: Opt[string], error: LPResultError) =
-  trace "Failed to request peer", peer, namespace, err = error
-
-proc traceSaveFailure(namespace: Opt[string], error: LPResultError) =
-  trace "Cannot save registration", namespace, description = error
 
 proc request*[E](
     rdv: GenericRendezVous[E], ns: Opt[string], lt: Opt[int], peersOpt: Opt[seq[PeerId]]
@@ -613,7 +592,7 @@ proc request*[E](
     if rdv.codec notin rdv.switch.peerStore[ProtoBook][peer]:
       continue
     let registrations = (await rdv.requestPeer(limit, ns, peer)).valueOr:
-      traceRequestFailure(peer, ns, error)
+      trace "Failed to request peer", peer, namespace = ns, err = error
       continue
     for r in registrations:
       if limit == 0:
@@ -636,7 +615,7 @@ proc request*[E](
     if ns.isSome():
       for (_, r) in s.values():
         rdv.save(ns.get(), peer, r, false).isOkOr:
-          traceSaveFailure(ns, error)
+          trace "Cannot save registration", namespace = ns, description = error
   return toSeq(s.values()).mapIt(it[0])
 
 proc unsubscribeLocally*[E](rdv: GenericRendezVous[E], ns: string) =
@@ -645,29 +624,6 @@ proc unsubscribeLocally*[E](rdv: GenericRendezVous[E], ns: string) =
     if rdv.registered[index].peerId == rdv.switch.peerInfo.peerId:
       rdv.registered[index].expiration = rdv.expiredDT
       rdv.noteExpiry(rdv.expiredDT)
-
-proc sendUnregister(
-    switch: Switch, peerId: PeerId, msg: seq[byte]
-): Future[LPResult[void]] {.async: (raises: [CancelledError]).} =
-  let stream =
-    try:
-      await switch.dial(peerId, RendezVousCodec)
-    except DialFailedError as e:
-      return err(e, "Failed to dial")
-  defer:
-    await stream.close()
-
-  try:
-    await stream.writeLp(msg)
-  except LPStreamError as e:
-    return err(e, "Failed to write")
-  ok()
-
-proc unsubscribePeer(
-    switch: Switch, peerId: PeerId, msg: seq[byte]
-) {.async: (raises: [CancelledError]).} =
-  (await sendUnregister(switch, peerId, msg)).isOkOr:
-    trace "Failed to send unsubscribe message to peer", peerId, err = error
 
 proc unsubscribe*[E](
     rdv: GenericRendezVous[E], ns: string, peerIds: seq[PeerId]
@@ -678,9 +634,30 @@ proc unsubscribe*[E](
     Message(msgType: MessageType.Unregister, unregister: Opt.some(Unregister(ns: ns)))
   )
 
+  proc sendUnregister(
+      peerId: PeerId
+  ): Future[LPResult[void]] {.async: (raises: [CancelledError]).} =
+    let stream =
+      try:
+        await rdv.switch.dial(peerId, RendezVousCodec)
+      except DialFailedError as e:
+        return err(e, "Failed to dial")
+    defer:
+      await stream.close()
+
+    try:
+      await stream.writeLp(msg)
+    except LPStreamError as e:
+      return err(e, "Failed to write")
+    ok()
+
+  proc unsubscribePeer(peerId: PeerId) {.async: (raises: [CancelledError]).} =
+    (await sendUnregister(peerId)).isOkOr:
+      trace "Failed to send unsubscribe message to peer", peerId, err = error
+
   let futs = collect(newSeq()):
     for peer in peerIds:
-      unsubscribePeer(rdv.switch, peer, msg)
+      unsubscribePeer(peer)
 
   await allFutures(futs)
 
@@ -691,20 +668,15 @@ proc unsubscribe*[E](
 
   await rdv.unsubscribe(ns, rdv.peers)
 
-proc updatePeers[E](
-    rdv: GenericRendezVous[E], peerId: PeerId, event: PeerEvent
-) {.async: (raises: [CancelledError]).} =
-  if event.kind == PeerEventKind.Joined:
-    rdv.peers.add(peerId)
-  elif event.kind == PeerEventKind.Left:
-    rdv.peers.keepItIf(it != peerId)
-
 proc setup*[E](rdv: GenericRendezVous[E], switch: Switch) =
   rdv.switch = switch
   proc handlePeer(
       peerId: PeerId, event: PeerEvent
-  ): Future[void].Raising([CancelledError]) =
-    rdv.updatePeers(peerId, event)
+  ) {.async: (raises: [CancelledError]).} =
+    if event.kind == PeerEventKind.Joined:
+      rdv.peers.add(peerId)
+    elif event.kind == PeerEventKind.Left:
+      rdv.peers.keepItIf(it != peerId)
 
   rdv.switch.addPeerEventHandler(handlePeer, Joined)
   rdv.switch.addPeerEventHandler(handlePeer, Left)
@@ -779,32 +751,23 @@ proc deletesRegister*[E](
   heartbeat "Register timeout", interval:
     rdv.dropExpired()
 
-proc logRendezVousStart(alreadyStarted: bool) =
-  if alreadyStarted:
-    warn "Starting rendezvous twice"
-  else:
-    info "Rendezvous service started"
-
-proc warnRendezVousInactive() =
-  warn "Stopping rendezvous without starting it"
-
 method start*[E](
     rdv: GenericRendezVous[E]
 ): Future[void] {.async: (raises: [CancelledError], raw: true).} =
   let fut = newFutureCompleted[void]()
   if not rdv.registerDeletionLoop.isNil:
-    logRendezVousStart(alreadyStarted = true)
+    warn "Starting rendezvous twice"
     return fut
   rdv.registerDeletionLoop = rdv.deletesRegister()
   rdv.started = true
-  logRendezVousStart(alreadyStarted = false)
+  info "Rendezvous service started"
   fut
 
 method stop*[E](
     rdv: GenericRendezVous[E]
 ): Future[void] {.async: (raises: [], raw: true).} =
   if rdv.registerDeletionLoop.isNil:
-    warnRendezVousInactive()
+    warn "Stopping rendezvous without starting it"
     return newFutureCompleted[void]()
 
   rdv.started = false

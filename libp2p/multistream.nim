@@ -431,9 +431,11 @@ proc addHandler*[E](
     matcher: Matcher = nil,
 ) =
   ## helper to allow registering pure handlers
-  let proto = LPProtocol(codecs: @[codec])
-  protocol.`handler=`(proto, handler)
-  m.addHandler(proto, matcher)
+  let protocol = new LPProtocol
+  protocol.codec = codec
+  protocol.handler = handler
+
+  m.addHandler(protocol, matcher)
 
 proc start*(m: MultistreamSelect) {.async: (raises: [CancelledError]).} =
   let futs = m.handlers.mapIt(it.protocol.start())

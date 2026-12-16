@@ -59,7 +59,7 @@ type
     requestSignal, responseSignal: ThreadSignalPtr
     work: WorkProc[T]
 
-  JobFuture[T] = InternalRaisesFuture[LPResult[T], (CancelledError,)]
+  JobFuture[T] = Future[LPResult[T]].Raising([CancelledError])
 
   SpawnProc[S] = proc(
     worker: var Thread[S], entry: proc(shared: S) {.thread, nimcall.}, shared: S
@@ -190,22 +190,10 @@ proc drainCompleted[T](p: BlockingPool[T]) =
     shared[].completedHead = nil
   p.finishRequests(head)
 
-template awaitPoolFuture(future: typed): untyped =
-  # Bind error propagation here so generic callers do not need to import Chronos.
-  let pending = future
-  discard awaitne(pending)
-  type PendingFuture = typeof(pending)
-  chronos.internalRaiseIfError(pending, PendingFuture.E, pending)
-  when PendingFuture.T isnot void:
-    chronos.value(pending)
-
-proc nonCancellable(future: Future[void].Raising([])): Future[void].Raising([]) =
-  noCancel(future)
-
 proc dispatchLoop[T](p: BlockingPool[T]) {.async: (raises: []).} =
   while not p.stopped:
     try:
-      awaitPoolFuture(p.shared[].responseSignal.wait())
+      await p.shared[].responseSignal.wait()
     except AsyncError, CancelledError:
       continue
     p.drainCompleted()
@@ -280,7 +268,7 @@ proc submit*[T](
   proc cancellation(udata: pointer) {.gcsafe, raises: [].} =
     job.settle(JobState.Discarded)
 
-  chronos.`cancelCallback=`(fut, cancellation)
+  fut.cancelCallback = cancellation
   p.pending[job] = fut
 
   withLock shared[].lock:
@@ -291,7 +279,7 @@ proc submit*[T](
     shared[].queueTail = job
   discard shared[].requestSignal.fireSync()
 
-  return awaitPoolFuture(fut)
+  return await fut
 
 proc start*[T](p: BlockingPool[T]) =
   ## Reopen a stopped pool. Workers spawn on the next `submit`.
@@ -313,13 +301,13 @@ proc stopWorkers[T](p: BlockingPool[T]) {.async: (raises: []).} =
   # Stop the dispatcher before using its signal to await worker exits.
   if not p.dispatcherFut.isNil:
     discard shared[].responseSignal.fireSync()
-    awaitPoolFuture(nonCancellable(p.dispatcherFut))
+    await noCancel p.dispatcherFut
     p.dispatcherFut = nil
 
   # Each worker fires responseSignal after the decrement, so the wait yields.
   while shared[].workersRunning.load() > 0:
     try:
-      awaitPoolFuture(shared[].responseSignal.wait())
+      await shared[].responseSignal.wait()
     except AsyncError, CancelledError:
       continue
     p.drainCompleted()
@@ -338,4 +326,4 @@ proc stop*[T](p: BlockingPool[T]) {.async: (raises: []).} =
   ## Wait for in-flight jobs, discard queued jobs, and release workers.
   if p.stopFut.isNil:
     p.stopFut = p.stopWorkers()
-  awaitPoolFuture(nonCancellable(p.stopFut))
+  await noCancel p.stopFut

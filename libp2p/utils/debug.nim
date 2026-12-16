@@ -66,9 +66,7 @@ proc getTimedate(value: uint64): string =
   let time = initTime(int64(value div 1_000_000_000), value mod 1_000_000_000)
   time.format("yyyy-MM-dd HH:mm:ss'.'fffzzz")
 
-proc dumpMessage*(
-    conn: SecureConn, direction: FlowDirection, data: openArray[byte]
-) {.raises: [].} =
+proc dumpMessage*(conn: SecureConn, direction: FlowDirection, data: openArray[byte]) =
   ## Store unencrypted message ``data`` to dump file, all the metadata will be
   ## extracted from ``conn`` instance.
   let pbMsg = ProtoMessage(
@@ -106,13 +104,10 @@ proc dumpMessage*(
   var handle: File
   try:
     if open(handle, pathName, fmAppend):
-      try:
-        if bytes.len > 0:
-          discard writeBuffer(handle, addr bytes[0], bytes.len)
-      finally:
-        close(handle)
-  except IOError:
-    discard
+      if bytes.len > 0:
+        discard writeBuffer(handle, addr bytes[0], bytes.len)
+  finally:
+    close(handle)
 
 proc decodeDumpMessage*(data: openArray[byte]): Opt[ProtoMessage] =
   ## Decode protobuf's message ProtoMessage from array of bytes ``data``.
