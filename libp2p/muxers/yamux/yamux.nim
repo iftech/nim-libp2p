@@ -668,6 +668,8 @@ method handle*(m: Yamux) {.async: (raises: []).} =
           else:
             m.forgetFlushed(header.streamId)
 
+            if header.streamId == 0:
+              raise newException(YamuxError, "Peer opened a stream on stream id 0")
             if header.streamId mod 2 == m.currentId mod 2:
               trace "Peer used our reserved stream id, skipping",
                 id = header.streamId,
@@ -724,7 +726,7 @@ method handle*(m: Yamux) {.async: (raises: []).} =
           if not channel.isSending:
             channel.sendLoopFut = channel.sendLoop()
         else:
-          if header.length.int > channel.recvWindow.int:
+          if header.length.int64 > channel.recvWindow.int64:
             # check before allocating the buffer
             raise newException(YamuxError, "Peer exhausted the recvWindow")
 

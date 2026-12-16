@@ -669,6 +669,17 @@ suite "Yamux":
           header.length == GoAwayStatus.ProtocolError.uint32
           not yamuxb.channels.hasKey(badHeader.streamId)
 
+    asyncTest "Reject Syn on stream id 0 against the dialer":
+      mSetup(startHandlerb = false)
+
+      await connb.write(YamuxHeader.data(streamId = 0'u32, length = 0, {Syn}))
+
+      let header = await connb.readHeader()
+      check:
+        header.msgType == GoAway
+        header.length == GoAwayStatus.ProtocolError.uint32
+        not yamuxa.channels.hasKey(0'u32)
+
     asyncTest "Cleanup caps retained flushed budgets and evicts oldest ids":
       mSetup(startHandlera = false, startHandlerb = false)
       yamuxb.maxChannCount = 2

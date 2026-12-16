@@ -1074,8 +1074,8 @@ suite "Service Discovery Registrar - request handlers":
     let maddr = makeMultiAddress("10.0.0.1")
     let adBytes =
       makeAdvertisement(serviceName, advertiserKey, addrs = @[maddr]).encode().get()
-    # Peerstore IP so scoring is not max-penalized for a missing address set.
-    disco.switch.peerStore[AddressBook][advertiserId] = @[maddr]
+    # A connection IP so scoring is not max-penalized for a missing address set.
+    let connectionIps = @[parseIpAddress("10.0.0.1")]
 
     let pastNow = getTime().toUnix() - 5
     var ticket = Ticket(
@@ -1099,7 +1099,7 @@ suite "Service Discovery Registrar - request handlers":
       ),
     )
 
-    let reply = disco.registration(advertiserId, inMsg).register.get()
+    let reply = disco.registration(advertiserId, inMsg, connectionIps).register.get()
 
     check:
       reply.status == kadprotobuf.RegistrationStatus.Confirmed
@@ -1128,7 +1128,9 @@ suite "Service Discovery Registrar - request handlers":
       ),
     )
 
-    let reply = disco.registration(senderId, inMsg).register.get()
+    let reply = disco
+      .registration(senderId, inMsg, @[parseIpAddress("198.51.100.7")]).register
+      .get()
 
     check reply.status == kadprotobuf.RegistrationStatus.Confirmed
     check not disco.hasPeerInMainTable(senderId)
@@ -2109,11 +2111,17 @@ suite "Service Discovery Registrar - connection IPs":
     let connectionIps = @[parseIpAddress("198.51.100.7")]
     check disco.advertiserIps(peerId, connectionIps) == connectionIps
 
-  test "advertiserIps falls back to peerstore when connectionIps empty":
+  test "advertiserIps ignores the peerstore for a remote peer without connectionIps":
     let disco = setupServiceDiscoveryNode()
     let peerId = PeerId.random()
     disco.switch.peerStore[AddressBook][peerId] = @[makeMultiAddress("10.0.0.1")]
-    check disco.advertiserIps(peerId) == @[parseIpAddress("10.0.0.1")]
+    check disco.advertiserIps(peerId).len == 0
+
+  test "advertiserIps falls back to peerstore for local registration":
+    let disco = setupServiceDiscoveryNode()
+    let selfId = disco.switch.peerInfo.peerId
+    disco.switch.peerStore[AddressBook][selfId] = @[makeMultiAddress("10.0.0.1")]
+    check disco.advertiserIps(selfId) == @[parseIpAddress("10.0.0.1")]
 
   test "advertiserIps falls back to self listen addrs for local registration":
     let disco = setupServiceDiscoveryNode()
