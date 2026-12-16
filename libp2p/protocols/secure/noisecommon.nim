@@ -287,6 +287,9 @@ proc receiveHSMessage*(
 ): Future[seq[byte]] {.async: (raises: [CancelledError, LPStreamError], raw: true).} =
   readFrame(sconn)
 
+proc traceHandshakeSend(sconn: RawConn, messageSize: int) =
+  trace "Noise handshake frame sending", sconn, messageSize
+
 template sendHSMessage*(sconn: RawConn, parts: varargs[seq[byte]]): untyped =
   # sends message (message frame) using multiple seq[byte] that 
   # concatenated represent entire mesage.
@@ -295,7 +298,7 @@ template sendHSMessage*(sconn: RawConn, parts: varargs[seq[byte]]): untyped =
   for p in parts:
     msgSize += p.len
 
-  trace "Noise handshake frame sending", sconn, messageSize = msgSize
+  traceHandshakeSend(sconn, msgSize)
   doAssert msgSize <= uint16.high.int
 
   await sconn.write(@(msgSize.uint16.toBytesBE))

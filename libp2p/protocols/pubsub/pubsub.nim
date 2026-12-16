@@ -487,12 +487,15 @@ proc disconnectPeer*(
 ) {.async: (raises: [CancelledError]).} =
   await p.switch.disconnect(peer.peerId)
 
+proc logOverBudget(peer: PubSubPeer, overhead: int, willDisconnect: bool) =
+  debug "Peer sent application data above the rate limit",
+    peer, overhead, willDisconnect
+
 template punishOverBudget*(
     p: PubSub, punished: PubSubPeer, invalidBytesSent: int, disconnectAboveLimit: bool
 ) =
   # a template, so that only the disconnect path allocates a future
-  debug "Peer sent application data above the rate limit",
-    peer = punished, overhead = invalidBytesSent, willDisconnect = disconnectAboveLimit
+  logOverBudget(punished, invalidBytesSent, disconnectAboveLimit)
   if disconnectAboveLimit:
     await p.disconnectPeer(punished)
     raise newException(

@@ -26,6 +26,14 @@ func toException*(e: LPResultError): ref LPError =
 func `==`*[E: enum](e: ref LPError, failure: E): bool =
   e.msg == $failure
 
+proc traceFutureFailure(exc: ref CatchableError, withStack: bool) =
+  logScope:
+    topics = "libp2p futures"
+  if withStack:
+    trace "Future failed", err = exc.msg, errType = exc.name, stack = getStackTrace()
+  else:
+    trace "Future failed", err = exc.msg, errType = exc.name
+
 # TODO: could not figure how to make it with a simple template
 # sadly nim needs more love for hygienic templates
 # so here goes the macro, its based on the proc/template version
@@ -37,24 +45,16 @@ macro checkFutures*[F](futs: seq[F], exclude: untyped = []): untyped =
   of 0:
     quote:
       for res in `futs`:
-        logScope:
-          topics = "libp2p futures"
         if res.failed:
-          let exc = res.error
-          # We still don't abort but warn
-          trace "Future failed",
-            err = exc.msg, errType = exc.name, stack = getStackTrace()
+          traceFutureFailure(res.error, withStack = true)
   else:
     quote:
       for res in `futs`:
-        logScope:
-          topics = "libp2p futures"
         block check:
           if res.failed:
             let exc = res.error
             for i in 0 ..< `nexclude`:
               if exc of `exclude`[i]:
-                trace "Future failed", err = exc.msg, errType = exc.name
+                traceFutureFailure(exc, withStack = false)
                 break check
-            # We still don't abort but warn
-            trace "Future failed", err = exc.msg, errType = exc.name
+            traceFutureFailure(exc, withStack = false)

@@ -25,12 +25,11 @@ import
   protobuf_serialization,
   protobuf_serialization/pkg/results,
   protobuf_serialization/std/enums,
-  stream/connection,
-  protocols/secure/secure,
-  multiaddress,
-  peerid,
-  varint,
-  muxers/mplex/coder
+  ../protocols/secure/secure,
+  ../multiaddress,
+  ../peerid,
+  ../varint,
+  ../muxers/mplex/coder
 
 from times import
   getTime, toUnix, fromUnix, nanosecond, format, Time, NanosecondRange, initTime
@@ -67,7 +66,9 @@ proc getTimedate(value: uint64): string =
   let time = initTime(int64(value div 1_000_000_000), value mod 1_000_000_000)
   time.format("yyyy-MM-dd HH:mm:ss'.'fffzzz")
 
-proc dumpMessage*(conn: SecureConn, direction: FlowDirection, data: openArray[byte]) =
+proc dumpMessage*(
+    conn: SecureConn, direction: FlowDirection, data: openArray[byte]
+) {.raises: [].} =
   ## Store unencrypted message ``data`` to dump file, all the metadata will be
   ## extracted from ``conn`` instance.
   let pbMsg = ProtoMessage(
@@ -105,10 +106,13 @@ proc dumpMessage*(conn: SecureConn, direction: FlowDirection, data: openArray[by
   var handle: File
   try:
     if open(handle, pathName, fmAppend):
-      if bytes.len > 0:
-        discard writeBuffer(handle, addr bytes[0], bytes.len)
-  finally:
-    close(handle)
+      try:
+        if bytes.len > 0:
+          discard writeBuffer(handle, addr bytes[0], bytes.len)
+      finally:
+        close(handle)
+  except IOError:
+    discard
 
 proc decodeDumpMessage*(data: openArray[byte]): Opt[ProtoMessage] =
   ## Decode protobuf's message ProtoMessage from array of bytes ``data``.

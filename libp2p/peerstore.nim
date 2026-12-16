@@ -713,4 +713,4 @@ proc extend*[T](self: SeqPeerBook[T], key: PeerId, new: openArray[T]) =
   for elem in new:
     extended.incl(elem)
 
-  self[key] = extended.toSeq()
+  self[key] = toSeq(sets.items(extended))

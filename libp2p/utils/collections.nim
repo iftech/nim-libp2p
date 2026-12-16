@@ -14,15 +14,16 @@ proc capLen*[T](s: var seq[T], length: int) =
 template exclIfIt*[T](set: var HashSet[T], condition: untyped) =
   if set.len != 0:
     var toExcl = HashSet[T]()
-    for it {.inject.} in set:
+    for it {.inject.} in sets.items(set):
       if condition:
         toExcl.incl(it)
-    set.excl(toExcl)
+    for item in sets.items(toExcl):
+      set.excl(item)
 
 template filterIt*[T](set: HashSet[T], condition: untyped): HashSet[T] =
   var filtered = HashSet[T]()
   if set.len != 0:
-    for it {.inject.} in set:
+    for it {.inject.} in sets.items(set):
       if condition:
         filtered.incl(it)
   filtered

@@ -3,7 +3,7 @@
 
 {.push raises: [].}
 
-import std/[hashes, sets]
+import std/[hashes, tables]
 import chronos/timer, results
 
 export results
@@ -19,7 +19,7 @@ type
 
   TimedCache*[K] = object of RootObj
     head, tail: TimedEntry[K] # nim linked list doesn't allow inserting at pos
-    entries: HashSet[TimedEntry[K]]
+    entries: Table[K, TimedEntry[K]]
     timeout: Duration
     maxSize: int # Optional max size of the cache, 0 means unlimited
     refreshOnPut: bool # If true (default), re-adding a key refreshes its expiry
@@ -38,7 +38,7 @@ func hash*(a: TimedEntry): Hash =
 
 func removeHead[K](t: var TimedCache[K]) =
   let removed = t.head
-  t.entries.excl(removed)
+  t.entries.del(removed.key)
   t.head = removed.next
   removed.next = nil
   removed.prev = nil
@@ -52,16 +52,8 @@ func expire*(t: var TimedCache, now: Moment = Moment.now()) =
     t.removeHead()
 
 func del*[K](t: var TimedCache[K], key: K): Opt[TimedEntry[K]] =
-  # Removes existing key from cache, returning the previous value if present
-  let tmp = TimedEntry[K](key: key)
-  if tmp in t.entries:
-    let item =
-      try:
-        t.entries[tmp] # use the shared instance in the set
-      except KeyError:
-        raiseAssert "just checked"
-    t.entries.excl(item)
-
+  var item: TimedEntry[K]
+  if t.entries.pop(key, item):
     if t.head == item:
       t.head = item.next
     if t.tail == item:
@@ -120,13 +112,12 @@ func put*[K](cache: var TimedCache[K], key: K, now = Moment.now()): bool =
       if cur == cache.tail:
         cache.tail = node
 
-  cache.entries.incl(node)
+  cache.entries[key] = node
 
   previous.isSome()
 
 func contains*[K](t: TimedCache[K], k: K): bool =
-  let tmp = TimedEntry[K](key: k)
-  tmp in t.entries
+  k in t.entries
 
 func len*[K](t: TimedCache[K]): int =
   ## Returns the number of entries in the cache.
@@ -137,15 +128,11 @@ func maxSize*[K](t: TimedCache[K]): int =
   t.maxSize
 
 func addedAt*[K](t: var TimedCache[K], k: K): Moment =
-  let tmp = TimedEntry[K](key: k)
-  try:
-    if tmp in t.entries: # raising is slow
-      # Use shared instance from entries
-      return t.entries[tmp][].addedAt
-  except KeyError:
-    raiseAssert "just checked"
-
-  default(Moment)
+  let item = t.entries.getOrDefault(k)
+  if item.isNil:
+    default(Moment)
+  else:
+    item.addedAt
 
 func init*[K](
     T: type TimedCache[K],

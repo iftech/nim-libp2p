@@ -72,9 +72,7 @@ proc verify*(envelope: Envelope, domain: string): bool =
 proc encode*(envelope: Envelope): seq[byte] =
   Protobuf.encode(envelope)
 
-proc decode*(
-    _: type Envelope, buf: seq[byte], domain: string
-): Result[Envelope, EnvelopeError] =
+proc decodeEnvelope(buf: seq[byte], domain: string): Result[Envelope, EnvelopeError] =
   let envelope =
     try:
       Protobuf.decode(buf, Envelope)
@@ -91,6 +89,11 @@ proc decode*(
     return err(EnvelopeError.init(EnvelopeInvalidSignature))
 
   ok(envelope)
+
+proc decode*(
+    _: type Envelope, buf: seq[byte], domain: string
+): Result[Envelope, EnvelopeError] =
+  decodeEnvelope(buf, domain)
 
 proc payload*(envelope: Envelope): seq[byte] =
   # Payload is readonly
@@ -139,7 +142,7 @@ proc decode*[T](
 proc decode*[T](
     _: typedesc[SignedPayload[T]], buffer: sink seq[byte]
 ): Result[SignedPayload[T], EnvelopeError] =
-  let envelope = ?Envelope.decode(move(buffer), T.payloadDomain)
+  let envelope = ?decodeEnvelope(move(buffer), T.payloadDomain)
   SignedPayload[T].fromVerifiedEnvelope(envelope)
 
 proc encode*[T](msg: SignedPayload[T]): seq[byte] =

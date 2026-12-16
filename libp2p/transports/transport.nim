@@ -115,19 +115,25 @@ method handles*(
 
   multiCodec("p2p-circuit") notin protocols
 
+proc traceCloseFailure(error: ref CatchableError, waited: bool) =
+  if waited:
+    trace "Transport stream close failed", err = error.msg
+  else:
+    trace "Libp2p stream close failed", err = error.msg
+
 template safeCloseWait*(stream: untyped) =
   if not isNil(stream):
     try:
       await noCancel stream.closeWait()
     except CatchableError as e:
-      trace "Transport stream close failed", err = e.msg
+      traceCloseFailure(e, waited = true)
 
 template safeClose*(stream: untyped) =
   if not isNil(stream):
     try:
       await noCancel stream.close()
     except CatchableError as e:
-      trace "Libp2p stream close failed", err = e.msg
+      traceCloseFailure(e, waited = false)
 
 proc toTransportAddress*(
     self: Transport, addrsMa: seq[MultiAddress]

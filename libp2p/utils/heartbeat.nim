@@ -10,6 +10,12 @@ export chronicles
 logScope:
   topics = "libp2p heartbeat"
 
+proc logMissedHeartbeat(heartbeat: string, delay, hinterval: Duration) =
+  if delay > hinterval:
+    warn "Missed multiple heartbeats", heartbeat, delay, hinterval
+  else:
+    debug "Missed heartbeat", heartbeat, delay, hinterval
+
 template heartbeat*(
     name: string, interval: Duration, sleepFirst: bool, body: untyped
 ): untyped =
@@ -23,14 +29,8 @@ template heartbeat*(
     nextHeartbeat += interval
     let now = Moment.now()
     if nextHeartbeat < now:
-      let
-        delay = now - nextHeartbeat
-        itv = interval
-      if delay > itv:
-        warn "Missed multiple heartbeats",
-          heartbeat = name, delay = delay, hinterval = itv
-      else:
-        debug "Missed heartbeat", heartbeat = name, delay = delay, hinterval = itv
+      let itv = interval
+      logMissedHeartbeat(name, now - nextHeartbeat, itv)
       nextHeartbeat = now + itv
     await sleepAsync(nextHeartbeat - now)
 
