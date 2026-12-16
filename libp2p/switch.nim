@@ -293,13 +293,15 @@ proc tryMount*[T: LPProtocol](
   ## mount a protocol to the switch, or return why the protocol is invalid
 
   if proto.handler.isNil:
-    return err(MissingHandlerCause)
+    return err(LPResultError.init(MissingHandlerCause))
 
   if proto.codecs.len == 0 or proto.codec.len == 0:
-    return err(MissingCodecCause)
+    return err(LPResultError.init(MissingCodecCause))
 
   if s.started and not proto.started:
-    return err("Protocol needs to be started when mounting to started Switch")
+    return err(
+      LPResultError.init("Protocol needs to be started when mounting to started Switch")
+    )
 
   s.ms.addHandler(proto, matcher)
   if not proto.unadvertised:
