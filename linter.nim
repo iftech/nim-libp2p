@@ -7,7 +7,6 @@ import lint/checks
 import tools/linters/chronicles_linter
 import tools/linters/log_payload_linter
 import tools/linters/completed_cancel_linter
-import tools/linters/code_style_linter
 
 const fileHeader = """# SPDX-License-Identifier: Apache-2.0 OR MIT
 # Copyright (c) Status Research & Development GmbH
@@ -36,7 +35,7 @@ runLint:
 
   step "Check code style":
     ignoredPatterns = ["./tools/**/*"]
-    check implicitResult:
+    check result:
       severity = hint
     check globals:
       severity = error
