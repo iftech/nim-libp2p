@@ -174,31 +174,34 @@ method readExactly*(
 method readLine*(
     s: LPStream, limit = 0, sep = "\r\n"
 ): Future[string] {.base, async: (raises: [CancelledError, LPStreamError]).} =
-  ## Reads up to `limit` bytes are read, or a `sep` is found
+  ## Reads until `sep` is found or `limit` bytes are read, and returns the
+  ## line without `sep`. Consumes at most `limit` bytes when `limit > 0`.
   # TODO:3660 replace with something that exploits buffering better
-  var lim = if limit <= 0: -1 else: limit
   var state = 0
   var line: string
 
   while true:
+    if limit > 0 and len(line) + state >= limit:
+      line.add(sep[0 ..< state])
+      break
+
     var ch: char
     await readExactly(s, addr ch, 1)
 
+    while state > 0 and sep[state] != ch:
+      var border = state - 1
+      while border > 0 and sep[state - border ..< state] != sep[0 ..< border]:
+        dec(border)
+      line.add(sep[0 ..< state - border])
+      state = border
+
     if sep[state] == ch:
       inc(state)
-      if state == len(sep):
-        break
     else:
-      state = 0
-      if limit > 0:
-        let missing = min(state, lim - len(line) - 1)
-        line.add(sep[0 ..< missing])
-      else:
-        line.add(sep[0 ..< state])
-
       line.add(ch)
-      if len(line) == lim:
-        break
+
+    if state == len(sep):
+      break
   line
 
 method readVarint*(
