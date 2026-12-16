@@ -190,6 +190,25 @@ suite "Service Discovery Registrar - waitingTime":
 
     check w >= FullCacheOccupancy * discoConfig.safetyWait()
 
+  test "waitingTime uses an occupancyExp above the default":
+    const
+      CacheCap = 10
+      HalfFull = CacheCap div 2
+      LargerP_occ = Default_P_occ + 2.0
+    let registrar = Registrar.new(advertCacheCap = CacheCap)
+    let ad = makeAdvertisement()
+    let serviceId = makeServiceId(byte(HalfFull + 1)) # not among the seeded services
+    let now = Moment.now()
+    registrar.ads.seedOccupancy(HalfFull, now)
+
+    let defaultConfig = ServiceDiscoveryConfig.new(ipSimCoefficient = 0.0)
+    let largerConfig =
+      ServiceDiscoveryConfig.new(occupancyExp = LargerP_occ, ipSimCoefficient = 0.0)
+    let wDefault = registrar.waitingTime(defaultConfig, serviceId, ad.ipsFromAd(), now)
+    let wLarger = registrar.waitingTime(largerConfig, serviceId, ad.ipsFromAd(), now)
+
+    check wDefault < wLarger
+
   test "waitingTime caps the formula at MaxLowerBoundFactor * advertExpiry":
     let registrar = Registrar.new(advertCacheCap = 10)
     let advertExpiry = 100.secs
