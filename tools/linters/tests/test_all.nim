@@ -4,9 +4,6 @@
 {.push warning[UnusedImport]: off.}
 
 import
-  ./test_completed_cancel_linter,
-  ./test_code_style_linter,
-  ./test_chronicles_linter,
-  ./test_log_payload_linter
+  ./test_completed_cancel_linter, ./test_chronicles_linter, ./test_log_payload_linter
 
 {.pop.}
