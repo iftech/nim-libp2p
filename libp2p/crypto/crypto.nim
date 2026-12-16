@@ -14,6 +14,7 @@ type PKScheme* = enum
   Ed25519
   Secp256k1
   ECDSA
+  MLDSA ## experimental and opt-in, see `mldsa`
 
 proc initSupportedSchemes(list: static string): set[PKScheme] =
   var res: set[PKScheme]
@@ -28,6 +29,8 @@ proc initSupportedSchemes(list: static string): set[PKScheme] =
       res.incl(PKScheme.Secp256k1)
     elif cmpIgnoreCase(strip(item), "ecnist") == 0:
       res.incl(PKScheme.ECDSA)
+    elif cmpIgnoreCase(strip(item), "mldsa") == 0:
+      res.incl(PKScheme.MLDSA)
   if len(res) == 0:
     res = {PKScheme.RSA, PKScheme.Ed25519, PKScheme.Secp256k1, PKScheme.ECDSA}
   res
@@ -64,6 +67,8 @@ when supported(PKScheme.ECDSA):
 
   # These used to be declared in `crypto` itself
   export ecnist.ephemeral, ecnist.ECDHEScheme
+when supported(PKScheme.MLDSA):
+  import mldsa
 
 import ../vbuffer, ../multihash, ../multicodec
 import nimcrypto/[rijndael, twofish, sha2, hash, hmac]
@@ -105,6 +110,11 @@ type
         eckey*: ecnist.EcPublicKey
       else:
         discard
+    of PKScheme.MLDSA:
+      when supported(PKScheme.MLDSA):
+        mldsakey*: MlDsaPublicKey
+      else:
+        discard
 
   PrivateKey* = object
     case scheme*: PKScheme
@@ -128,6 +138,11 @@ type
         eckey*: ecnist.EcPrivateKey
       else:
         discard
+    of PKScheme.MLDSA:
+      when supported(PKScheme.MLDSA):
+        mldsakey*: MlDsaPrivateKey
+      else:
+        discard
 
   KeyPair* = object
     seckey*: PrivateKey
@@ -149,6 +164,38 @@ type
     SchemeError
 
   CryptoResult*[T] = Result[T, CryptoError]
+
+const
+  PkixKeyType = 0x40'u64
+    ## Wire key type of a public key held as a DER SubjectPublicKeyInfo.
+  Pkcs8KeyType = 0x41'u64
+    ## Wire key type of a private key held as a DER OneAsymmetricKey.
+
+func wireKeyType(scheme: PKScheme, isPrivate: bool): uint64 =
+  ## The `KeyType` written to the protobuf for a key of ``scheme``. Classical
+  ## schemes use one value for both halves of a key pair; ML-DSA keys travel
+  ## in the generic containers, which have one value each.
+  case scheme
+  of PKScheme.RSA, PKScheme.Ed25519, PKScheme.Secp256k1, PKScheme.ECDSA:
+    uint64(ord(scheme))
+  of PKScheme.MLDSA:
+    if isPrivate: Pkcs8KeyType else: PkixKeyType
+
+func schemeFromWire(id: uint64, isPrivate: bool): Opt[PKScheme] =
+  ## The supported scheme a protobuf `KeyType` stands for, if any.
+  let scheme =
+    if id <= uint64(ord(PKScheme.ECDSA)):
+      PKScheme(int(id))
+    elif id == PkixKeyType and not isPrivate:
+      PKScheme.MLDSA
+    elif id == Pkcs8KeyType and isPrivate:
+      PKScheme.MLDSA
+    else:
+      return Opt.none(PKScheme)
+  if scheme in SupportedSchemes:
+    Opt.some(scheme)
+  else:
+    Opt.none(PKScheme)
 
 proc random*(
     T: typedesc[PrivateKey], scheme: PKScheme, rng: Rng, bits = RsaDefaultKeySize
@@ -182,6 +229,13 @@ proc random*(
     when supported(PKScheme.Secp256k1):
       let skkey = SkPrivateKey.random(rng)
       ok(PrivateKey(scheme: scheme, skkey: skkey))
+    else:
+      err(SchemeError)
+  of PKScheme.MLDSA:
+    when supported(PKScheme.MLDSA):
+      let mldsakey = MlDsaPrivateKey.random(rng).valueOr:
+        return err(CryptoError.KeyError)
+      ok(PrivateKey(scheme: scheme, mldsakey: mldsakey))
     else:
       err(SchemeError)
 
@@ -265,6 +319,20 @@ proc random*(
       )
     else:
       err(SchemeError)
+  of PKScheme.MLDSA:
+    when supported(PKScheme.MLDSA):
+      let seckey = MlDsaPrivateKey.random(rng).valueOr:
+        return err(CryptoError.KeyError)
+      let pubkey = seckey.getPublicKey().valueOr:
+        return err(CryptoError.KeyError)
+      ok(
+        KeyPair(
+          seckey: PrivateKey(scheme: scheme, mldsakey: seckey),
+          pubkey: PublicKey(scheme: scheme, mldsakey: pubkey),
+        )
+      )
+    else:
+      err(SchemeError)
 
 proc random*(
     T: typedesc[KeyPair], rng: Rng, bits = RsaDefaultKeySize
@@ -341,6 +409,13 @@ proc getPublicKey*(key: PrivateKey): CryptoResult[PublicKey] =
       ok(PublicKey(scheme: Secp256k1, skkey: skkey))
     else:
       err(SchemeError)
+  of PKScheme.MLDSA:
+    when supported(PKScheme.MLDSA):
+      let mldsakey = key.mldsakey.getPublicKey().valueOr:
+        return err(KeyError)
+      ok(PublicKey(scheme: MLDSA, mldsakey: mldsakey))
+    else:
+      err(SchemeError)
 
 proc toRawBytes*(
     key: PrivateKey | PublicKey, data: var openArray[byte]
@@ -376,6 +451,21 @@ proc toRawBytes*(
       ok(size)
     else:
       err(SchemeError)
+  of PKScheme.MLDSA:
+    when supported(PKScheme.MLDSA):
+      when key is PrivateKey:
+        var bytes = key.mldsakey.getBytes().valueOr:
+          return err(CryptoError.KeyError)
+      else:
+        var bytes = key.mldsakey.getBytes()
+      let size = len(bytes)
+      if len(data) >= size and size > 0:
+        copyMem(addr data[0], addr bytes[0], size)
+      when key is PrivateKey:
+        ncrutils.burnMem(bytes)
+      ok(size)
+    else:
+      err(SchemeError)
 
 proc getRawBytes*(key: PrivateKey | PublicKey): CryptoResult[seq[byte]] =
   ## Return private key ``key`` in binary form (using scheme's own
@@ -405,6 +495,16 @@ proc getRawBytes*(key: PrivateKey | PublicKey): CryptoResult[seq[byte]] =
       ok(key.skkey.getBytes())
     else:
       err(SchemeError)
+  of PKScheme.MLDSA:
+    when supported(PKScheme.MLDSA):
+      when key is PrivateKey:
+        let bytes = key.mldsakey.getBytes().valueOr:
+          return err(KeyError)
+        ok(bytes)
+      else:
+        ok(key.mldsakey.getBytes())
+    else:
+      err(SchemeError)
 
 proc getBytes*(key: PrivateKey): CryptoResult[seq[byte]] =
   ## Return private key ``key`` in binary form (using libp2p's protobuf
@@ -415,7 +515,7 @@ proc getBytes*(key: PrivateKey): CryptoResult[seq[byte]] =
   var encoded: seq[byte]
   try:
     var stream = memoryOutput()
-    stream.writeField(1, puint64(key.scheme))
+    stream.writeField(1, puint64(wireKeyType(key.scheme, true)))
     stream.writeField(2, pbytes(rawBytes))
     encoded = stream.getOutput(seq[byte])
   except IOError:
@@ -430,7 +530,7 @@ proc getBytes*(key: PublicKey): CryptoResult[seq[byte]] =
   {.cast(noSideEffect).}:
     try:
       var stream = memoryOutput()
-      stream.writeField(1, puint64(key.scheme))
+      stream.writeField(1, puint64(wireKeyType(key.scheme, false)))
       stream.writeField(2, pbytes(rawBytes))
       encoded = stream.getOutput(seq[byte])
     except IOError:
@@ -513,11 +613,11 @@ template initImpl[T: PrivateKey | PublicKey](key: var T, data: openArray[byte]):
         parseOk = true
       except SerializationError, IOError:
         discard
-  if not parseOk or not (gotId and gotBuffer) or cast[int8](id) notin SupportedSchemesInt or
-      len(buffer) <= 0:
+  let wireScheme = schemeFromWire(id, T is PrivateKey)
+  if not parseOk or not (gotId and gotBuffer) or wireScheme.isNone or len(buffer) <= 0:
     false
   else:
-    var scheme = cast[PKScheme](cast[int8](id))
+    var scheme = wireScheme.get()
     when key is PrivateKey:
       var nkey = PrivateKey(scheme: scheme)
     else:
@@ -553,6 +653,15 @@ template initImpl[T: PrivateKey | PublicKey](key: var T, data: openArray[byte]):
     of PKScheme.Secp256k1:
       when supported(PKScheme.Secp256k1):
         if init(nkey.skkey, buffer).isOk:
+          key = nkey
+          true
+        else:
+          false
+      else:
+        false
+    of PKScheme.MLDSA:
+      when supported(PKScheme.MLDSA):
+        if init(nkey.mldsakey, buffer).isOk:
           key = nkey
           true
         else:
@@ -658,6 +767,13 @@ when supported(PKScheme.ECDSA):
   proc init*(t: typedesc[PublicKey], key: ecnist.EcPublicKey): PublicKey =
     PublicKey(scheme: ECDSA, eckey: key)
 
+when supported(PKScheme.MLDSA):
+  proc init*(t: typedesc[PrivateKey], key: MlDsaPrivateKey): PrivateKey =
+    PrivateKey(scheme: MLDSA, mldsakey: key)
+
+  proc init*(t: typedesc[PublicKey], key: MlDsaPublicKey): PublicKey =
+    PublicKey(scheme: MLDSA, mldsakey: key)
+
 proc init*(t: typedesc[PublicKey], data: string): CryptoResult[PublicKey] =
   ## Create new public key from libp2p's protobuf serialized hexadecimal string
   ## form.
@@ -692,6 +808,11 @@ proc `==`*(key1, key2: PublicKey): bool =
         (key1.skkey == key2.skkey)
       else:
         false
+    of PKScheme.MLDSA:
+      when supported(PKScheme.MLDSA):
+        (key1.mldsakey == key2.mldsakey)
+      else:
+        false
   else:
     false
 
@@ -720,6 +841,11 @@ proc `==`*(key1, key2: PrivateKey): bool =
         (key1.skkey == key2.skkey)
       else:
         false
+    of PKScheme.MLDSA:
+      when supported(PKScheme.MLDSA):
+        (key1.mldsakey == key2.mldsakey)
+      else:
+        false
   else:
     false
 
@@ -746,6 +872,11 @@ proc `$`*(key: PublicKey): string =
       "secp256k1 key (" & $key.skkey & ")"
     else:
       "unsupported secp256k1 key"
+  of PKScheme.MLDSA:
+    when supported(PKScheme.MLDSA):
+      "ml-dsa key (" & $key.mldsakey & ")"
+    else:
+      "unsupported ml-dsa key"
 
 func shortLog*(key: PublicKey): string =
   ## Get short string representation of public key ``key``.
@@ -770,6 +901,11 @@ func shortLog*(key: PublicKey): string =
       "secp256k1 key (" & ($key.skkey).shortLog & ")"
     else:
       "unsupported secp256k1 key"
+  of PKScheme.MLDSA:
+    when supported(PKScheme.MLDSA):
+      "ml-dsa key (" & ($key.mldsakey).shortLog & ")"
+    else:
+      "unsupported ml-dsa key"
 
 redactType(PrivateKey)
 redactType(KeyPair)
@@ -816,6 +952,13 @@ proc sign*(key: PrivateKey, data: openArray[byte]): CryptoResult[Signature] {.gc
       ok(res)
     else:
       err(SchemeError)
+  of PKScheme.MLDSA:
+    when supported(PKScheme.MLDSA):
+      res.data = key.mldsakey.sign(data).valueOr:
+        return err(SigError)
+      ok(res)
+    else:
+      err(SchemeError)
 
 proc verify*(sig: Signature, message: openArray[byte], key: PublicKey): bool =
   ## Verify signature ``sig`` using message ``message`` and public key ``key``.
@@ -855,6 +998,11 @@ proc verify*(sig: Signature, message: openArray[byte], key: PublicKey): bool =
         signature.verify(message, key.skkey)
       else:
         false
+    else:
+      false
+  of PKScheme.MLDSA:
+    when supported(PKScheme.MLDSA):
+      key.mldsakey.verify(message, sig.data)
     else:
       false
 
