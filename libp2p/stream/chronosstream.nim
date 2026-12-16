@@ -11,6 +11,8 @@ import ../utils/shortlog
 
 export results
 
+export Connection, Direction, Future, MultiAddress, StreamTransport
+
 logScope:
   topics = "libp2p chronos-stream"
 

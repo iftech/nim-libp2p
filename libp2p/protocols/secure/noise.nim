@@ -21,6 +21,8 @@ export noisecommon except
   toHandshakeResult, receiveHSMessage, sendHSMessage, encodeHandshakePayload,
   newNoiseConnection, `$`, writeValue, RemoteIdentity, authenticateRemote
 
+export Future, Opt, PeerId, PrivateKey, ProtoCodec, RawConn, Rng, SecureConn
+
 when defined(libp2p_dump):
   import ../../utils/debug
 

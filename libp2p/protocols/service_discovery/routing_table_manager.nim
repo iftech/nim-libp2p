@@ -9,6 +9,10 @@ import ../kademlia
 import ../kademlia/[types, routing_table]
 import ./[types, service_discovery_metrics]
 
+export
+  KadDHT, Opt, PeerId, PeerInfo, RoutingTable, ServiceDiscovery, ServiceId,
+  ServiceRoutingTableManager, ServiceStatus
+
 logScope:
   topics = "libp2p service-discovery"
 

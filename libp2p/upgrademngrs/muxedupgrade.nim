@@ -12,6 +12,10 @@ import ../utils/opt
 
 export chronicles, Upgrade
 
+export
+  ConnManager, Future, LPResult, MultistreamSelect, Muxer, MuxerProvider, Opt, PeerId,
+  RawConn, Secure
+
 logScope:
   topics = "libp2p connection-upgrade"
 

@@ -9,6 +9,8 @@ import nameresolver
 
 export tables
 
+export Future, TransportAddress
+
 logScope:
   topics = "libp2p name-resolution"
 

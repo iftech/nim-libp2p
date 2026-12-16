@@ -55,12 +55,16 @@ template supported*(scheme: PKScheme): bool =
 
 when supported(PKScheme.RSA):
   import rsa
+  export rsa.RsaPrivateKey, rsa.RsaPublicKey
 when supported(PKScheme.Ed25519):
   import ed25519/ed25519
+  export EdPrivateKey, EdPublicKey
 when supported(PKScheme.Secp256k1):
   import secp
+  export SkPrivateKey, SkPublicKey
 when supported(PKScheme.ECDSA):
   import ecnist
+  export ecnist.EcPrivateKey, ecnist.EcPublicKey
 
   # These used to be declared in `crypto` itself
   export ecnist.ephemeral, ecnist.ECDHEScheme
@@ -77,6 +81,8 @@ export rng except bearSslDrbg, bearSslDrbgRef, bearSslPrng
 
 # This is workaround for Nim's `import` bug
 export rijndael, twofish, sha2, hash, hmac, ncrutils
+
+export FieldHeader, InputStream, OutputStream, ProtobufExt, SerializationError, VBuffer
 
 type
   DigestSheme* = enum
@@ -149,6 +155,8 @@ type
     SchemeError
 
   CryptoResult*[T] = Result[T, CryptoError]
+
+type CryptoKeyPair* = KeyPair
 
 proc random*(
     T: typedesc[PrivateKey], scheme: PKScheme, rng: Rng, bits = RsaDefaultKeySize

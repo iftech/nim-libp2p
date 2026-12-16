@@ -7,6 +7,8 @@ import ../utils/lock
 
 export connection
 
+export Future
+
 type
   WriteHandler = proc(data: sink seq[byte]): Future[void] {.
     async: (raises: [CancelledError, LPStreamError])

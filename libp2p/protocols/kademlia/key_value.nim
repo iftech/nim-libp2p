@@ -9,6 +9,8 @@ import chronicles, stew/arrayOps
 import ../../[cid, multihash, results]
 import ../../utils/shortlog
 
+export Cid, LPResult, MultiHash
+
 const
   IdLength* = 32 # 256-bit IDs
   MaxRecordKeyLen* = 256 ## Upper bound (bytes) on a PUT_VALUE/GET_VALUE key

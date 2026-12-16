@@ -18,6 +18,8 @@ import types
 
 export types
 
+export Switch
+
 logScope:
   topics = "libp2p autonat"
 

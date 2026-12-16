@@ -5,6 +5,8 @@ import ../../../[peerid]
 import ../rpc/messages
 import ./[extensions_types]
 
+export PeerExtensions, PeerId, RPCMsg
+
 type
   TestExtensionConfig* = object
     onNegotiated*: proc(peer: PeerId) {.gcsafe, raises: [].}

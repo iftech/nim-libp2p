@@ -14,6 +14,10 @@ import ./mdns/[network, ratelimit]
 
 export network.MdnsPort
 
+export
+  CancelledError, DnsMessage, Future, LPResult, NetworkInterfaceProvider, PeerId,
+  PeerInfo, Switch
+
 const
   MdnsServiceName* = "_p2p._udp"
   MdnsDefaultQueryInterval* = 60.seconds

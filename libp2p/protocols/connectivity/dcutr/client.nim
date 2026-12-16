@@ -14,6 +14,8 @@ import
 
 export DcutrError
 
+export Duration, Future, MultiAddress, PeerId, Result, Switch
+
 type DcutrClient* = ref object
   connectTimeout: Duration
   maxDialableAddrs: int

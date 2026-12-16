@@ -36,6 +36,8 @@ from times import
 from strutils import toHex, repeat
 export peerid, multiaddress
 
+export SecureConn
+
 type
   FlowDirection* = enum
     Outgoing

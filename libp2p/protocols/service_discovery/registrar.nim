@@ -19,6 +19,10 @@ import
     discovery_tracker,
   ]
 
+export
+  Advertisement, Duration, KadMessage, LPResult, Moment, Opt, PeerId, RegisterMessage,
+  Registrar, ServiceDiscovery, ServiceDiscoveryConfig, ServiceId, Ticket, UnixTimestamp
+
 logScope:
   topics = "libp2p service-discovery"
 

@@ -7,6 +7,8 @@ import std/[sets, sequtils, strutils, tables]
 import chronos, chronicles
 import ../[multiaddress, peerid, results]
 
+export Future, MultiAddress, Opt, PeerId, TransportAddress
+
 logScope:
   topics = "libp2p name-resolution"
 

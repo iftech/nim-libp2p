@@ -11,6 +11,8 @@ import ./types
 import ../../peerid
 import ../../utils/opt
 
+export Duration, KadPeerRecord, Key, Membership, Moment, Opt, PeerId, PeerRegistry
+
 {.push raises: [].}
 
 proc new*(T: typedesc[PeerRegistry]): PeerRegistry =

@@ -7,6 +7,8 @@ import ../../../protocodec
 import chronos, chronicles
 import ./messages, ./relay_metrics, ../../../stream/connection
 
+export StatusV1, StatusV2, Stream
+
 logScope:
   topics = "libp2p relay"
 

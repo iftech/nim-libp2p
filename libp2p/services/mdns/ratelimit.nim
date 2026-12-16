@@ -6,6 +6,8 @@
 import chronos
 import std/tables
 
+export Duration, Moment
+
 type
   MulticastLimit = object
     pending: bool

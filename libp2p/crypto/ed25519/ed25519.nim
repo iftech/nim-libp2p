@@ -23,6 +23,8 @@ export results
 # This workaround needed because of some bugs in Nim Static[T].
 export hash, sha2
 
+export Rng
+
 const
   EdPrivateKeySize* = 64 ## Size in octets (bytes) of serialized ED25519 private key.
   EdPublicKeySize* = 32 ## Size in octets (bytes) of serialized ED25519 public key.

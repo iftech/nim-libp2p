@@ -20,6 +20,8 @@
 import ../../[peerid, results]
 import ./[key_value, protobuf, types]
 
+export KadStore, Key, LPResult, Opt, PeerId, ProvidedKey, RecordKey, UnixTimestamp
+
 type
   StoredValue* = object
     key*: RecordKey

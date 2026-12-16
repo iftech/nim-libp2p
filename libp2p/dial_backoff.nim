@@ -9,6 +9,8 @@ import pkg/[chronos, chronicles, metrics]
 
 import multiaddress, multicodec, peerid, utils/opt
 
+export MultiAddress, Opt, PeerId
+
 logScope:
   topics = "libp2p dial-backoff"
 

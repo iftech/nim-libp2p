@@ -11,6 +11,8 @@ import ../utils/opt
 
 export results, protocodec
 
+export Future, PeerId, Stream
+
 declareCounter(
   libp2p_protocol_stream_cap_rejections_total,
   "protocol stream budget rejections",

@@ -9,6 +9,8 @@ import ../utils/redact
 
 export sha2, results
 
+export libp2p_rng.Rng, SkResult
+
 const
   SkRawPrivateKeySize* = 256 div 8 ## Size of private key in octets (bytes)
   SkRawSignatureSize* = SkRawPrivateKeySize * 2 + 1

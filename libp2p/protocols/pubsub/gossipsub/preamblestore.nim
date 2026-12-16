@@ -5,6 +5,8 @@ import chronos, std/[tables, heapqueue, sets]
 import ../rpc/messages
 import ../../../peerid
 
+export MessageId, Moment, Opt, PeerId, Preamble
+
 type
   PeerSet = object
     order: seq[PeerId]

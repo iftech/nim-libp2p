@@ -16,6 +16,8 @@ import ./memorymanager
 export connection
 export MemoryTransportError, MemoryTransportAcceptStopped
 
+export Future, Upgrade
+
 const MemoryAutoAddress* = "/memorytransport/*"
 
 logScope:

@@ -8,6 +8,8 @@ import ../../utils/future
 import ../protocol
 import ./[protobuf, types, find, put, rpc, kademlia_metrics, local_record]
 
+export EntryRecord, Future, KadDHT, KadMessage, LPResult, Opt, PeerId, RecordKey, Stream
+
 logScope:
   topics = "libp2p kademlia"
 

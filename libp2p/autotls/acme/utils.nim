@@ -8,6 +8,8 @@ import ../../transports/tls/certificate_ffi
 import ../../crypto/rsa
 import ../../results
 
+export Future, HttpClientResponseRef, HttpTable, LPResultError, Result, RsaPrivateKey
+
 func header*(
     table: HttpTable, key: string
 ): Result[string, LPResultError] {.raises: [].} =

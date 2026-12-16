@@ -7,6 +7,8 @@ import chronos, chronicles, sequtils
 import stew/endians2
 import ./core, ../../stream/connection
 
+export Duration, Future, Stream
+
 logScope:
   topics = "libp2p perf"
 

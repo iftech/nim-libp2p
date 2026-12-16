@@ -42,6 +42,8 @@ import
 
 export identify
 
+export Switch
+
 logScope:
   topics = "libp2p identify"
 

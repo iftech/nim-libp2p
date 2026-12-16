@@ -13,6 +13,8 @@ import chronos
 import ../../[multiaddress, peerid]
 import ./types
 
+export Duration, KadDHT, MultiAddress, PeerId, ProbeFailure
+
 func probeBackoff*(count: int, base, cap: Duration): Duration =
   ## Doubles per consecutive failure, and never passes ``cap``.
   var backoff = base

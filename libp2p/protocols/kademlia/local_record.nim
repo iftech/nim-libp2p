@@ -8,6 +8,8 @@ import ../../results
 import ../../utils/opt
 import ./[key_value, protobuf, store, types, kademlia_metrics]
 
+export EntryRecord, KadDHT, Key, LPResult, Opt, RecordKey
+
 logScope:
   topics = "libp2p kademlia"
 

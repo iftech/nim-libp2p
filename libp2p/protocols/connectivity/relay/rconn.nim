@@ -7,6 +7,8 @@ import chronos
 
 import ../../../stream/connection
 
+export Connection, Future, Stream
+
 type RelayConnection* = ref object of Connection
   stream*: Stream
   limitDuration*: uint32

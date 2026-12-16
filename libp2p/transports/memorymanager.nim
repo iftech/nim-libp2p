@@ -9,6 +9,8 @@ import ../multiaddress
 import ../stream/connection
 import ../stream/bridgestream
 
+export Future, RawConn
+
 type
   MemoryTransportError* = object of transport.TransportError
   MemoryTransportAcceptStopped* = object of MemoryTransportError

@@ -8,6 +8,8 @@ import ../../../utils/[protobuf]
 import ../../../[peerid]
 import messages
 
+export LPResult, PubSubMessage, RPCMsg
+
 proc encode*(msg: Message, anonymize: bool): seq[byte] =
   encode(Protobuf, msg.anonymize(anonymize))
 

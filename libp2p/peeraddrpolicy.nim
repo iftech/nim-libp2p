@@ -6,6 +6,8 @@
 import std/sequtils
 import multiaddress, routing_record, wire
 
+export MultiAddress
+
 type PeerAddressPolicy* = proc(ma: MultiAddress): bool {.gcsafe, raises: [].}
 
 const defaultAddressPolicy* = proc(ma: MultiAddress): bool {.gcsafe, raises: [].} =

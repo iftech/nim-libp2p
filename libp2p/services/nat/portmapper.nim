@@ -9,6 +9,8 @@ import ../../results
 
 export results
 
+export Future
+
 type
   MapProto* = enum
     mpTcp

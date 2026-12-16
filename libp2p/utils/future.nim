@@ -6,6 +6,9 @@
 import std/sequtils
 import chronos, chronicles
 
+export
+  chronos.Duration, Future, FutureBase, InternalRaisesFuture, Moment, TransportAddress
+
 logScope:
   topics = "libp2p futures"
 

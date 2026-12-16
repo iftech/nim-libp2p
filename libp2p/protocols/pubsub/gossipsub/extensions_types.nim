@@ -4,6 +4,8 @@
 import ../../../[peerid]
 import ../rpc/messages
 
+export PeerId, RPCMsg
+
 type
   UpdatePeerBehaviorPenaltyProc* =
     proc(peerId: PeerId, delta: float64) {.gcsafe, raises: [].}

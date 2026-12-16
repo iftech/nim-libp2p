@@ -13,6 +13,8 @@ import
 
 export errors, messages
 
+export CryptoResult, PeerId, PrivateKey
+
 logScope:
   topics = "libp2p pubsub"
 

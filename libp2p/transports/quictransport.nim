@@ -26,6 +26,8 @@ export multicodec
 export connection
 export transport
 
+export ConnManager, Duration, QuicEngineConfig, Upgrade
+
 logScope:
   topics = "libp2p quic"
 

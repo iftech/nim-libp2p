@@ -24,6 +24,8 @@ import rng
 
 export results
 
+export Rng
+
 const
   PubKey256Length* = 65
   PubKey384Length* = 97

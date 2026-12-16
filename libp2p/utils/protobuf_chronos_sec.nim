@@ -5,6 +5,8 @@
 
 import chronos, protobuf_serialization, protobuf_serialization/extension
 
+export Duration, FieldHeader, InputStream, OutputStream, ProtobufExt, SerializationError
+
 Protobuf.extensionDefaults(Duration, pint64, defaultSeq = true)
 
 const

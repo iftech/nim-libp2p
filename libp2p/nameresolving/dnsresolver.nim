@@ -11,6 +11,8 @@ import nameresolver, nameservers
 export nameservers
 import ../crypto/rng, ../utils/future
 
+export Future, Rng
+
 logScope:
   topics = "libp2p name-resolution"
 

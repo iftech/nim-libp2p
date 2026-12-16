@@ -20,6 +20,8 @@ import
   ../../protocol,
   ./types
 
+export Duration, Switch
+
 logScope:
   topics = "libp2p autonat"
 

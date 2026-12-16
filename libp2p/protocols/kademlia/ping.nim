@@ -6,6 +6,8 @@ import ../../[peerid, peerinfo, switch, multihash]
 import ../protocol
 import ./[protobuf, types, kademlia_metrics, rpc]
 
+export Future, KadDHT, KadMessage, LPResult, MultiAddress, PeerId, PeerInfo, Stream
+
 logScope:
   topics = "libp2p kademlia"
 

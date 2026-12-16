@@ -9,6 +9,8 @@ import results
 import ../../[peerid, peerstore, multiaddress, wire]
 import ./[types, routing_table]
 
+export AddressBook, DiversityCaps, MultiAddress, PeerId, RoutingTable
+
 {.push raises: [].}
 
 type

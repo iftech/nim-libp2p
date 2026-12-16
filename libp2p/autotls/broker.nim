@@ -16,6 +16,8 @@ import
 
 export PeerIDAuthError
 
+export Future, KeyAuthorization, LocalPeerInfo, MultiAddress, PeerIDAuthClient, Rng
+
 logScope:
   topics = "libp2p auto-tls"
 

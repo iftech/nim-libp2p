@@ -15,6 +15,8 @@ import ./utils
 
 export api
 
+export Rng
+
 type KeyAuthorization* = string
 
 type ACMEClient* = ref object

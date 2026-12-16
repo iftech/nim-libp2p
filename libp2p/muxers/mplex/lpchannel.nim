@@ -9,6 +9,8 @@ import ./coder, ../muxer, ../../stream/[bufferstream, connection], ../../peerinf
 
 export connection
 
+export Duration, Future
+
 logScope:
   topics = "libp2p mplex"
 

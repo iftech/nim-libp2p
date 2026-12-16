@@ -12,6 +12,8 @@ import ./[automode, key_value, protobuf, message_sender]
 
 export tables, sets, heapqueue, automode, key_value, message_sender
 
+export KadPeer, PeerAddressPolicy, PeerInfo, UnixTimestamp
+
 logScope:
   topics = "libp2p kademlia"
 
@@ -304,6 +306,8 @@ type
       ## so late admission probes cannot resurrect memberships.
 
   Provider* = Peer
+
+type KadPeerRecord* = PeerRecord
 
 func len*(bucket: Bucket): int =
   bucket.peers.len

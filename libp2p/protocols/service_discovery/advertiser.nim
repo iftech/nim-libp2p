@@ -12,6 +12,10 @@ import ../kademlia/[types, protobuf as kademlia_protobuf]
 import
   ./[types, routing_table_manager, service_discovery_metrics, registrar, connection]
 
+export
+  Advertiser, Duration, Future, LPResult, Opt, PeerId, ServiceDiscovery,
+  ServiceDiscoveryConfig, ServiceId, ServiceInfo, Ticket
+
 logScope:
   topics = "libp2p service-discovery"
 

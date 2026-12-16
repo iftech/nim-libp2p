@@ -17,6 +17,8 @@ import stew/byteutils
 import ./utils
 import ../../crypto/rsa
 
+export LPResultError, Result, rsa.RsaPrivateKey
+
 const SupportedAlg = "RS256"
 
 proc toFlattenedJws*(

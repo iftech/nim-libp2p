@@ -5,6 +5,8 @@
 
 import std/strutils, chronos
 
+export TransportAddress
+
 when not defined(windows):
   import stew/io2
 

@@ -7,6 +7,8 @@ import ../../../crypto/crypto
 import ../rpc/messages
 import ./[extensions_types, preamblestore, bandwidth]
 
+export IMReceiving, MessageId, PeerExtensions, PeerId, Preamble, Rng, RPCMsg
+
 logScope:
   topics = "libp2p gossipsub"
 

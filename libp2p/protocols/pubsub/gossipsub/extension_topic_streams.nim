@@ -15,6 +15,8 @@ import ../rpc/[messages, message, protobuf, topicrpc]
 
 export topicrpc, outboundqueue
 
+export Future, Opt, PeerId, Stream, UpdatePeerBehaviorPenaltyProc
+
 const
   TopicStreamsCodec* = ProtoCodec("/gsts/v0beta")
     ## Protocol id of GossipSub topic streams.

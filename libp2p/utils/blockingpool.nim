@@ -28,6 +28,8 @@ import std/[atomics, locks, tables, typetraits]
 import chronos, chronos/threadsync
 import ../results
 
+export Future, LPResult
+
 const JobDiscarded* = "Pool job discarded"
   ## Error cause when `work` returned false, the pool stopped, or the job was queued at stop.
 

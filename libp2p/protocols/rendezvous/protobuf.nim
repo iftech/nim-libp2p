@@ -69,6 +69,8 @@ type
     discover* {.fieldNumber: 5.}: Opt[Discover]
     discoverResponse* {.fieldNumber: 6.}: Opt[DiscoverResponse]
 
+type RendezVousResponseStatus* = ResponseStatus
+
 func shortLog*(response: RegisterResponse): auto =
   (status: response.status, text: response.text.get("").shortLog, ttl: response.ttl)
 

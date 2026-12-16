@@ -16,6 +16,8 @@ import ../protocols/connectivity/dcutr/[client, server]
 
 export reachabilityobservers
 
+export AutonatService, AutoRelayService, Switch
+
 logScope:
   topics = "libp2p hole-punching"
 

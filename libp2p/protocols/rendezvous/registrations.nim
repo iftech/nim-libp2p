@@ -7,6 +7,8 @@ import algorithm, sequtils, sets
 import chronos
 import ./protobuf, ../../peerid
 
+export Moment
+
 type
   RegistrationId* = uint64
 

@@ -13,6 +13,8 @@ import utils/shortlog
 
 export results
 
+export MultiCodec, MultiHash, VBuffer
+
 type
   CidError* {.pure.} = enum
     Error

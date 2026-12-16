@@ -20,6 +20,8 @@ import ../utils/redact
 
 export Asn1Error, results
 
+export Rng
+
 const
   DefaultPublicExponent* = 65537'u32
     ## Default value for RSA public exponent.

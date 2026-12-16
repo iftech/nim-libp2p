@@ -29,6 +29,10 @@ import
 export tables, sets, results, chronicles
 export PubSubPeer, PubSubObserver, RateLimit, protocol, pubsub_errors
 
+export
+  CustomStreamCallbacks, MessageId, MessagePriority, PubSubMessage, PubSubPeerEvent,
+  Rng, RPCMsg, Switch
+
 logScope:
   topics = "libp2p pubsub"
 

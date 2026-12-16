@@ -18,6 +18,10 @@ import
 
 export types.NetworkReachability
 
+export
+  Direction, Future, LPResult, MultiAddress, Muxer, Opt, PeerId, RawConn,
+  StreamTransport, TransportAddress
+
 logScope:
   topics = "libp2p transport"
 

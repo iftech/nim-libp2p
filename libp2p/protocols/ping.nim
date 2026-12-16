@@ -12,6 +12,8 @@ import
 
 export chronicles, rng, connection
 
+export Duration, Future
+
 logScope:
   topics = "libp2p ping"
 

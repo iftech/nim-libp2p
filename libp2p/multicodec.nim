@@ -13,6 +13,8 @@ import vbuffer
 import results
 export results
 
+export VBuffer
+
 const libp2p_multicodec_exts* {.strdefine.} = ""
 
 ## List of officially supported codecs is generated from:

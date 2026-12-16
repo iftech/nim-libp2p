@@ -8,6 +8,8 @@ import ../../peerid
 
 export results
 
+export PeerId
+
 type
   ConnectionId* = uint64
   ObjectId* = seq[byte]

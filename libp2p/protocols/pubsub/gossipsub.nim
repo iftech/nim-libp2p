@@ -31,6 +31,8 @@ import
 
 export types, scoring, behavior, pubsub, results
 
+export Future, GroupId, PartsMetadata, PubSubPeerEvent
+
 when defined(libp2p_testing):
   export sendResponse, broadcastResponse
 

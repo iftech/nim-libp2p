@@ -10,6 +10,8 @@ import ../../[multiaddress, peerid]
 import ../kademlia/[probe_backoff, types]
 import ./[routing_table_manager, types as disco_types]
 
+export MultiAddress, PeerId, ServiceDiscovery
+
 const MaxDialFailureEntries = 1024
   ## Cache size of failed dials; its keys come from remote replies.
 

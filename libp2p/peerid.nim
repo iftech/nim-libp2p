@@ -25,6 +25,10 @@ import ./cid
 
 export results, opt, shortlog, collections
 
+export
+  Cid, FieldHeader, InputStream, OutputStream, PrivateKey, ProtobufExt, PublicKey, Rng,
+  SerializationError, VBuffer
+
 const
   maxInlineKeyLength* = 42
   identityMultihashHeaderLength = 2

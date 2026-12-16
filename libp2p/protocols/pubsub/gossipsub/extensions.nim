@@ -19,6 +19,8 @@ export
   TestExtensionConfig, PartialMessageExtensionConfig, TopicOpts,
   PingPongExtensionConfig, PreambleExtensionConfig
 
+export ControlExtensions, Extension, GroupId, MessageId, PartsMetadata, Rng
+
 proc noopBehaviorPenaltyProc*(_: PeerId, _: float64) {.gcsafe, raises: [].} =
   discard
 

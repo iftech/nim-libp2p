@@ -7,6 +7,8 @@ import std/hashes
 import chronicles, protobuf_serialization
 import ./utils/shortlog
 
+export FieldHeader, InputStream, OutputStream, ProtobufExt, SerializationError
+
 ## A multistream-select protocol id, such as `/ipfs/ping/1.0.0`.
 type ProtoCodec* = distinct string
 

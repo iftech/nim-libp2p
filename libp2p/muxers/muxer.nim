@@ -7,6 +7,8 @@ import chronos, chronicles
 import ../protocodec
 import ../stream/connection, ../errors
 
+export Future, MuxedStream, ProtoCodec, RawConn
+
 logScope:
   topics = "libp2p muxer"
 

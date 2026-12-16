@@ -8,6 +8,10 @@ import ../protocol
 import ../kademlia/[types, find, get, protobuf]
 import ./[types]
 
+export
+  ExtendedPeerRecord, Future, KadMessage, Key, Opt, ServiceDiscovery,
+  SignedExtendedPeerRecord
+
 logScope:
   topics = "libp2p service-discovery"
 

@@ -10,6 +10,8 @@ import ./[key_value, protobuf, store, types]
 
 export store
 
+export KadStoreLimits
+
 const MinExpirySlack = 16
   ## stale heap slots tolerated before a compaction on a small store
 
