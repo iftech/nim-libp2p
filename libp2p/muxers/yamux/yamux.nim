@@ -668,6 +668,8 @@ method handle*(m: Yamux) {.async: (raises: []).} =
           else:
             m.forgetFlushed(header.streamId)
 
+            if header.streamId == 0:
+              raise newException(YamuxError, "Peer opened a stream on stream id 0")
             if header.streamId mod 2 == m.currentId mod 2:
               trace "Peer used our reserved stream id, skipping",
                 id = header.streamId,
