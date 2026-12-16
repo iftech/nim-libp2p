@@ -542,8 +542,7 @@ template initImpl[T: PrivateKey | PublicKey](key: var T, data: openArray[byte]):
         false
     of PKScheme.Ed25519:
       when supported(PKScheme.Ed25519):
-        if (T is PrivateKey or buffer.len == EdPublicKeySize) and
-            init(nkey.edkey, buffer):
+        if init(nkey.edkey, buffer):
           key = nkey
           true
         else:
@@ -842,7 +841,7 @@ proc verify*(sig: Signature, message: openArray[byte], key: PublicKey): bool =
   of PKScheme.Ed25519:
     when supported(PKScheme.Ed25519):
       var signature: EdSignature
-      if sig.data.len == EdSignatureSize and signature.init(sig.data):
+      if signature.init(sig.data):
         signature.verify(message, key.edkey)
       else:
         false
