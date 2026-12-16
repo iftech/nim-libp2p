@@ -461,10 +461,13 @@ proc advertisePeer[E](
 ): Future[bool] {.async: (raises: [CancelledError]).} =
   await rdv.sema.acquire()
   defer:
-    try:
-      rdv.sema.release()
-    except AsyncSemaphoreError:
-      raiseAssert "semaphore released without acquire"
+    when compiles(rdv.sema.release2()):
+      rdv.sema.release2()
+    else:
+      try:
+        rdv.sema.release()
+      except AsyncSemaphoreError:
+        raiseAssert "semaphore released without acquire"
 
   let response = (await rdv.sendRegister(peer, msg)).valueOr:
     return false

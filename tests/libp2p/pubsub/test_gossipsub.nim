@@ -1114,7 +1114,10 @@ suite "GossipSub":
       gossipSub.hasSeen(gossipSub.salt(msgId))
       not receiving.finished()
     await receiving.cancelAndWait()
-    peer.validationSlots.release()
+    when compiles(peer.validationSlots.release2()):
+      peer.validationSlots.release2()
+    else:
+      peer.validationSlots.release()
     await gossipSub.rpcHandler(peer, data)
     checkUntilTimeout:
       gossipSub.mcache.get(msgId).isSome

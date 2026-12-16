@@ -60,7 +60,6 @@ type
     maxReuseFailures: int
     senders: Table[PeerId, PeerMessageSender]
     cleanups: seq[Future[void]]
-      ## Streams given up outside an RPC's own turn: `stop` waits for them.
     stopped: bool
 
   PreparedStream = tuple[stream: Stream, reused: bool]
@@ -166,8 +165,11 @@ proc stop*(ms: MessageSender) {.async: (raises: []), gcsafe.} =
       await stream.reset()
 
   # Streams given up outside an RPC's turn close on their own budget; leaving
-  # them behind would outlive the sender and trip the stream trackers.
-  await noCancel allFutures(move ms.cleanups)
+  # them behind would outlive the sender and trip the stream trackers. A late
+  # dial can last until the dialer timeout. Here we cancel it instead of waiting
+  # until it ends.
+  let cleanups = move ms.cleanups
+  await noCancel cleanups.cancelAndWait()
 
 proc new*(
     T: typedesc[MessageSender],
@@ -210,17 +212,21 @@ proc forget(
     ms.senders.del(peerId)
 
 proc releaseLock(ps: PeerMessageSender) {.raises: [].} =
-  try:
-    ps.lock.release()
-  except AsyncLockError as e:
-    raiseAssert "peer message sender lock released without acquire: " & e.msg
+  when compiles(ps.lock.release2()):
+    ps.lock.release2()
+  else:
+    try:
+      ps.lock.release()
+    except AsyncLockError as e:
+      raiseAssert "peer message sender lock released without acquire: " & e.msg
 
 proc dropLateDial(dialFut: Future[Stream]) {.async: (raises: []), gcsafe.} =
   ## Wait out a dial we stopped waiting for and reset what it opened.
-  ## Cancelling it instead would close the connection the dialer reused, which
-  ## takes down every other stream the peer holds on it.
+  ## Cancelling this task also cancels the dial, but doesn't close a connection
+  ## the dialer reused. This matters when the sender stops but the switch keeps
+  ## running, for example after `KadDHT.stop`.
   try:
-    let stream = await noCancel dialFut
+    let stream = await dialFut
     await stream.reset()
   except CatchableError:
     discard

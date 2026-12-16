@@ -16,6 +16,7 @@ import
     stream/connection,
     switch,
     utils/moment,
+    varint,
   ]
 import ../../../../libp2p/protocols/kademlia/protobuf as kad_protobuf
 import
@@ -26,23 +27,40 @@ import
 import ../utils
 import ../../kademlia/utils as kad_utils
 
+type TypedReplyCase = object
+  replyType: Opt[kad_protobuf.MessageType]
+  adCount: int
+  dialFailures: int
+
+type MistypedRegisterCase = object
+  replyType: Opt[kad_protobuf.MessageType]
+  expectedError: string
+
+proc encodedReply(msg: kad_protobuf.Message): seq[byte] =
+  ## The message with the length prefix that readLp reads.
+  let encoded = msg.encode()
+  @(PB.toBytes(uint64(len(encoded))).toOpenArray()) & encoded
+
 proc sendOver(
-    stream: FaultStream
+    stream: FaultStream,
+    msgType = kad_protobuf.MessageType.getAds,
+    clientNode = setupServiceDiscoveryNode(),
 ): Future[LPResult[kad_protobuf.Message]] {.async: (raises: [CancelledError, LPError]).} =
-  let clientNode = setupServiceDiscoveryNode()
   clientNode.switch = FaultSwitch.new(clientNode.switch, stream)
   let peerId = PeerId.random()
   clientNode.switch.peerStore[AddressBook][peerId] = @[makeMultiAddress("127.0.0.1")]
   await clientNode.send(
     peerId,
-    kad_protobuf.Message(msgType: kad_protobuf.MessageType.getAds, key: makeServiceId()),
+    kad_protobuf.Message(msgType: Opt.some(msgType), key: Opt.some(makeServiceId())),
   )
 
 proc lookupOver(
-    stream: FaultStream, serviceName: string, timeout = InfiniteDuration
+    stream: FaultStream,
+    serviceName: string,
+    timeout = InfiniteDuration,
+    node = setupServiceDiscoveryNode(),
 ): Future[LPResult[seq[Advertisement]]] {.async: (raises: [CancelledError, LPError]).} =
   ## Lookup whose only peer answers every query on `stream`.
-  let node = setupServiceDiscoveryNode()
   node.switch = FaultSwitch.new(node.switch, stream)
   check node.registerInterest(serviceName)
   let peerId = PeerId.random()
@@ -202,3 +220,68 @@ suite "Service Discovery Component - Fault Stream":
       pending.cancelled()
       cancelled.cancels == 1
       cancelled.wasResetLocally()
+
+  asyncTest "lookup keeps a GET_ADS reply only when its type is GET_ADS":
+    let serviceName = "typed-reply-service"
+    let ad = makeAdvertisement(serviceName).encode().get()
+    let cases = [
+      TypedReplyCase(
+        replyType: Opt.some(kad_protobuf.MessageType.getAds),
+        adCount: 1,
+        dialFailures: 0,
+      ),
+      TypedReplyCase(
+        replyType: Opt.none(kad_protobuf.MessageType), adCount: 0, dialFailures: 1
+      ),
+      TypedReplyCase(
+        replyType: Opt.some(kad_protobuf.MessageType.register),
+        adCount: 0,
+        dialFailures: 1,
+      ),
+    ]
+    for tc in cases:
+      checkpoint "reply type " & $tc.replyType
+      let stream = FaultStream.new(
+        reply = encodedReply(
+          kad_protobuf.Message(
+            msgType: tc.replyType,
+            getAds: Opt.some(kad_protobuf.GetAdsMessage(advertisements: @[ad])),
+          )
+        )
+      )
+      defer:
+        await stream.close()
+      let node = setupServiceDiscoveryNode()
+
+      let found = await lookupOver(stream, serviceName, node = node)
+      check:
+        len(found.get()) == tc.adCount
+        len(node.dialFailures) == tc.dialFailures
+
+  asyncTest "a REGISTER request fails and backs the peer off when the reply type is not REGISTER":
+    let cases = [
+      MistypedRegisterCase(
+        replyType: Opt.none(kad_protobuf.MessageType),
+        expectedError:
+          "reply type does not match the request (got none(), want register)",
+      ),
+      MistypedRegisterCase(
+        replyType: Opt.some(kad_protobuf.MessageType.getAds),
+        expectedError:
+          "reply type does not match the request (got ok(getAds), want register)",
+      ),
+    ]
+    for tc in cases:
+      checkpoint "reply type " & $tc.replyType
+      let stream = FaultStream.new(
+        reply = encodedReply(kad_protobuf.Message(msgType: tc.replyType))
+      )
+      defer:
+        await stream.close()
+      let node = setupServiceDiscoveryNode()
+
+      let res = await sendOver(stream, kad_protobuf.MessageType.register, node)
+      check:
+        res.isErr()
+        $res.error() == tc.expectedError
+        len(node.dialFailures) == 1

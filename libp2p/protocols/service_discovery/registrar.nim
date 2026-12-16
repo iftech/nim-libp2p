@@ -66,14 +66,14 @@ proc pruneExpiredAdsThrottled*(registrar: Registrar, advertExpiry: Duration) =
 proc advertiserIps*(
     disco: ServiceDiscovery, advertiser: PeerId, connectionIps: seq[IpAddress] = @[]
 ): seq[IpAddress] {.raises: [].} =
-  ## Prefer IPs from the live connection (`stream.observedAddr`).
-  ## Fall back to peerstore, then self listen addrs for local registration
-  ## when no connection IP is available.
+  ## Remote registrations use only IPs observed on the connection.
   if connectionIps.len > 0:
     return connectionIps
+  if advertiser != disco.switch.peerId:
+    return @[]
 
   var addrs = disco.switch.peerStore[AddressBook][advertiser]
-  if addrs.len == 0 and advertiser == disco.switch.peerInfo.peerId:
+  if addrs.len == 0:
     addrs = disco.switch.peerInfo.addrs
 
   addrs.getIPs()
@@ -104,14 +104,12 @@ proc waitingTime*(
   let serviceSim: float64 = c_s.float64 / advertCacheCap.float64
   let ipSim = registrar.ads.ipTree.ipsMaxScore(advertiserIps)
 
-  var w: float64 =
-    discoConfig.advertExpiry.seconds.float64 * occupancy *
+  let waitNs: float64 =
+    discoConfig.advertExpiry.seconds.float64 * Second.nanoseconds.float64 * occupancy *
     (serviceSim + discoConfig.ipSimCoefficient * ipSim + discoConfig.safetyParam)
 
-  let maxWait = (MaxLowerBoundFactor * discoConfig.advertExpiry).seconds.float64
-  w = round(w.clamp(0.0, maxWait))
-
-  var waitDuration = w.int64.secs
+  let maxWaitNs = (MaxLowerBoundFactor * discoConfig.advertExpiry).nanoseconds.float64
+  var waitDuration = round(waitNs.clamp(0.0, maxWaitNs)).int64.nanoseconds
 
   if serviceId in registrar.timestampService:
     let
@@ -277,12 +275,9 @@ proc registration*(
     inMsg: Message,
     connectionIps: seq[IpAddress] = @[],
 ): Message =
-  let serviceId = inMsg.key.valueOr:
-    trace "Key not set: registration", msg = inMsg
-    return
-
-  if serviceId.len != IdLength:
-    trace "Key does not have service id length: registration", msg = inMsg
+  let serviceId = inMsg.key.valueOr(default(Key))
+  if serviceId.len != IdLength: #nolint
+    trace "Key not set or not of service id length: registration", msg = inMsg
 
     cd_register_requests.inc(
       labelValues = [$kademlia_protobuf.RegistrationStatus.Rejected]
@@ -377,7 +372,8 @@ proc registration*(
 
     return msg
 
-  tWait = min(disco.discoConfig.advertExpiry, tWait)
+  # the wire carries whole seconds; rounding down would open the window before the wait ends
+  tWait = min(disco.discoConfig.advertExpiry, tWait).ceilSeconds().seconds
 
   disco.registrar.updateLowerBounds(serviceId, ips, fullWait, now)
 
