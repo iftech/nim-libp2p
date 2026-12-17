@@ -250,17 +250,14 @@ proc reset(
   channel.clearQueues(newLPStreamEOFError())
 
   channel.sendWindow = 0
-  if isLocal and (
-    channel.localResetCode.isSome or
-    (not channel.isSending and (forceRst or not channel.closedLocally))
-  ):
+  if isLocal:
     try:
-      let header =
-        if channel.localResetCode.isSome:
+      if channel.localResetCode.isSome:
+        await channel.conn.write(
           YamuxHeader.windowUpdate(channel.id, channel.localResetCode.get(), {Rst})
-        else:
-          YamuxHeader.data(channel.id, 0, {Rst})
-      await channel.conn.write(header)
+        )
+      elif not channel.isSending and (forceRst or not channel.closedLocally):
+        await channel.conn.write(YamuxHeader.data(channel.id, 0, {Rst}))
     except CancelledError, LPStreamError:
       discard
   if not channel.closedLocally:

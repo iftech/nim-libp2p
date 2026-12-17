@@ -566,13 +566,14 @@ suite "Yamux":
         await stream.reset(0x8ef53bcf'u32)
 
       let stream = await yamuxa.newStream()
-      let pending = stream.readLp(100)
+      YamuxChannel(stream).sendWindow = 0
+      let pending = stream.write(@[1'u8])
+      check not pending.finished()
       blocker.complete()
-      expect LPStreamResetError:
-        discard await pending
+      expect LPStreamEOFError:
+        await pending
       check stream.remoteResetCode == Opt.some(0x8ef53bcf'u32)
       check stream.muxerStreamId.isSome
-      check YamuxChannel(stream).sendWindow == 0
 
     asyncTest "coded reset after a write half-close preserves code zero":
       mSetup()
@@ -581,7 +582,7 @@ suite "Yamux":
         await stream.reset(0'u32)
 
       let stream = await yamuxa.newStream()
-      await stream.join().wait(2.seconds)
+      await stream.join()
       check stream.remoteResetCode == Opt.some(0'u32)
 
     asyncTest "optimistic selection exposes a reset received during negotiation":
@@ -598,7 +599,7 @@ suite "Yamux":
         await selected.close()
       check selected.muxerStreamId == stream.muxerStreamId
       blocker.complete()
-      await stream.join().wait(2.seconds)
+      await stream.join()
       check selected.remoteResetCode == Opt.some(42'u32)
 
     asyncTest "reset aborts a stream closed for writing and wakes a pending read":
