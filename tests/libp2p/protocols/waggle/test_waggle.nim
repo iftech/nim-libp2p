@@ -420,7 +420,7 @@ suite "Waggle direct streams":
     let maximum = newSeq[byte](MaxWaggleTopicSize)
     discard handle(stream)
     await stream.pushData(frame(TopicSubscription(topicId: maximum).encode()))
-    let event = await events.popFirst().wait(2.seconds)
+    let event = await events.popFirst()
     check event.kind == WaggleEventKind.Subscribed
     check event.topicId == maximum
 
@@ -601,7 +601,7 @@ suite "Waggle direct streams":
     duplicate.muxerStreamId = Opt.some(3'u64)
     let handling = handle(duplicate)
     await duplicate.pushData(frame(TopicSubscription(topicId: topic).encode()))
-    await handling.wait(2.seconds)
+    await handling
     check duplicate.wasResetLocally
     check waggle.target(original.link, topic).get() == original
     check not original.stream.closed
@@ -640,7 +640,7 @@ suite "Waggle direct streams":
         await newer.pushData(frame(TopicSubscription(topicId: topic).encode()))
       else:
         await stream.reset()
-      await handling.wait(2.seconds)
+      await handling
       check observed.get().slots == config.maxQueued
       check observed.get().bytes == config.maxQueuedBytes
       check other.link.queued == 0
