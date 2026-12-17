@@ -7,7 +7,7 @@ import ../../protocodec
 import sequtils, std/[tables]
 import chronos, chronicles, metrics, stew/[endians2, byteutils, objects]
 import ../muxer, ../../stream/connection
-import ../../utils/[shortlog, zeroqueue]
+import ../../utils/[opt, shortlog, zeroqueue]
 
 export muxer
 
@@ -252,12 +252,11 @@ proc reset(
   channel.sendWindow = 0
   if isLocal:
     try:
-      if channel.localResetCode.isSome:
-        await channel.conn.write(
-          YamuxHeader.windowUpdate(channel.id, channel.localResetCode.get(), {Rst})
-        )
-      elif not channel.isSending and (forceRst or not channel.closedLocally):
-        await channel.conn.write(YamuxHeader.data(channel.id, 0, {Rst}))
+      channel.localResetCode.ifValue(code):
+        await channel.conn.write(YamuxHeader.windowUpdate(channel.id, code, {Rst}))
+      else:
+        if not channel.isSending and (forceRst or not channel.closedLocally):
+          await channel.conn.write(YamuxHeader.data(channel.id, 0, {Rst}))
     except CancelledError, LPStreamError:
       discard
   if not channel.closedLocally:
