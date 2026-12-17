@@ -121,6 +121,7 @@ proc waitingTime*(
     registrar: Registrar,
     discoConfig: ServiceDiscoveryConfig,
     serviceId: ServiceId,
+    advertiser: PeerId,
     advertiserIps: seq[IpAddress],
     now: Moment,
 ): WaitingTime {.raises: [].} =
@@ -163,9 +164,18 @@ proc waitingTime*(
     w.ips.add(IpWait(key: ipKey, wait: ipWait))
     return w
 
+  let replaced = registrar.ads.getCachedAd(serviceId, advertiser)
   for ip in advertiserIps:
-    var ipWait =
-      componentWait(discoConfig.ipSimCoefficient * registrar.ads.ipTree.ipScore(ip))
+    var n = registrar.ads.ipTree.countIp(ip)
+    replaced.ifValue(cached):
+      if ip in cached.ips:
+        dec n
+    let score =
+      if n >= discoConfig.ipFree:
+        1.0
+      else:
+        registrar.ads.ipTree.ipScore(ip)
+    var ipWait = componentWait(discoConfig.ipSimCoefficient * score)
     let ipKey = $ip
     ipWait.raiseToBound(registrar.boundIp, ipKey, now)
     w.ips.add(IpWait(key: ipKey, wait: ipWait))
@@ -403,7 +413,8 @@ proc registration*(
   disco.seatSender(serviceId, peerId)
 
   let ips = disco.advertiserIps(peerId, connectionIps)
-  let fullWait = disco.registrar.waitingTime(disco.discoConfig, serviceId, ips, now)
+  let fullWait =
+    disco.registrar.waitingTime(disco.discoConfig, serviceId, peerId, ips, now)
   var tWait = fullWait.total
 
   disco.updateWaitAfterRetry(ticketOpt, unixNow, tWait)
