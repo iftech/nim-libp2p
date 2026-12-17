@@ -10,9 +10,6 @@ proc dispatch(p: Waggle, session: TopicSession, tx: Transmission): bool =
   else:
     false
 
-proc config(p: Waggle, topicId: TopicId): TopicConfig =
-  p.topicConfigs.getOrDefault(topicId, p.defaultTopicConfig)
-
 proc setTopicConfig*(
     p: Waggle, topicId: TopicId, config: TopicConfig
 ): Result[void, string] =

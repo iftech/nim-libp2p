@@ -967,6 +967,56 @@ suite "Waggle direct streams":
       # the snapshot is gone once the configured lifetime has passed
       not waggle.state.hasLocal(topic, objectId, Moment.now() + objectLifetime)
 
+  asyncTest "event senders target exactly one subscription and expire on renewal":
+    let events = queueEvents()
+    let first = registeredConnection()
+    let second = registeredConnection(first.peerId)
+    let original = await inboundSubscription(first)
+    let old = (await events.popFirst()).sender
+    let parallel = await inboundSubscription(second)
+    let current = (await events.popFirst()).sender
+    let msg = ObjectPieces(objectId: @[byte 9])
+    check (await current.send(msg)).get()
+    check (await TestStream(parallel.stream).writes.popFirst()) == frame(msg.encode())
+    check TestStream(original.stream).writes.empty()
+    await original.stream.reset()
+    check (await events.popFirst()).kind == WaggleEventKind.Unsubscribed
+    let replacement = await inboundSubscription(first)
+    let fresh = (await events.popFirst()).sender
+    check not (await old.send(msg)).get()
+    check TestStream(replacement.stream).writes.empty()
+    check (await fresh.send(msg)).get()
+    check (await TestStream(replacement.stream).writes.popFirst()) == frame(
+      msg.encode()
+    )
+
+  asyncTest "topic limits preserve room for another subscriber stream":
+    for byBytes in [false, true]:
+      let msg = ObjectPieces(objectId: @[byte 1])
+      waggle = Waggle.new(
+        config = WaggleConfig(maxQueued: 2, maxQueuedBytes: 2 * msg.encodedSize())
+      )
+      var config = WaggleConfig().defaultTopicConfig
+      if byBytes:
+        config.maxQueuedBytes = msg.encodedSize()
+      else:
+        config.maxQueued = 1
+      check waggle.setTopicConfig(topic, config).isOk
+      let connection = registeredConnection()
+      let hot = await inboundSubscription(connection)
+      let other = await inboundSubscription(connection, otherTopic)
+      let id = hot.link.id
+      check waggle.capacity(id, topic).isSome
+      check waggle.enqueue(hot, msg)
+      let remaining = waggle.capacity(id, topic).get()
+      check (if byBytes: remaining.bytes == 0 else: remaining.slots == 0)
+      check not waggle.enqueue(hot, msg)
+      check waggle.enqueue(other, msg)
+      check not waggle.enqueue(other, msg)
+      discard await TestStream(hot.stream).writes.popFirst()
+      check waggle.enqueue(hot, msg)
+      await waggle.stop()
+
   asyncTest "a message handled after unsubscribe is dropped":
     let events = recordEvents()
     let stream = await outboundSubscription()
@@ -1073,9 +1123,13 @@ suite "Waggle direct streams":
     let second = openStream(peer, wrapped = registeredConnection(peer))
     discard handle(first)
     discard handle(second)
+    var sender: PieceSender
     for stream in [first, second]:
       await stream.pushData(frame(TopicSubscription(topicId: topic).encode()))
-      check (await events.popFirst()).kind == WaggleEventKind.Subscribed
+      let event = await events.popFirst()
+      check event.kind == WaggleEventKind.Subscribed
+      if stream == first:
+        sender = event.sender
 
     let
       started = newAsyncEvent()
@@ -1092,12 +1146,15 @@ suite "Waggle direct streams":
     # send picks the first connection's subscription, admitted first
     let active = waggle.send(peer, topic, msg)
     await started.wait()
-    # the queued send waits for the first connection's write lock
+    # Both calls wait on the same lock. Only the peer-based send can reselect.
+    let scoped = sender.send(msg)
+    check not scoped.finished
     let queued = waggle.send(peer, topic, msg)
     release.fire()
 
     check:
       (await active).isOfError("write failed")
+      not (await scoped).get()
       (await queued).get()
       waggle.subscribers(topic) == @[peer]
     require second.writes.len == 1

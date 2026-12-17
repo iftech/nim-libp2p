@@ -8,7 +8,7 @@
 import ../protocodec
 import std/[sequtils, tables, sets, hashes]
 import chronos, chronicles
-import ./protocol, ./waggle/[messages, shard, state]
+import ./protocol, ./waggle/[messages, shard, state, transport]
 import ../switch, ../crypto/rng, ../muxers/muxer, ../multistream
 import ../stream/connection
 import ../peerid
@@ -16,22 +16,17 @@ from ../utils/future import trackFut
 import ../results as lpresults
 
 export lpresults
+export transport except newPieceSender, retire, readPieces
 
 export protocol, messages, shard, connection, chronicles
 
 logScope:
   topics = "libp2p waggle"
 
-const
-  WaggleCodec* = ProtoCodec("/waggle/1.0") ## Protocol id of Waggle.
-  WaggleInvalidDataCause* = "Invalid Waggle data"
+const WaggleCodec* = ProtoCodec("/waggle/1.0") ## Protocol id of Waggle.
 
 type
   ValidatedTopic = distinct TopicId
-
-  PiecesHandler* = proc(peer: PeerId, topicId: TopicId, msg: ObjectPieces) {.
-    async: (raises: [CancelledError]), gcsafe
-  .}
 
   SubscriptionAttempt* = object
     ## Immediate admission only; receivers may still be negotiating.
@@ -42,6 +37,8 @@ type
     publishFanout*: int
     forwardFanout*: int
     gossipFanout*: int
+    maxQueued*: int ## Per subscription. Zero uses only the connection limit.
+    maxQueuedBytes*: int ## Per subscription. Zero uses only the connection limit.
 
   WaggleConfig* = object
     maxMessageSize*: int = 65536
@@ -68,6 +65,7 @@ type
 
   WaggleEvent* = object
     kind*: WaggleEventKind
+    sender*: PieceSender ## Available only on Subscribed.
     peerId*: PeerId
     connectionId*: ConnectionId
     topicId*: TopicId
@@ -92,7 +90,8 @@ type
     topicId: TopicId
     receiving: bool
     ready: bool
-    lock: AsyncLock
+    sender: PieceSender
+    queuedBytes: int
     link: WaggleConnection
     queue: AsyncQueue[ObjectPieces]
     writer: Future[void]
@@ -133,6 +132,7 @@ proc notify(
     topicId: TopicId,
     msg = ObjectPieces(),
     reason = "",
+    sender: PieceSender = nil,
 ) =
   if p.onEvent == nil or link == nil:
     return
@@ -152,6 +152,7 @@ proc notify(
   p.onEvent(
     WaggleEvent(
       kind: kind,
+      sender: sender,
       peerId: link.muxer.connection.peerId,
       connectionId: link.id,
       topicId: topicId,
@@ -174,10 +175,6 @@ proc findConnection(p: Waggle, stream: Stream): WaggleConnection =
     current = wrapped
 
 proc beginWriter(p: Waggle, session: TopicSession)
-proc writeSession(
-  p: Waggle, target: TopicSession, msg: ObjectPieces
-): Future[LPResult[bool]] {.async: (raises: [CancelledError]).}
-
 proc pendingSlots(p: Waggle, peer: PeerId): tuple[total, perPeer: int] =
   var slots = (total: 0, perPeer: 0)
   for link in p.links:
@@ -194,12 +191,8 @@ proc admit(p: Waggle, stream: Stream, receiving: bool): LPResult[TopicSession] =
       p.streams.countIt(it.stream.peerId == stream.peerId) + pending.perPeer >=
       p.maxStreamsPerPeer:
     return err("Waggle stream limit reached")
-  let session = TopicSession(
-    stream: stream,
-    receiving: receiving,
-    lock: newAsyncLock(),
-    link: p.findConnection(stream),
-  )
+  let session =
+    TopicSession(stream: stream, receiving: receiving, link: p.findConnection(stream))
   p.streams.add(session)
   return ok(session)
 
@@ -232,6 +225,8 @@ proc invalidSubscription(p: Waggle, session: TopicSession, reason: string) =
   p.notify(WaggleEventKind.InvalidData, session.link, session.topicId, reason = reason)
 
 proc validate*(config: TopicConfig): Result[void, string] =
+  if config.maxQueued < 0 or config.maxQueuedBytes < 0:
+    return err("Invalid Waggle topic queue limit")
   if config.publishFanout <= 0 or config.forwardFanout <= 0 or config.gossipFanout < 0:
     return err("Waggle publish/forward fanouts must be positive and gossip nonnegative")
   ok()
@@ -257,7 +252,7 @@ proc new*(
     rng: Rng = nil,
     switch: Switch = nil,
 ): T =
-  ## Queue limits apply per connection across topics, excluding the active write.
+  ## Connection and optional topic queue limits exclude active writes.
   ## If rng is nil, create a generator seeded from system entropy. Inject a seeded
   ## generator for reproducible peer selection, or share the switch generator.
   doAssert config.validate().isOk, "Invalid Waggle configuration"
@@ -304,9 +299,15 @@ proc new*(
         p.invalidSubscription(session, "Topic is not allowed")
         return
       session.setTopic(topicId)
+      session.sender = newPieceSender(stream, p.maxMessageSize)
       if session.link != nil:
         p.beginWriter(session)
-        p.notify(WaggleEventKind.Subscribed, session.link, session.topicId)
+        p.notify(
+          WaggleEventKind.Subscribed,
+          session.link,
+          session.topicId,
+          sender = session.sender,
+        )
       # The subscriber only writes its handshake; further bytes are a violation.
       var unexpected: byte
       try:
@@ -328,11 +329,12 @@ proc new*(
     finally:
       if session != nil:
         p.forget(session)
+        if session.sender != nil:
+          session.sender.retire()
         if session.writer != nil:
           await noCancel session.writer.cancelAndWait()
           session.link.queued -= session.queue.len
-          for msg in session.queue:
-            session.link.queuedBytes -= msg.encodedSize()
+          session.link.queuedBytes -= session.queuedBytes
           p.state.removeSubscription(session.topicId, session.link.id)
           p.notify(WaggleEventKind.Unsubscribed, session.link, session.topicId)
       await noCancel stream.reset()
@@ -359,11 +361,7 @@ proc subscribe*(
     if subscription.len > p.maxMessageSize:
       return err("Waggle subscription exceeds maximum length")
     await stream.writeLp(subscription)
-    while true:
-      let decoded = ObjectPieces.decode(await stream.readLp(p.maxMessageSize))
-      if decoded.isErr:
-        return err(decoded.error, WaggleInvalidDataCause)
-      await handler(stream.peerId, topicId, decoded.get())
+    return await stream.readPieces(topicId, handler, p.maxMessageSize)
   except LPStreamResetError, LPStreamClosedError, LPStreamConnDownError:
     return err(getCurrentExceptionMsg())
   except LPStreamEOFError as exc:
@@ -412,36 +410,11 @@ proc send*(
     let session = p.streams.findSessionOpenWith(peer, topicId)
     if session.isNone:
       return ok(false)
-    let written = await p.writeSession(session.get(), msg)
+    let written = await session.get().sender.send(msg)
     if written.isErr or written.get():
       return written
     # The stream closed before writing; reselect after the lock wait, since
     # subscriptions may have changed while this send was suspended.
-
-proc writeSession(
-    p: Waggle, target: TopicSession, msg: ObjectPieces
-): Future[LPResult[bool]] {.async: (raises: [CancelledError]).} =
-  await target.lock.acquire()
-  try:
-    if target.stream.closed:
-      return ok(false)
-    try:
-      await target.stream.writeLp(msg.encode())
-    except CancelledError as exc:
-      await noCancel target.stream.reset()
-      raise exc
-    except LPStreamError as exc:
-      await noCancel target.stream.reset()
-      return err(exc)
-    return ok(true)
-  finally:
-    when compiles(target.lock.release2()):
-      target.lock.release2()
-    else:
-      try:
-        target.lock.release()
-      except AsyncLockError as exc:
-        raiseAssert exc.msg
 
 proc beginWriter(p: Waggle, session: TopicSession) =
   session.queue = newAsyncQueue[ObjectPieces](p.maxQueued)
@@ -452,7 +425,8 @@ proc beginWriter(p: Waggle, session: TopicSession) =
         dec session.link.queued
         let size = msg.encodedSize()
         session.link.queuedBytes -= size
-        let written = await p.writeSession(session, msg)
+        session.queuedBytes -= size
+        let written = await session.sender.send(msg)
         if written.isErr:
           p.notify(
             WaggleEventKind.StreamFailed,
@@ -476,6 +450,31 @@ proc target(p: Waggle, link: WaggleConnection, topicId: TopicId): Opt[TopicSessi
       return Opt.some(session)
   return Opt.none(TopicSession)
 
+proc config(p: Waggle, topicId: TopicId): TopicConfig =
+  p.topicConfigs.getOrDefault(topicId, p.defaultTopicConfig)
+
+type QueueCapacity* = tuple[slots, bytes: int]
+
+proc remaining(p: Waggle, session: TopicSession): QueueCapacity =
+  let limits = p.config(session.topicId)
+  result =
+    (p.maxQueued - session.link.queued, p.maxQueuedBytes - session.link.queuedBytes)
+  if limits.maxQueued > 0:
+    result.slots = min(result.slots, max(0, limits.maxQueued - session.queue.len))
+  if limits.maxQueuedBytes > 0:
+    result.bytes =
+      min(result.bytes, max(0, limits.maxQueuedBytes - session.queuedBytes))
+
+proc capacity*(
+    p: Waggle, connectionId: ConnectionId, topicId: TopicId
+): Opt[QueueCapacity] =
+  ## Snapshot of the managed send budget. Does not reserve space or include active writes.
+  for link in p.links:
+    if link.id == connectionId:
+      p.target(link, topicId).ifValue(session):
+        return Opt.some(p.remaining(session))
+  Opt.none(QueueCapacity)
+
 proc enqueue(p: Waggle, session: TopicSession, msg: ObjectPieces): bool =
   let link = session.link
   let topicId = session.topicId
@@ -488,13 +487,15 @@ proc enqueue(p: Waggle, session: TopicSession, msg: ObjectPieces): bool =
       "Outgoing message exceeds maximum length",
     )
     return false
-  if link.queued >= p.maxQueued or size > p.maxQueuedBytes - link.queuedBytes:
+  let available = p.remaining(session)
+  if available.slots == 0 or size > available.bytes:
     p.notify(WaggleEventKind.FullQueue, link, topicId)
     return false
   try:
     session.queue.addLastNoWait(msg)
     inc link.queued
     link.queuedBytes += size
+    session.queuedBytes += size
     return true
   except AsyncQueueFullError:
     p.notify(WaggleEventKind.FullQueue, link, topicId)
