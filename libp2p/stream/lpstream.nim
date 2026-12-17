@@ -7,6 +7,7 @@
 {.push raises: [].}
 
 import std/[oids, strutils]
+import pkg/results
 import stew/byteutils
 import chronicles, chronos, metrics
 import ../varint, ../peerinfo, ../multiaddress, ../utils/shortlog, ../errors
@@ -41,6 +42,8 @@ type
     dir*: Direction
     closedWithEOF: bool # prevent concurrent calls
     isResetLocally: bool
+    muxerStreamId*: Opt[uint64] ## Comparable only within one connection and initiator.
+    localResetCode*: Opt[uint32]
     isClosedRemotely*: bool
 
   LPStreamError* = object of LPError
@@ -282,6 +285,10 @@ method closeImpl*(s: LPStream): Future[void] {.async: (raises: [], raw: true), b
   trace "Closed stream", stream = s, objName = s.objName, dir = $s.dir
   newFutureCompleted[void]()
 
+method remoteResetCode*(s: LPStream): Opt[uint32] {.base.} =
+  ## The peer's application code, if a coded reset was received.
+  Opt.none(uint32)
+
 method resetImpl*(s: LPStream): Future[void] {.async: (raises: [], raw: true), base.} =
   ## Default reset fallback for transports without an abort primitive.
   closeImpl(s)
@@ -300,7 +307,9 @@ method close*(s: LPStream): Future[void] {.async: (raises: [], raw: true), base.
   # itself must implement this - once-only check as well, with their own field
   closeImpl(s)
 
-proc resetStream(s: LPStream): Future[void] {.async: (raises: [], raw: true).} =
+proc resetStream(
+    s: LPStream, code: Opt[uint32]
+): Future[void] {.async: (raises: [], raw: true).} =
   ## Abort the stream and best-effort notify the remote peer, if supported.
   ## A stream that is only closed for writing (still open for reading) is aborted too.
   if s.isResetLocally or (not s.closeEvent.isNil and s.closeEvent.isSet()):
@@ -309,11 +318,16 @@ proc resetStream(s: LPStream): Future[void] {.async: (raises: [], raw: true).} =
 
   s.isClosed = true
   s.isResetLocally = true
+  s.localResetCode = code
   libp2p_stream_resets.inc(labelValues = [s.objName, metricLabel(s.dir)])
   resetImpl(s)
 
 template reset*[T: LPStream](s: T): untyped =
-  resetStream(s)
+  resetStream(s, Opt.none(uint32))
+
+template reset*[T: LPStream](s: T, code: uint32): untyped =
+  ## Abort with an application error code when the muxer supports it.
+  resetStream(s, Opt.some(code))
 
 proc closeWithEOF*(s: LPStream): Future[void] {.async: (raises: []).} =
   ## Close the stream and wait for EOF - use this with half-closed streams where
