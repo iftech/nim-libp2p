@@ -328,8 +328,7 @@ suite "Service Discovery Component - Register":
 
     await fut.cancelAndWait()
 
-  asyncTest "a self-registration refresh waits advertExpiry while the self-ad is cached":
-    # TODO: iftech/nim-libp2p#2430
+  asyncTest "a self-registration refresh is not held back by its own IP":
     let disco = setupServiceDiscoveryNode(
       discoConfig = ServiceDiscoveryConfig.new(safetyParam = 0.0)
     )
@@ -351,7 +350,7 @@ suite "Service Discovery Component - Register":
     check:
       firstResponse.status == kad_protobuf.RegistrationStatus.Confirmed
       refreshResponse.status == kad_protobuf.RegistrationStatus.Wait
-      refreshResponse.ticket.get().tWaitFor == disco.discoConfig.advertExpiry
+      refreshResponse.ticket.get().tWaitFor.get() == 1.secs
       disco.countAdsInCache(serviceId) == 1
 
   asyncTest "a Wait ticket without tWaitFor ends the task":
