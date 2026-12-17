@@ -113,7 +113,7 @@ proc waitingTime*(
     serviceId: ServiceId,
     advertiserIps: seq[IpAddress],
     now: Moment,
-): WaitingTime =
+): WaitingTime {.raises: [].} =
   let advertCacheCap = registrar.ads.capacity
   let c = registrar.ads.len.uint64
   let c_s = registrar.ads.serviceCacheAdsLen(serviceId)
@@ -183,7 +183,7 @@ proc waitingTime*(
 
 proc updateLowerBounds*(
     registrar: Registrar, serviceId: ServiceId, w: WaitingTime, now: Moment
-) =
+) {.raises: [].} =
   let prevTimestamp = registrar.timestampService.getOrDefault(serviceId, now)
   let prevBoundTimestamp = registrar.boundService.getOrDefault(serviceId, now)
   let prevWait = prevBoundTimestamp - prevTimestamp
