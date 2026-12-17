@@ -126,8 +126,14 @@ method closeImpl(s: OptimisticStream) {.async: (raises: []).} =
   # Stay open while the wrapped stream is half-closed, so reset() still reaches it.
   s.releaseFut = s.releaseWhenWrappedCloses()
 
+method remoteResetCode(s: OptimisticStream): Opt[uint32] =
+  s.stream.remoteResetCode()
+
 method resetImpl(s: OptimisticStream) {.async: (raises: []).} =
-  await s.stream.reset()
+  if s.localResetCode.isSome:
+    await s.stream.reset(s.localResetCode.get())
+  else:
+    await s.stream.reset()
   if not s.releaseFut.isNil():
     s.releaseFut.cancelSoon()
   await s.release()
@@ -187,6 +193,7 @@ proc selectOptimistic*(
     raise exc
   stream.protocol = proto
   let selected = OptimisticStream(
+    muxerStreamId: stream.muxerStreamId,
     stream: stream,
     protocol: proto,
     peerId: stream.peerId,

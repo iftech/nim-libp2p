@@ -154,6 +154,7 @@ type
     recvQueue: ZeroQueue
     isReset: bool
     remoteReset: bool
+    peerResetCode: Opt[uint32]
     closedRemotely: AsyncEvent
     closedLocally: bool
     receivedData: AsyncEvent
@@ -249,9 +250,17 @@ proc reset(
   channel.clearQueues(newLPStreamEOFError())
 
   channel.sendWindow = 0
-  if isLocal and not channel.isSending and (forceRst or not channel.closedLocally):
+  if isLocal and (
+    channel.localResetCode.isSome or
+    (not channel.isSending and (forceRst or not channel.closedLocally))
+  ):
     try:
-      await channel.conn.write(YamuxHeader.data(channel.id, 0, {Rst}))
+      let header =
+        if channel.localResetCode.isSome:
+          YamuxHeader.windowUpdate(channel.id, channel.localResetCode.get(), {Rst})
+        else:
+          YamuxHeader.data(channel.id, 0, {Rst})
+      await channel.conn.write(header)
     except CancelledError, LPStreamError:
       discard
   if not channel.closedLocally:
@@ -262,6 +271,9 @@ proc reset(
   if not isLocal:
     # If the reset is remote, there's no reason to flush anything.
     channel.recvWindow = 0
+
+method remoteResetCode*(channel: YamuxChannel): Opt[uint32] =
+  channel.peerResetCode
 
 method resetImpl*(channel: YamuxChannel) {.async: (raises: []).} =
   await channel.reset(isLocal = true)
@@ -519,6 +531,7 @@ proc createStream(
   # recvWindow is less than maxRecvWindow
   var stream = YamuxChannel(
     id: id,
+    muxerStreamId: Opt.some(uint64(id)),
     maxRecvWindow: recvWindow,
     recvWindow:
       if recvWindow > YamuxDefaultWindowSize: recvWindow else: YamuxDefaultWindowSize,
@@ -721,6 +734,11 @@ method handle*(m: Yamux) {.async: (raises: []).} =
             )
 
         if header.msgType == WindowUpdate:
+          # With RST, Length is an application error code, never window credit.
+          if MsgFlags.Rst in header.flags:
+            channel.peerResetCode = Opt.some(header.length)
+            await channel.reset()
+            continue
           channel.sendWindow =
             min(channel.sendWindow + int64(header.length), MaxSendWindow)
           if not channel.isSending:
