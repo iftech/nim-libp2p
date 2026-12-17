@@ -474,16 +474,23 @@ proc dispatchGetProviders*(
 
   ok(reply)
 
+type ProvidersHandler* = proc(providers: seq[Provider]) {.gcsafe, raises: [].}
+
 proc getProviders*(
-    kad: KadDHT, key: Key
+    kad: KadDHT, key: Key, onProviders: ProvidersHandler = nil
 ): Future[HashSet[Provider]] {.async: (raises: [CancelledError]), gcsafe.} =
   ## Get providers for a given `key` from the nodes closest to that `key`.
+  ## `onProviders` receives the providers each reply adds, as the reply arrives.
 
   var allProviders: HashSet[Provider]
 
   # Include ourselves if we already provide the key
   if kad.isProvided(key):
-    allProviders.incl(kad.switch.peerInfo.toPeer())
+    let provider = kad.switch.peerInfo.toPeer()
+    allProviders.incl(provider)
+
+    if not onProviders.isNil:
+      onProviders(@[provider])
 
   let onReply = proc(
       peerId: PeerId, msgOpt: Opt[Message], state: LookupState
@@ -491,15 +498,23 @@ proc getProviders*(
     let reply = msgOpt.valueOr:
       return
 
+    # New providers sent by batch
+    var newProviders: seq[Provider]
+
     for provider in reply.providerPeers:
       let idraw = provider.id.valueOr:
         continue
       if PeerId.init(idraw).isErr:
         trace "Invalid peer id received", peerId = provider.id
         continue
+      if provider notin allProviders:
+        newProviders.add(provider)
       if provider.addrs.len > 0:
         allProviders.excl(provider)
       allProviders.incl(provider)
+
+    if newProviders.len > 0 and not onProviders.isNil:
+      onProviders(newProviders)
 
   let enoughProviders = proc(state: LookupState): bool {.gcsafe.} =
     allProviders.len() >= kad.config.replication
