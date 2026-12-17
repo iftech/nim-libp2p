@@ -151,8 +151,6 @@ proc publish*(p: Waggle, topicId: TopicId, shard: WaggleShard): Result[int, stri
 proc processReceived(
     p: Waggle, link: WaggleConnection, topicId: TopicId, msg: ObjectPieces
 ) =
-  if topicId notin p.topics or p.stopping or link notin p.links:
-    return
   let action = p.state.received(topicId, link.id, link.muxer.connection.peerId, msg).valueOr:
     p.notify(WaggleEventKind.InvalidData, link, topicId, msg, error)
     return
