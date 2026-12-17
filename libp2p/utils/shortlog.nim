@@ -32,7 +32,7 @@ func shortLog*(item: string, limit: Natural = ShortDumpMax + 3): string =
   ## Limit the result length, including the ellipsis when both ends are shown.
   if item.len <= limit:
     return item
-  if limit < 3:
+  if limit < 5:
     return item[0 ..< limit]
 
   let
