@@ -8,15 +8,17 @@ import ../../utils/protobuf
 
 export results
 
-# https://github.com/libp2p/specs/pull/732, revision 9328b68
+# https://github.com/ethereum/network-specs/blob/5c424d4/broadcast/waggle.md
 type
-  TopicSubscription* {.proto2.} = object
-    topicId* {.fieldNumber: 1, required.}: seq[byte]
+  TopicSubscription* {.proto3.} = object
+    topicId* {.fieldNumber: 1.}: seq[byte]
 
+  # protobuf_serialization disallows Opt in proto3. Proto2 optional bytes have
+  # identical framing and retain presence even for a zero-length value.
   ObjectPieces* {.proto2.} = object
-    objectId* {.fieldNumber: 2, required.}: seq[byte]
-    piecesMetadata* {.fieldNumber: 3.}: Opt[seq[byte]]
-    pieces* {.fieldNumber: 4.}: Opt[seq[byte]]
+    objectId* {.fieldNumber: 1.}: Opt[seq[byte]]
+    piecesMetadata* {.fieldNumber: 2.}: Opt[seq[byte]]
+    pieces* {.fieldNumber: 3.}: Opt[seq[byte]]
 
 Protobuf.serializerFor(
   [TopicSubscription, ObjectPieces], withMetrics = true, domain = "waggle"

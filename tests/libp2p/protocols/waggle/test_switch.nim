@@ -47,7 +47,7 @@ proc checkResubscribe(restart: bool) {.async.} =
     1
   let received = await nodes[0].waitForEvent(WaggleEventKind.Received)
   check:
-    received.message.objectId == objectId
+    received.message.objectId.get() == objectId
     received.message.pieces == Opt.some(@[byte firstPiece])
 
 suite "Waggle switch integration":
@@ -66,7 +66,7 @@ suite "Waggle switch integration":
     check nodes[0].waggle.publish(topic, BitShard(id: objectId, have: 1)).get() == 1
     let received = await nodes[1].waitForEvent(WaggleEventKind.Received)
     check:
-      received.message.objectId == objectId
+      received.message.objectId.get() == objectId
       received.message.pieces == Opt.some(@[byte 1])
 
   asyncTest "a publishFanout set with setTopicConfig limits how many subscribers a new object reaches":
@@ -100,7 +100,7 @@ suite "Waggle switch integration":
     # object is the later one never received the first
     var arrivedFirst: seq[ObjectId]
     for node in subscribers:
-      arrivedFirst.add((await node.events.popFirst()).message.objectId)
+      arrivedFirst.add((await node.events.popFirst()).message.objectId.get())
     check:
       arrivedFirst.countIt(it == firstId) == publishFanout
       arrivedFirst.countIt(it == laterId) == subscribers.len - publishFanout
@@ -138,7 +138,7 @@ suite "Waggle switch integration":
     check nodes[1].waggle.publish(topic, BitShard(id: objectId, have: 0)).get() == 1
     let reply = await nodes[1].waitForEvent(WaggleEventKind.Received)
     check:
-      reply.message.objectId == objectId
+      reply.message.objectId.get() == objectId
       reply.message.pieces == Opt.some(@[byte allPieces])
 
   asyncTest "pieces a subscriber already holds are not passed to its application":
@@ -167,7 +167,7 @@ suite "Waggle switch integration":
     # one subscription delivers objects in publish order, so the later object arriving
     # first means the held pieces raised no event
     let received = await nodes[1].waitForEvent(WaggleEventKind.Received)
-    check received.message.objectId == laterId
+    check received.message.objectId.get() == laterId
 
   asyncTest "receiving a message advertises the object to a later subscriber":
     const
@@ -193,7 +193,9 @@ suite "Waggle switch integration":
       1
     let advertisement = await nodes[2].waitForEvent(WaggleEventKind.Received)
     check advertisement.message ==
-      ObjectPieces(objectId: objectId, piecesMetadata: Opt.some(@[byte firstPiece]))
+      ObjectPieces(
+        objectId: Opt.some(objectId), piecesMetadata: Opt.some(@[byte firstPiece])
+      )
 
   asyncTest "removing a published object frees capacity for a later subscription":
     const
@@ -227,7 +229,7 @@ suite "Waggle switch integration":
       received.kind == WaggleEventKind.Received
       received.peerId == nodes[1].switch.peerId
       received.topicId == topic
-      received.message.objectId == objectId
+      received.message.objectId.get() == objectId
       nodes[0].events.len == 0
       nodes[0].waggle.publish(topic, snapshot).isOk
 
@@ -283,7 +285,7 @@ suite "Waggle switch integration":
         rejected.peerId == nodes[1].switch.peerId
         rejected.connectionId == received.connectionId
         rejected.topicId == topic
-        rejected.message == ObjectPieces(objectId: objectId)
+        rejected.message == ObjectPieces(objectId: Opt.some(objectId))
         rejected.reason == invalidBitMetadata
 
   asyncTest "the receive stream keeps delivering after invalid metadata":
@@ -314,7 +316,7 @@ suite "Waggle switch integration":
     check nodes[1].waggle.publish(topic, BitShard(id: laterId, have: firstPiece)).get() ==
       1
     let received = await nodes[0].waitForEvent(WaggleEventKind.Received)
-    check received.message.objectId == laterId
+    check received.message.objectId.get() == laterId
 
   asyncTest "stop clears cached objects":
     const
@@ -348,7 +350,7 @@ suite "Waggle switch integration":
       1
     let received = await nodes[1].waitForEvent(WaggleEventKind.Received)
     check:
-      received.message.objectId == objectId
+      received.message.objectId.get() == objectId
       received.message.pieces == Opt.some(@[byte allPieces])
 
   asyncTest "over QUIC, a subscriber can resubscribe after unsubscribe":
@@ -379,7 +381,7 @@ suite "Waggle switch integration":
       1
     let received = await nodes[0].waitForEvent(WaggleEventKind.Received)
     check:
-      received.message.objectId == objectId
+      received.message.objectId.get() == objectId
       received.message.pieces == Opt.some(@[byte firstPiece])
 
   asyncTest "own subscriptions filling the per-peer stream limit report StreamFailed":

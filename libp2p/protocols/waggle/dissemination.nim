@@ -58,7 +58,7 @@ proc advertise(
         WaggleEventKind.InvalidData,
         link,
         topicId,
-        ObjectPieces(objectId: objectId),
+        ObjectPieces(objectId: Opt.some(objectId)),
         error,
       )
       continue
@@ -109,7 +109,7 @@ proc disseminate(
         WaggleEventKind.InvalidData,
         link,
         topicId,
-        ObjectPieces(objectId: objectId),
+        ObjectPieces(objectId: Opt.some(objectId)),
         error,
       )
       continue
@@ -162,4 +162,5 @@ proc processReceived(
       discard p.dispatch(session.get(), action.reply.get())
   if action.emit:
     p.notify(WaggleEventKind.Received, link, topicId, msg)
-  discard p.advertise(topicId, msg.objectId, link)
+  msg.objectId.ifValue(id):
+    discard p.advertise(topicId, id, link)
