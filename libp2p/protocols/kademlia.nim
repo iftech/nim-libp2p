@@ -201,7 +201,7 @@ proc maintainLiveness(kad: KadDHT) {.async: (raises: [CancelledError]).} =
     if launchedProbesCount > 0:
       trace "Liveness scan found replaceable peers", launchedProbesCount
 
-    # one() on a finished future completes without a yield, so the loop spins.
+    # race() on a finished future completes without a yield, so the loop spins.
     let inFlight = kad.livenessProbes.values.toSeq().filterIt(not it.finished())
     if inFlight.len == 0:
       await sleepAsync(kad.config.livenessIdleInterval)
@@ -209,7 +209,7 @@ proc maintainLiveness(kad: KadDHT) {.async: (raises: [CancelledError]).} =
 
     trace "Waiting for in-flight liveness probes", inFlight = inFlight.len
     try:
-      discard await one(inFlight)
+      discard await race(inFlight)
     except ValueError:
       raiseAssert "inFlight is not empty"
     except CancelledError as exc:

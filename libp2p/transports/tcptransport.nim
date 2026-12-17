@@ -214,7 +214,7 @@ proc acceptCon(
 
   let finished =
     try:
-      await one(self.acceptFuts)
+      await race(self.acceptFuts)
     except ValueError:
       raiseAssert "Accept futures should not be empty"
 

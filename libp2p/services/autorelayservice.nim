@@ -101,9 +101,9 @@ proc waitReservationOrPeer*(
     reservations: seq[Future[void]], peerAvailable: AsyncEvent
 ) {.async: (raises: [CancelledError]).} =
   ## Waits for a reservation to finish or `peerAvailable` to fire, then drops both waits.
-  # `or` does not cancel the loser, and a pending `one()` keeps a callback on each reservation
+  # Cancel the losing wait to detach its callbacks from pending reservations.
   let
-    anyReservation = one(reservations)
+    anyReservation = race(reservations)
     peerWait = peerAvailable.wait()
   try:
     await anyReservation or peerWait

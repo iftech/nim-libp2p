@@ -10,6 +10,7 @@ import
     protocols/kademlia,
     protocols/kademlia/types,
     protocols/service_discovery/advertiser,
+    protocols/service_discovery/dial_backoff,
     protocols/service_discovery/discoverer,
     protocols/service_discovery/routing_table_manager,
     protocols/service_discovery/types,
@@ -336,6 +337,9 @@ suite "Service Discovery Component - Lookup Get Ads":
     check:
       found.get().len == 0
       Moment.now() - started < 5.seconds
+      discovererNode.dialBackedOff(
+        registrarNode.switch.peerId, registrarNode.switch.peerAddrs
+      )
 
   asyncTest "lookup reaches an ad behind silent buckets before its timeout":
     const

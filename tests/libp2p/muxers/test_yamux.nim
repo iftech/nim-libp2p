@@ -6,8 +6,13 @@
 import std/importutils
 import sugar
 import
-  ../../../libp2p/
-    [stream/bridgestream, stream/bufferstream, muxers/yamux/yamux, utils/future]
+  ../../../libp2p/[
+    stream/bridgestream,
+    stream/bufferstream,
+    muxers/yamux/yamux,
+    multistream,
+    utils/future,
+  ]
 import ../../tools/unittest
 
 privateAccess(YamuxChannel)
@@ -550,7 +555,52 @@ suite "Yamux":
       expect LPStreamResetError:
         await streamA.writeLp(fromHex("1234"))
 
+      check streamA.remoteResetCode.isNone
       await streamA.close()
+
+    asyncTest "coded reset carries the full u32 without granting window credit":
+      mSetup()
+      let blocker = newBlockerFut()
+      yamuxb.streamHandler = proc(stream: MuxedStream) {.async: (raises: []).} =
+        await blocker
+        await stream.reset(0x8ef53bcf'u32)
+
+      let stream = await yamuxa.newStream()
+      YamuxChannel(stream).sendWindow = 0
+      let pending = stream.write(@[1'u8])
+      check not pending.finished()
+      blocker.complete()
+      expect LPStreamEOFError:
+        await pending
+      check stream.remoteResetCode == Opt.some(0x8ef53bcf'u32)
+      check stream.muxerStreamId.isSome
+
+    asyncTest "coded reset after a write half-close preserves code zero":
+      mSetup()
+      yamuxb.streamHandler = proc(stream: MuxedStream) {.async: (raises: []).} =
+        await stream.closeWrite()
+        await stream.reset(0'u32)
+
+      let stream = await yamuxa.newStream()
+      await stream.join()
+      check stream.remoteResetCode == Opt.some(0'u32)
+
+    asyncTest "optimistic selection exposes a reset received during negotiation":
+      mSetup()
+      let blocker = newBlockerFut()
+      yamuxb.streamHandler = proc(stream: MuxedStream) {.async: (raises: []).} =
+        await blocker
+        await stream.reset(42'u32)
+
+      let stream = await yamuxa.newStream()
+      let selected =
+        await MultistreamSelect.selectOptimistic(stream, ProtoCodec("/test/1"))
+      defer:
+        await selected.close()
+      check selected.muxerStreamId == stream.muxerStreamId
+      blocker.complete()
+      await stream.join()
+      check selected.remoteResetCode == Opt.some(42'u32)
 
     asyncTest "reset aborts a stream closed for writing and wakes a pending read":
       mSetup()
@@ -668,6 +718,17 @@ suite "Yamux":
           header.flags == {}
           header.length == GoAwayStatus.ProtocolError.uint32
           not yamuxb.channels.hasKey(badHeader.streamId)
+
+    asyncTest "Reject Syn on stream id 0 against the dialer":
+      mSetup(startHandlerb = false)
+
+      await connb.write(YamuxHeader.data(streamId = 0'u32, length = 0, {Syn}))
+
+      let header = await connb.readHeader()
+      check:
+        header.msgType == GoAway
+        header.length == GoAwayStatus.ProtocolError.uint32
+        not yamuxa.channels.hasKey(0'u32)
 
     asyncTest "Cleanup caps retained flushed budgets and evicts oldest ids":
       mSetup(startHandlera = false, startHandlerb = false)

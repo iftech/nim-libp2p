@@ -111,6 +111,11 @@ proc completeWrite(
     msgLen: int,
 ): Future[void] {.async: (raises: [CancelledError, LPStreamError]).} =
   withExceptions:
+    # Let the transport finish sending whole frames if the caller is cancelled.
+    # A partial frame would desynchronise the stream.
+    if not fut.finished():
+      await fut.join()
+
     # StreamTransport will only return written < msg.len on fatal failures where
     # further writing is not possible - in such cases, we'll raise here,
     # since we don't return partial writes lengths

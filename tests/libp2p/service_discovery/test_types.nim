@@ -149,3 +149,11 @@ suite "Service Discovery types":
       bytes.len <= ServiceDiscoveryMaxMsgSize
       response.closerPeers.len in 1 ..< closerPeers.len
       response.closerPeers == closerPeers[0 ..< response.closerPeers.len]
+
+  test "ServiceDiscoveryConfig rejects occupancyExp above MaxP_occ":
+    const TooLargeP_occ = MaxP_occ + 1.0
+
+    check ServiceDiscoveryConfig.new(occupancyExp = MaxP_occ).occupancyExp == MaxP_occ
+    expect AssertionDefect:
+      check ServiceDiscoveryConfig.new(occupancyExp = TooLargeP_occ).occupancyExp ==
+        TooLargeP_occ

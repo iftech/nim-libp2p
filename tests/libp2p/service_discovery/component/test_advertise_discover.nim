@@ -83,10 +83,9 @@ suite "Service Discovery Component - Advertise Discover":
     check not discovererNode.rtManager.hasService(serviceHash)
 
   asyncTest "two advertisers register the same service - both discoverable":
-    # Zeroed safety/IP terms and a large cache cap keep the wait time under 0.5s,
-    # so both ads are admitted on the first REGISTER with no flaky retry window.
+    # A zero wait admits both ads on the first REGISTER, with no flaky retry window.
     let conf = ServiceDiscoveryConfig.new(
-      safetyParam = 0.0, ipSimCoefficient = 0.0, advertCacheCap = 1_000_000
+      safetyParam = 0.0, ipSimCoefficient = 0.0, advertCacheCap = ZeroWaitCacheCap
     )
     let registrarNode = setupServiceDiscoveryNode(discoConfig = conf)
     let advertiserA = setupServiceDiscoveryNode(discoConfig = conf)
@@ -396,7 +395,9 @@ suite "Service Discovery Component - Advertise Discover":
       lateRegistrar.countAdsInCache(serviceId) == 1
 
   asyncTest "an IPv6-only node is subject to IP-similarity throttling like an IPv4 node":
-    let registrarNode = setupServiceDiscoveryNode()
+    let registrarNode = setupServiceDiscoveryNode(
+      discoConfig = ServiceDiscoveryConfig.new(safetyParam = 0.0)
+    )
     let advertiserNode = setupServiceDiscoveryNode(addresses = @[TcpAutoAddressIP6()])
     startAndDeferStop(@[registrarNode, advertiserNode])
     await connect(registrarNode, advertiserNode)
@@ -415,7 +416,9 @@ suite "Service Discovery Component - Advertise Discover":
     check registrarNode.countAdsInCache(secondServiceId) == 0
 
   asyncTest "a dual-stack node follows the normal path and is told to Wait":
-    let registrarNode = setupServiceDiscoveryNode()
+    let registrarNode = setupServiceDiscoveryNode(
+      discoConfig = ServiceDiscoveryConfig.new(safetyParam = 0.0)
+    )
     let advertiserNode =
       setupServiceDiscoveryNode(addresses = @[TcpAutoAddressIP4(), TcpAutoAddressIP6()])
     startAndDeferStop(@[registrarNode, advertiserNode])

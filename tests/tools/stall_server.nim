@@ -33,6 +33,15 @@ proc waitAccepted*(stall: StallServer) {.async: (raises: [CancelledError]).} =
   while stall.accepted.len == 0:
     await sleepAsync(10.milliseconds)
 
+proc waitClosed*(stall: StallServer) {.async: (raises: [CancelledError]).} =
+  ## Wait for the dialer to close the first accepted connection.
+  await stall.waitAccepted()
+  try:
+    discard await stall.accepted[0].read()
+  except TransportError:
+    # A reset from the dialer also closes the connection.
+    discard
+
 proc stop*(stall: StallServer) {.async: (raises: []).} =
   # `stop2` over `stop`: the raising variant would break `raises: []` here.
   stall.server.stop2().isOkOr:

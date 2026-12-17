@@ -73,7 +73,7 @@ suite "Service Discovery Component - Register":
   teardown:
     checkTrackers()
 
-  asyncTest "first REGISTER with no ticket returns Confirm":
+  asyncTest "first REGISTER with no ticket returns Wait and a ticket at defaults":
     let registrarNode = setupServiceDiscoveryNode()
     let advertiserNode = setupServiceDiscoveryNode()
     startAndDeferStop(@[registrarNode, advertiserNode])
@@ -86,7 +86,10 @@ suite "Service Discovery Component - Register":
     let regResp =
       await advertiserNode.sendRegister(registrarNode.switch.peerId, serviceId, adBytes)
     check regResp.isOk()
-    check regResp.get().status == kad_protobuf.RegistrationStatus.Confirmed
+    check regResp.get().status == kad_protobuf.RegistrationStatus.Wait
+    check regResp.get().ticket.isSome()
+    check regResp.get().ticket.get().tWaitFor == Opt.some(Second)
+    check registrarNode.countAdsInCache(serviceId) == 0
 
   asyncTest "REGISTER with out-of-window ticket ignores ticket and returns Rejected":
     let registrarNode = setupServiceDiscoveryNode()
@@ -121,7 +124,9 @@ suite "Service Discovery Component - Register":
   asyncTest "back-to-back REGISTERs return identical waits":
     # Anti-grinding: tMod + tWaitFor (eligibility moment) must never move earlier across retries.
     # Seed another advertiser's ad so occupancy forces Wait for a first-time registration.
-    let registrarNode = setupServiceDiscoveryNode()
+    let registrarNode = setupServiceDiscoveryNode(
+      discoConfig = ServiceDiscoveryConfig.new(safetyParam = 0.0)
+    )
     let advertiserNode = setupServiceDiscoveryNode()
     let seederNode = setupServiceDiscoveryNode()
     startAndDeferStop(@[registrarNode, advertiserNode, seederNode])
@@ -158,8 +163,13 @@ suite "Service Discovery Component - Register":
       third.tMod.get() >= second.tMod.get()
 
   asyncTest "REGISTER replaces ad for the same advertiser":
-    # Zero wait without a sub-second expiry, which whole-second timestamps would prune between REGISTERs.
-    let conf = ServiceDiscoveryConfig.new(advertExpiry = 1.secs, ipSimCoefficient = 0.0)
+    # A sub-second expiry would prune the ad between REGISTERs, so the cap gives the zero wait.
+    let conf = ServiceDiscoveryConfig.new(
+      advertExpiry = 1.secs,
+      advertCacheCap = ZeroWaitCacheCap,
+      safetyParam = 0.0,
+      ipSimCoefficient = 0.0,
+    )
     let registrarNode = setupServiceDiscoveryNode(discoConfig = conf)
     let advertiserNode = setupServiceDiscoveryNode(discoConfig = conf)
 
@@ -226,8 +236,9 @@ suite "Service Discovery Component - Register":
     check registrarNode.getAdsInCache(serviceId)[0].data.seqNo == 2
 
   asyncTest "REGISTER with invalid-signature ticket is rejected":
-    let conf =
-      ServiceDiscoveryConfig.new(advertCacheCap = 10, registrationWindow = 5.secs)
+    let conf = ServiceDiscoveryConfig.new(
+      advertCacheCap = 10, registrationWindow = 5.secs, safetyParam = 0.0
+    )
     let registrarNode = setupServiceDiscoveryNode(discoConfig = conf)
     let maloryNode = setupServiceDiscoveryNode(discoConfig = conf)
     let legitimateNode = setupServiceDiscoveryNode(discoConfig = conf)
@@ -319,7 +330,9 @@ suite "Service Discovery Component - Register":
 
   asyncTest "a self-registration refresh waits advertExpiry while the self-ad is cached":
     # TODO: iftech/nim-libp2p#2430
-    let disco = setupServiceDiscoveryNode()
+    let disco = setupServiceDiscoveryNode(
+      discoConfig = ServiceDiscoveryConfig.new(safetyParam = 0.0)
+    )
     startAndDeferStop(@[disco])
 
     let serviceName = "self-refresh-service"

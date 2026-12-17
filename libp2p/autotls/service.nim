@@ -502,7 +502,7 @@ proc brokerAddrs(
         if notStarted.len > 0:
           let waits = notStarted.mapIt(it.onRunning.wait())
           try:
-            discard await one(waits)
+            discard await race(waits)
           except ValueError:
             # The list cannot normally be empty after the check above; retain the
             # guard because a future combinator rejects an empty sequence.

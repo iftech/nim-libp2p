@@ -50,3 +50,17 @@ proc newHalfCloseStream*(inner: Connection): HalfCloseStream =
   let stream = HalfCloseStream(inner: inner)
   stream.initStream()
   stream
+
+type HeldOpenStream* = ref object of HalfCloseStream
+  ## Close is a half-close that only reset ends, as in yamux without a remote Fin
+
+method closeImpl*(s: HeldOpenStream) {.async: (raises: []).} =
+  discard
+
+method resetImpl*(s: HeldOpenStream) {.async: (raises: []).} =
+  await procCall Connection(s).closeImpl()
+
+proc newHeldOpenStream*(inner: Connection): HeldOpenStream =
+  let stream = HeldOpenStream(inner: inner)
+  stream.initStream()
+  stream
