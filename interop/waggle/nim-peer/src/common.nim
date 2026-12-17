@@ -16,14 +16,20 @@ proc newInteropPeer*(address: string): InteropPeer =
   let
     parts = address.rsplit("/p2p/", maxsplit = 1)
     random = newRng()
-    switch = SwitchBuilder
-      .new()
-      .withRng(random)
-      .withAddress(MultiAddress.init("/ip4/127.0.0.1/tcp/0").get())
-      .withTcpTransport()
-      .withYamux()
-      .withNoise()
-      .build()
+    builder = SwitchBuilder.new().withRng(random)
+    switch =
+      if parts[0].endsWith("/quic-v1"):
+        builder
+          .withAddress(MultiAddress.init("/ip4/127.0.0.1/udp/0/quic-v1").get())
+          .withQuicTransport()
+          .build()
+      else:
+        builder
+          .withAddress(MultiAddress.init("/ip4/127.0.0.1/tcp/0").get())
+          .withTcpTransport()
+          .withYamux()
+          .withNoise()
+          .build()
     client = InteropPeer(
       peer: PeerId.init(parts[1]).get(),
       address: MultiAddress.init(parts[0]).get(),

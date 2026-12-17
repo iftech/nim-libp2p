@@ -64,6 +64,7 @@ async fn listen(address_file: &str, topics: &[u8]) -> anyhow::Result<Peer> {
             noise::Config::new,
             yamux::Config::default,
         )?
+        .with_quic()
         .with_behaviour(|_| Behaviour::new(Config::default()))?
         .with_swarm_config(|config| config.with_idle_connection_timeout(Duration::from_secs(60)))
         .build();
@@ -76,7 +77,12 @@ async fn listen(address_file: &str, topics: &[u8]) -> anyhow::Result<Peer> {
             .context("duplicate topic")?;
         receivers.insert(id, receiver.boxed());
     }
-    swarm.listen_on("/ip4/127.0.0.1/tcp/0".parse()?)?;
+    let address = match std::env::args().nth(3).as_deref() {
+        Some("quic") => "/ip4/127.0.0.1/udp/0/quic-v1",
+        None | Some("yamux") => "/ip4/127.0.0.1/tcp/0",
+        Some(other) => bail!("unknown transport: {other}"),
+    };
+    swarm.listen_on(address.parse()?)?;
 
     loop {
         match swarm.select_next_some().await {
