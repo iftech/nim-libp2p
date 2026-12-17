@@ -36,6 +36,10 @@ type HalfCloseStream* = ref object of Connection
   ## Close ends only the wrapper, so reads reach the open inner stream
   inner: Connection
 
+method atEof*(s: HalfCloseStream): bool =
+  ## EOF comes from the inner stream, as reads do
+  s.inner.atEof()
+
 method readOnce*(
     s: HalfCloseStream, pbytes: pointer, nbytes: int
 ): Future[int] {.async: (raises: [CancelledError, LPStreamError], raw: true).} =
