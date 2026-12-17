@@ -30,10 +30,10 @@ func shortLog*(item: openArray[byte]): string =
 
 func shortLog*(item: string, limit: Natural = ShortDumpMax + 3): string =
   ## Limit the result length, including the ellipsis when both ends are shown.
+  ## The limit must be at least 5.
+  doAssert limit >= 5, "shortLog limit must be at least 5"
   if item.len <= limit:
     return item
-  if limit < 5:
-    return item[0 ..< limit]
 
   let
     prefixLength = (limit - 3) div 2

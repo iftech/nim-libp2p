@@ -37,10 +37,10 @@ suite "Short log":
       shortLog("01234567", 8) == "01234567"
       shortLog("012345678", 8) == "01...678"
       shortLog("012345", 5) == "0...5"
-      shortLog("01234", 4) == "0123"
-      shortLog("0123", 3) == "012"
-      shortLog("0123", 2) == "01"
-      shortLog("0123", 0) == ""
+
+  test "string limits below five are invalid even for values that fit":
+    expect AssertionDefect:
+      discard shortLog("1234", 4)
 
   test "optional values use inner formatters, fallbacks, and unset markers":
     check:
