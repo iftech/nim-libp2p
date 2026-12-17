@@ -480,7 +480,7 @@ proc getProviders*(
     kad: KadDHT, key: Key, onProviders: ProvidersHandler = nil
 ): Future[HashSet[Provider]] {.async: (raises: [CancelledError]), gcsafe.} =
   ## Get providers for a given `key` from the nodes closest to that `key`.
-  ## `onProviders` receives the providers each reply adds, as the reply arrives.
+  ## `onProviders` receives each provider once, as soon as it is found.
 
   var allProviders: HashSet[Provider]
 
