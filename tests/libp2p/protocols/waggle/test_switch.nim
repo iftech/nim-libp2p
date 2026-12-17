@@ -34,6 +34,15 @@ proc checkResubscribe(restart: bool) {.async.} =
   check unsubscribed.connectionId == subscribed.connectionId
   let renewed = await nodes[1].waitForEvent(WaggleEventKind.Subscribed)
   check renewed.connectionId == subscribed.connectionId
+  let opened = await nodes[0].receiveEvents.popFirst()
+  let closed = await nodes[0].receiveEvents.popFirst()
+  let reopened = await nodes[0].receiveEvents.popFirst()
+  check:
+    opened.kind == WaggleEventKind.ReceiveStreamOpened
+    closed.kind == WaggleEventKind.ReceiveStreamClosed
+    closed.connectionId == opened.connectionId
+    reopened.kind == WaggleEventKind.ReceiveStreamOpened
+    reopened.topicId == topic
   check nodes[1].waggle.publish(topic, BitShard(id: objectId, have: firstPiece)).get() ==
     1
   let received = await nodes[0].waitForEvent(WaggleEventKind.Received)
