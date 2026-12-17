@@ -413,6 +413,17 @@ suite "Waggle direct streams":
     check waggle.subscribe(newSeq[byte](1025)).isErr
     check WaggleConfig(maxTopicSize: 1025).validate().isErr
 
+  asyncTest "a maximum-size inbound subscription fits the handshake limit":
+    let events = queueEvents(WaggleConfig(maxMessageSize: 1))
+    let connection = registeredConnection()
+    let stream = openStream(connection.peerId, connection)
+    let maximum = newSeq[byte](MaxWaggleTopicSize)
+    discard handle(stream)
+    await stream.pushData(frame(TopicSubscription(topicId: maximum).encode()))
+    let event = await events.popFirst().wait(2.seconds)
+    check event.kind == WaggleEventKind.Subscribed
+    check event.topicId == maximum
+
   asyncTest "subscribe rejects duplicate topics and releases them after cancellation":
     let stream = openStream()
     let receiving = receive(stream)
@@ -581,6 +592,60 @@ suite "Waggle direct streams":
     await stream.reset()
     await handling
     check waggle.subscribers(topic).len == 0
+
+  asyncTest "an unregistered stream cannot replace a managed subscription":
+    let connection = registeredConnection()
+    let original = await inboundSubscription(connection)
+    original.stream.muxerStreamId = Opt.some(1'u64)
+    let duplicate = openStream(connection.peerId)
+    duplicate.muxerStreamId = Opt.some(3'u64)
+    let handling = handle(duplicate)
+    await duplicate.pushData(frame(TopicSubscription(topicId: topic).encode()))
+    await handling.wait(2.seconds)
+    check duplicate.wasResetLocally
+    check waggle.target(original.link, topic).get() == original
+    check not original.stream.closed
+
+  asyncTest "unsubscribe and replacement free queue capacity before notifying":
+    for replace in [false, true]:
+      let msg = ObjectPieces(pieces: Opt.some(@[byte 1]))
+      let config = WaggleConfig(maxQueued: 1, maxQueuedBytes: msg.encodedSize())
+      var observed: Opt[QueueCapacity]
+      proc onEvent(event: WaggleEvent) {.gcsafe, raises: [].} =
+        if event.kind == WaggleEventKind.Unsubscribed and event.topicId == topic:
+          observed = waggle.capacity(event.connectionId, otherTopic)
+
+      waggle = Waggle.new(config = config, onEvent = onEvent)
+      let connection = registeredConnection()
+      let other = await inboundSubscription(connection, otherTopic)
+      let stream = openStream(connection.peerId, connection)
+      stream.muxerStreamId = Opt.some(1'u64)
+      let handling = handle(stream)
+      await handshake(stream)
+      let session = waggle.target(other.link, topic).get()
+      let started = newAsyncEvent()
+      stream.writeHandler = proc(
+          data: sink seq[byte]
+      ) {.async: (raises: [CancelledError, LPStreamError]).} =
+        started.fire()
+        await waitForCancellation()
+
+      check waggle.enqueue(session, msg)
+      await started.wait()
+      check waggle.enqueue(session, msg)
+      if replace:
+        let newer = openStream(connection.peerId, connection)
+        newer.muxerStreamId = Opt.some(3'u64)
+        discard handle(newer)
+        await newer.pushData(frame(TopicSubscription(topicId: topic).encode()))
+      else:
+        await stream.reset()
+      await handling.wait(2.seconds)
+      check observed.get().slots == config.maxQueued
+      check observed.get().bytes == config.maxQueuedBytes
+      check other.link.queued == 0
+      check other.link.queuedBytes == 0
+      await waggle.stop()
 
   asyncTest "the highest stream ID wins even when handshakes finish out of order":
     let events = queueEvents()

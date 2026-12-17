@@ -115,6 +115,7 @@ type
     ready: bool
     replaced: bool
     sender: PieceSender
+    queued: int
     queuedBytes: int
     link: WaggleConnection
     queue: AsyncQueue[ObjectPieces]
@@ -278,6 +279,7 @@ proc validate*(config: WaggleConfig): Result[void, string] =
   ok()
 
 proc releaseQueued(session: TopicSession, slots, bytes: int) =
+  session.queued -= slots
   session.link.queued -= slots
   session.link.queuedBytes -= bytes
   session.queuedBytes -= bytes
@@ -300,6 +302,26 @@ proc closeReason(stream: Stream, link: WaggleConnection): WaggleCloseReason =
   if stream.localResetCode == Opt.some(ProtocolViolation):
     return WaggleCloseReason.ProtocolViolation
   WaggleCloseReason.Unknown
+
+proc retireSubscription(
+    p: Waggle,
+    session: TopicSession,
+    reason: WaggleCloseReason,
+    resetCode = Opt.none(uint32),
+) =
+  session.ready = false
+  session.sender.retire()
+  let link = session.link
+  # Release the budget before callbacks can publish on another topic.
+  session.releaseQueued(session.queued, session.queuedBytes)
+  p.state.removeSubscription(session.topicId, link.id)
+  p.notify(
+    WaggleEventKind.Unsubscribed,
+    link,
+    session.topicId,
+    closeReason = reason,
+    resetCode = resetCode,
+  )
 
 proc new*(
     T: typedesc[Waggle],
@@ -362,7 +384,8 @@ proc new*(
       if previous != nil:
         let oldId = previous.stream.muxerStreamId
         let newId = stream.muxerStreamId
-        if oldId.isNone or newId.isNone:
+        if session.link == nil or previous.link != session.link or oldId.isNone or
+            newId.isNone:
           p.invalidSubscription(session, "Duplicate Waggle topic stream")
           return
         if oldId.get() >= newId.get():
@@ -370,16 +393,7 @@ proc new*(
           return
         # Retire synchronously. Late writer cleanup must not erase the new view.
         previous.replaced = true
-        previous.ready = false
-        previous.sender.retire()
-        if previous.link != nil:
-          p.state.removeSubscription(previous.topicId, previous.link.id)
-          p.notify(
-            WaggleEventKind.Unsubscribed,
-            previous.link,
-            previous.topicId,
-            closeReason = WaggleCloseReason.Replaced,
-          )
+        p.retireSubscription(previous, WaggleCloseReason.Replaced)
       session.setTopic(topicId)
       session.sender = newPieceSender(stream, p.maxMessageSize)
       if session.link != nil:
@@ -415,19 +429,14 @@ proc new*(
     finally:
       if session != nil:
         p.forget(session)
-        session.sender.retire()
         if session.writer != nil:
           if not session.replaced:
-            p.state.removeSubscription(session.topicId, session.link.id)
-            p.notify(
-              WaggleEventKind.Unsubscribed,
-              session.link,
-              session.topicId,
-              closeReason = stream.closeReason(session.link),
-              resetCode = stream.remoteResetCode,
+            p.retireSubscription(
+              session, stream.closeReason(session.link), stream.remoteResetCode
             )
           await noCancel session.writer.cancelAndWait()
-          session.releaseQueued(session.queue.len, session.queuedBytes)
+        else:
+          session.sender.retire()
       await noCancel stream.reset()
 
   p.codec = WaggleCodec
@@ -531,9 +540,12 @@ proc beginWriter(p: Waggle, session: TopicSession) =
     try:
       while true:
         let msg = await session.queue.popFirst()
+        # Retirement may release this message while popFirst is resuming.
+        if not session.ready:
+          return
         session.releaseQueued(1, msg.encodedSize())
         let written = await session.sender.send(msg)
-        if session.replaced:
+        if not session.ready:
           return
         if written.isErr:
           p.notify(
@@ -608,6 +620,7 @@ proc enqueue(p: Waggle, session: TopicSession, msg: ObjectPieces): bool =
   try:
     session.queue.addLastNoWait(msg)
     inc link.queued
+    inc session.queued
     link.queuedBytes += size
     session.queuedBytes += size
     return true

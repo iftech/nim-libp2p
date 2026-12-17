@@ -150,6 +150,19 @@ suite "Waggle managed dissemination":
       await node.protocol.start()
     return node
 
+  proc firstEvent(node: Node, kind: WaggleEventKind): Future[WaggleEvent] {.async.} =
+    for event in node.events:
+      if event.kind == kind:
+        return event
+    let received = newFuture[WaggleEvent]()
+    node.onEvent = proc(event: WaggleEvent) {.gcsafe, raises: [].} =
+      if event.kind == kind and not received.finished:
+        received.complete(event)
+    try:
+      return await received
+    finally:
+      node.onEvent = nil
+
   proc connect(a, b: Node): Future[(Muxer, Muxer)] {.async.} =
     let accepting = listener.accept()
     let outgoing = await dialer.dial(listener.addrs[0])
@@ -528,17 +541,14 @@ suite "Waggle managed dissemination":
     check await MultistreamSelect.new().select(stream, WaggleCodec)
     await stream.writeLp(TopicSubscription(topicId: topic).encode())
     await stream.closeWrite()
-    checkUntilTimeout:
-      publisher.protocol.subscribers(topic).len == 1
+    let subscribed = await publisher.firstEvent(WaggleEventKind.Subscribed)
+    check subscribed.topicId == topic
     let msg = ObjectPieces(pieces: Opt.some(@[byte 1]))
     check (await publisher.protocol.send(subscriber.peer, topic, msg)).get()
     check ObjectPieces.decode(await stream.readLp(100)).get() == msg
     await stream.reset(WaggleUnsubscribe)
-    checkUntilTimeout:
-      publisher.events.anyIt(
-        it.kind == WaggleEventKind.Unsubscribed and
-          it.closeReason == WaggleCloseReason.Unsubscribed
-      )
+    let ended = await publisher.firstEvent(WaggleEventKind.Unsubscribed)
+    check ended.closeReason == WaggleCloseReason.Unsubscribed
 
   asyncTest "topic whitelist and configuration limits apply locally and remotely":
     let a = await newNode()
@@ -564,15 +574,12 @@ suite "Waggle managed dissemination":
     ).isErr
     discard b.protocol.subscribe(@[byte 2]).get()
     discard await connect(a, b)
-    checkUntilTimeout:
-      b.protocol.subscribers(topic).len == 1
+    let subscribed = await b.firstEvent(WaggleEventKind.Subscribed)
+    check subscribed.topicId == topic
+    let ended = await b.firstEvent(WaggleEventKind.ReceiveStreamClosed)
+    check ended.closeReason == WaggleCloseReason.NotInterested
+    check ended.resetCode == Opt.some(WaggleNotInterested)
     check a.protocol.subscribers(@[byte 2]).len == 0
-    checkUntilTimeout:
-      b.events.anyIt(
-        it.kind == WaggleEventKind.ReceiveStreamClosed and
-          it.closeReason == WaggleCloseReason.NotInterested and
-          it.resetCode == Opt.some(WaggleNotInterested)
-      )
 
   asyncTest "stopping Waggle preserves the shared connection":
     let a = await newNode(managed = true)
