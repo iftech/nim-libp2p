@@ -114,8 +114,7 @@ suite "Service Discovery Component - Advertise Discover":
           found.containsPeer(advertiserB)
 
   asyncTest "one advertiser provides two services - both discoverable":
-    # TODO: vacp2p/nim-libp2p#2430 service-disco: missing API for multi-service registration
-    let conf = ServiceDiscoveryConfig.new(safetyParam = 0.0, ipSimCoefficient = 0.0)
+    let conf = ServiceDiscoveryConfig.new(safetyParam = 0.0)
     let registrarNode = setupServiceDiscoveryNode(discoConfig = conf)
     let advertiserNode = setupServiceDiscoveryNode(discoConfig = conf)
     let discovererNode = setupServiceDiscoveryNode(discoConfig = conf)
@@ -330,9 +329,7 @@ suite "Service Discovery Component - Advertise Discover":
     check advertiserNode.countAdsInCache(serviceId) == 0
 
   asyncTest "auto-advertise on start":
-    # Using ipSimCoefficient = 0.0 to not trigger sybil protection when advertising multiple services
-    # TODO: vacp2p/nim-libp2p#2430 service-disco: missing API for multi-service registration
-    let conf = ServiceDiscoveryConfig.new(safetyParam = 0.0, ipSimCoefficient = 0.0)
+    let conf = ServiceDiscoveryConfig.new(safetyParam = 0.0)
     let registrarNode = setupServiceDiscoveryNode(discoConfig = conf)
     let discovererNode = setupServiceDiscoveryNode(discoConfig = conf)
 
@@ -396,7 +393,7 @@ suite "Service Discovery Component - Advertise Discover":
 
   asyncTest "an IPv6-only node is subject to IP-similarity throttling like an IPv4 node":
     let registrarNode = setupServiceDiscoveryNode(
-      discoConfig = ServiceDiscoveryConfig.new(safetyParam = 0.0)
+      discoConfig = ServiceDiscoveryConfig.new(safetyParam = 0.0, ipFree = 1)
     )
     let advertiserNode = setupServiceDiscoveryNode(addresses = @[TcpAutoAddressIP6()])
     startAndDeferStop(@[registrarNode, advertiserNode])
@@ -417,7 +414,7 @@ suite "Service Discovery Component - Advertise Discover":
 
   asyncTest "a dual-stack node follows the normal path and is told to Wait":
     let registrarNode = setupServiceDiscoveryNode(
-      discoConfig = ServiceDiscoveryConfig.new(safetyParam = 0.0)
+      discoConfig = ServiceDiscoveryConfig.new(safetyParam = 0.0, ipFree = 1)
     )
     let advertiserNode =
       setupServiceDiscoveryNode(addresses = @[TcpAutoAddressIP4(), TcpAutoAddressIP6()])

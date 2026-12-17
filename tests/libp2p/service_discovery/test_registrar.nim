@@ -86,7 +86,8 @@ suite "Service Discovery Registrar - waitingTime":
     let now = Moment.now()
     let serviceId = makeServiceId()
 
-    let w = registrar.waitingTime(discoConfig, serviceId, ad.ipsFromAd(), now).total
+    let w =
+      registrar.waitingTime(discoConfig, serviceId, PeerId(), ad.ipsFromAd(), now).total
 
     check:
       w > ZeroDuration
@@ -103,10 +104,14 @@ suite "Service Discovery Registrar - waitingTime":
     let now = Moment.now()
 
     registrar.seedAd(serviceId1, ad1, now)
-    let w1 = registrar.waitingTime(discoConfig, serviceId1, ad1.ipsFromAd(), now).total
+    let w1 = registrar.waitingTime(
+      discoConfig, serviceId1, PeerId(), ad1.ipsFromAd(), now
+    ).total
 
     registrar.seedAd(serviceId2, ad2, now)
-    let w2 = registrar.waitingTime(discoConfig, serviceId2, ad2.ipsFromAd(), now).total
+    let w2 = registrar.waitingTime(
+      discoConfig, serviceId2, PeerId(), ad2.ipsFromAd(), now
+    ).total
 
     check w1 < w2
 
@@ -125,7 +130,9 @@ suite "Service Discovery Registrar - waitingTime":
     registrar.seedAd(serviceId1, ad1, now)
     registrar.seedAd(makeServiceId(2), makeAdvertisement($makeServiceId(2)), now)
     registrar.seedAd(makeServiceId(3), makeAdvertisement($makeServiceId(3)), now)
-    let w1 = registrar.waitingTime(discoConfig, serviceId1, ad1.ipsFromAd(), now).total
+    let w1 = registrar.waitingTime(
+      discoConfig, serviceId1, PeerId(), ad1.ipsFromAd(), now
+    ).total
 
     registrar.ads.clear()
 
@@ -133,7 +140,9 @@ suite "Service Discovery Registrar - waitingTime":
     registrar.seedAd(serviceId4, ad4, now)
     registrar.seedAd(serviceId4, ad5, now)
     registrar.seedAd(serviceId4, ad6, now)
-    let w2 = registrar.waitingTime(discoConfig, serviceId4, ad4.ipsFromAd(), now).total
+    let w2 = registrar.waitingTime(
+      discoConfig, serviceId4, PeerId(), ad4.ipsFromAd(), now
+    ).total
 
     check w1 < w2
 
@@ -148,7 +157,8 @@ suite "Service Discovery Registrar - waitingTime":
       IpAddress(family: IpAddressFamily.IPv4, address_v4: [192'u8, 168, 1, 1])
     ) == 0.0
 
-    let w = registrar.waitingTime(discoConfig, serviceId, ad.ipsFromAd(), now).total
+    let w =
+      registrar.waitingTime(discoConfig, serviceId, PeerId(), ad.ipsFromAd(), now).total
 
     check w == discoConfig.safetyWait()
 
@@ -173,9 +183,116 @@ suite "Service Discovery Registrar - waitingTime":
         makeMultiAddress("192.168.1.50"), # Same subnet – high score
       ]
     )
-    let w = registrar.waitingTime(discoConfig, serviceId, ad.ipsFromAd(), now).total
+    let w =
+      registrar.waitingTime(discoConfig, serviceId, PeerId(), ad.ipsFromAd(), now).total
 
     check w > ZeroDuration
+
+  test "below ipFree the IP component ignores every entry from the advertiser's IP":
+    let registrar = Registrar.new()
+    let discoConfig = ServiceDiscoveryConfig.new(advertExpiry = 100.secs)
+    let now = initMoment(1000)
+    let ip = parseIpAddress("192.168.1.10")
+    let multiAddr = makeMultiAddress("192.168.1.10")
+    let advertiserKey = PrivateKey.random()
+    let advertiser = PeerId.init(advertiserKey).get()
+    let firstService = makeServiceId(1)
+    registrar.seedAd(
+      firstService,
+      makeAdvertisement($firstService, advertiserKey, addrs = @[multiAddr]),
+      now,
+    )
+    for i in 2 .. 3:
+      let serviceId = makeServiceId(byte(i))
+      registrar.seedAd(
+        serviceId, makeAdvertisement($serviceId, addrs = @[multiAddr]), now
+      )
+
+    let w = registrar.waitingTime(discoConfig, makeServiceId(9), advertiser, @[ip], now)
+
+    check w.ips[0].wait == ZeroDuration
+
+  test "at n == ipFree the IP component uses the full coefficient":
+    let registrar = Registrar.new()
+    let discoConfig = ServiceDiscoveryConfig.new(
+      advertExpiry = 100.secs,
+      occupancyExp = 0.0,
+      safetyParam = 0.0,
+      ipSimCoefficient = 0.5,
+      ipFree = 2,
+    )
+    let now = initMoment(1000)
+    let ip = parseIpAddress("192.168.1.10")
+    let multiAddr = makeMultiAddress("192.168.1.10")
+    for i in 1 .. 2:
+      let serviceId = makeServiceId(byte(i))
+      registrar.seedAd(
+        serviceId, makeAdvertisement($serviceId, addrs = @[multiAddr]), now
+      )
+
+    let w = registrar.waitingTime(discoConfig, makeServiceId(9), PeerId(), @[ip], now)
+
+    check w.ips[0].wait == 50.secs
+
+  test "the replaced entry is not counted toward ipFree":
+    let registrar = Registrar.new()
+    let discoConfig = ServiceDiscoveryConfig.new(
+      advertExpiry = 100.secs,
+      occupancyExp = 0.0,
+      safetyParam = 0.0,
+      ipSimCoefficient = 1.0,
+      ipFree = 2,
+    )
+    let now = initMoment(1000)
+    let ip = parseIpAddress("192.168.1.10")
+    let multiAddr = makeMultiAddress("192.168.1.10")
+    let serviceId = makeServiceId(1)
+    let advertiserKey = PrivateKey.random()
+    let advertiser = PeerId.init(advertiserKey).get()
+    registrar.seedAd(
+      serviceId, makeAdvertisement($serviceId, advertiserKey, addrs = @[multiAddr]), now
+    )
+    let otherService = makeServiceId(2)
+    registrar.seedAd(
+      otherService, makeAdvertisement($otherService, addrs = @[multiAddr]), now
+    )
+
+    check registrar.ads.ipTree.countIp(ip) == 2
+    let w = registrar.waitingTime(discoConfig, serviceId, advertiser, @[ip], now)
+
+    check w.ips[0].wait == ZeroDuration
+
+  test "two IPv6 addresses in one /64 share one IP bound key":
+    let conf = ServiceDiscoveryConfig.new(advertExpiry = 100.secs, safetyParam = 0.0)
+    let disco = setupServiceDiscoveryNode(discoConfig = conf)
+    let now = initMoment(1000)
+    let peerId = PeerId.random()
+    let canonical = canonicalIp(parseIpAddress("2001:db8:1::1"))
+    let ips = disco.advertiserIps(
+      peerId, @[parseIpAddress("2001:db8:1::1"), parseIpAddress("2001:db8:1::2")]
+    )
+
+    check:
+      ips.len == 1
+      ips[0] == canonical
+
+    let serviceId = makeServiceId(1)
+    let w = disco.registrar.waitingTime(conf, serviceId, peerId, ips, now)
+    updateLowerBounds(disco.registrar, serviceId, w, now)
+
+    let other = disco.registrar.waitingTime(
+      conf,
+      makeServiceId(2),
+      peerId,
+      @[canonicalIp(parseIpAddress("2001:db8:1::2"))],
+      now,
+    )
+
+    check:
+      w.ips.len == 1
+      w.ips[0].key == $canonical
+      other.ips[0].key == w.ips[0].key
+      disco.registrar.boundIp.hasKey(w.ips[0].key)
 
   test "waitingTime at cache capacity returns high occupancy":
     let registrar = Registrar.new()
@@ -186,7 +303,8 @@ suite "Service Discovery Registrar - waitingTime":
 
     registrar.ads.seedOccupancy(1000, now)
 
-    let w = registrar.waitingTime(discoConfig, serviceId, ad.ipsFromAd(), now).total
+    let w =
+      registrar.waitingTime(discoConfig, serviceId, PeerId(), ad.ipsFromAd(), now).total
 
     check w >= FullCacheOccupancy * discoConfig.safetyWait()
 
@@ -204,8 +322,10 @@ suite "Service Discovery Registrar - waitingTime":
     let defaultConfig = ServiceDiscoveryConfig.new(ipSimCoefficient = 0.0)
     let largerConfig =
       ServiceDiscoveryConfig.new(occupancyExp = LargerP_occ, ipSimCoefficient = 0.0)
-    let wDefault = registrar.waitingTime(defaultConfig, serviceId, ad.ipsFromAd(), now)
-    let wLarger = registrar.waitingTime(largerConfig, serviceId, ad.ipsFromAd(), now)
+    let wDefault =
+      registrar.waitingTime(defaultConfig, serviceId, PeerId(), ad.ipsFromAd(), now)
+    let wLarger =
+      registrar.waitingTime(largerConfig, serviceId, PeerId(), ad.ipsFromAd(), now)
 
     check wDefault.total < wLarger.total
 
@@ -221,14 +341,15 @@ suite "Service Discovery Registrar - waitingTime":
     registrar.ads.seedOccupancy(10, now)
 
     # Occupancy 100 and serviceSim 0.1: the base is 81000s, above the 2400s cap.
-    let w = registrar.waitingTime(discoConfig, serviceId, ips, now)
+    let w = registrar.waitingTime(discoConfig, serviceId, PeerId(), ips, now)
     check w.service == MaxLowerBoundFactor * advertExpiry
 
     registrar.updateLowerBounds(serviceId, w, now)
     check registrar.boundService[serviceId] == now + MaxLowerBoundFactor * advertExpiry
     registrar.ads.clear()
 
-    let later = registrar.waitingTime(discoConfig, serviceId, ips, now + 50.secs)
+    let later =
+      registrar.waitingTime(discoConfig, serviceId, PeerId(), ips, now + 50.secs)
     check later.service == MaxLowerBoundFactor * advertExpiry - 50.secs
 
   test "waitingTime formula includes safety parameter":
@@ -239,7 +360,8 @@ suite "Service Discovery Registrar - waitingTime":
     let now = Moment.now()
     let serviceId = makeServiceId()
 
-    let w = registrar.waitingTime(discoConfig, serviceId, ad.ipsFromAd(), now).total
+    let w =
+      registrar.waitingTime(discoConfig, serviceId, PeerId(), ad.ipsFromAd(), now).total
 
     # occupancy≈1, serviceSim=0, ipSim=1.0 for empty IP set
     let expected = ceil(
@@ -261,7 +383,8 @@ suite "Service Discovery Registrar - waitingTime":
     # serviceSim for subject service is 0; occupancy is small
     let ad = makeAdvertisement(addrs = @[makeMultiAddress("192.168.1.7")])
 
-    let w = registrar.waitingTime(discoConfig, serviceId, ad.ipsFromAd(), now).total
+    let w =
+      registrar.waitingTime(discoConfig, serviceId, PeerId(), ad.ipsFromAd(), now).total
 
     check w < 10.seconds
 
@@ -277,7 +400,8 @@ suite "Service Discovery Registrar - waitingTime":
       registrar.seedAd(filler, makeAdvertisement(addrs = @[makeMultiAddress(ip)]), now)
     let ad = makeAdvertisement(addrs = @[makeMultiAddress("192.168.1.7")])
 
-    let w = registrar.waitingTime(discoConfig, serviceId, ad.ipsFromAd(), now).total
+    let w =
+      registrar.waitingTime(discoConfig, serviceId, PeerId(), ad.ipsFromAd(), now).total
 
     check w > 500.seconds
 
@@ -291,7 +415,7 @@ suite "Service Discovery Registrar - waitingTime":
     registrar.boundService[serviceId] = initMoment(1500)
     registrar.timestampService[serviceId] = initMoment(1000)
 
-    let w = registrar.waitingTime(discoConfig, serviceId, ad.ipsFromAd(), now)
+    let w = registrar.waitingTime(discoConfig, serviceId, PeerId(), ad.ipsFromAd(), now)
 
     check w.service == 500.secs
 
@@ -306,7 +430,8 @@ suite "Service Discovery Registrar - waitingTime":
     registrar.boundIp[ip] = initMoment(1500)
     registrar.timestampIp[ip] = initMoment(1000)
 
-    let w = registrar.waitingTime(discoConfig, serviceId, ad.ipsFromAd(), now).total
+    let w =
+      registrar.waitingTime(discoConfig, serviceId, PeerId(), ad.ipsFromAd(), now).total
 
     check w >= 500.secs
 
@@ -322,10 +447,14 @@ suite "Service Discovery Registrar - waitingTime":
     registrar.timestampIp[ip1] = initMoment(1000)
 
     let ad2 = makeAdvertisement(addrs = @[makeMultiAddress(ip2)])
-    let w2 = registrar.waitingTime(discoConfig, serviceId, ad2.ipsFromAd(), now).total
+    let w2 = registrar.waitingTime(
+      discoConfig, serviceId, PeerId(), ad2.ipsFromAd(), now
+    ).total
 
     let ad1 = makeAdvertisement(addrs = @[makeMultiAddress(ip1)])
-    let w1 = registrar.waitingTime(discoConfig, serviceId, ad1.ipsFromAd(), now).total
+    let w1 = registrar.waitingTime(
+      discoConfig, serviceId, PeerId(), ad1.ipsFromAd(), now
+    ).total
 
     check w1 > w2
 
@@ -350,24 +479,27 @@ suite "Service Discovery Registrar - waitingTime":
       $serviceId, addrs = @[makeMultiAddress(ip1), makeMultiAddress(ip2)]
     )
 
-    let w = registrar.waitingTime(discoConfig, serviceId, ad.ipsFromAd(), now).total
+    let w =
+      registrar.waitingTime(discoConfig, serviceId, PeerId(), ad.ipsFromAd(), now).total
 
     check w == 3000.secs
 
   test "waitingTime with IPv6 addresses contributes IP similarity":
     let registrar = Registrar.new()
-    let discoConfig = ServiceDiscoveryConfig.new()
+    let discoConfig = ServiceDiscoveryConfig.new(safetyParam = 0.0)
     let serviceId = makeServiceId()
     let now = Moment.now()
     let filler = makeServiceId(99)
 
-    let ipv6Addr = ma("/ip6/::1/tcp/9000")
-    registrar.seedAd(filler, makeAdvertisement(addrs = @[ipv6Addr]), now)
+    # A neighboring /64, so the IP component comes from the shared prefix.
+    registrar.seedAd(
+      filler, makeAdvertisement(addrs = @[ma("/ip6/2001:db8::1/tcp/9000")]), now
+    )
 
-    let ad = makeAdvertisement(addrs = @[ipv6Addr])
-    let w = registrar.waitingTime(discoConfig, serviceId, ad.ipsFromAd(), now).total
+    let ad = makeAdvertisement(addrs = @[ma("/ip6/2001:db8:0:1::1/tcp/9000")])
+    let w = registrar.waitingTime(discoConfig, serviceId, PeerId(), ad.ipsFromAd(), now)
 
-    check w > ZeroDuration
+    check w.ips[0].wait > ZeroDuration
 
   test "waitingTime with mixed IPv4 and IPv6 addresses":
     let registrar = Registrar.new()
@@ -384,7 +516,8 @@ suite "Service Discovery Registrar - waitingTime":
     let ipv6Addr = ma("/ip6/::1/tcp/9000")
     let ad = makeAdvertisement(addrs = @[ipv4Addr, ipv6Addr])
 
-    let w = registrar.waitingTime(discoConfig, serviceId, ad.ipsFromAd(), now).total
+    let w =
+      registrar.waitingTime(discoConfig, serviceId, PeerId(), ad.ipsFromAd(), now).total
 
     check w > ZeroDuration
 
@@ -398,9 +531,11 @@ suite "Service Discovery Registrar - waitingTime":
 
     let discoConfig = ServiceDiscoveryConfig.new()
     registrar.ads.capacity = 100
-    let w1 = registrar.waitingTime(discoConfig, serviceId, ad.ipsFromAd(), now).total
+    let w1 =
+      registrar.waitingTime(discoConfig, serviceId, PeerId(), ad.ipsFromAd(), now).total
     registrar.ads.capacity = 10_000
-    let w2 = registrar.waitingTime(discoConfig, serviceId, ad.ipsFromAd(), now).total
+    let w2 =
+      registrar.waitingTime(discoConfig, serviceId, PeerId(), ad.ipsFromAd(), now).total
 
     check w1 >= w2
 
@@ -413,10 +548,14 @@ suite "Service Discovery Registrar - waitingTime":
     registrar.ads.seedOccupancy(500, now)
 
     let discoConfig1 = ServiceDiscoveryConfig.new(occupancyExp = 1.0)
-    let w1 = registrar.waitingTime(discoConfig1, serviceId, ad.ipsFromAd(), now).total
+    let w1 = registrar.waitingTime(
+      discoConfig1, serviceId, PeerId(), ad.ipsFromAd(), now
+    ).total
 
     let discoConfig2 = ServiceDiscoveryConfig.new(occupancyExp = 20.0)
-    let w2 = registrar.waitingTime(discoConfig2, serviceId, ad.ipsFromAd(), now).total
+    let w2 = registrar.waitingTime(
+      discoConfig2, serviceId, PeerId(), ad.ipsFromAd(), now
+    ).total
 
     check w2 >= w1
 
@@ -428,11 +567,15 @@ suite "Service Discovery Registrar - waitingTime":
 
     let discoConfig1 =
       ServiceDiscoveryConfig.new(safetyParam = 1.0, advertExpiry = 100.secs)
-    let w1 = registrar.waitingTime(discoConfig1, serviceId, ad.ipsFromAd(), now).total
+    let w1 = registrar.waitingTime(
+      discoConfig1, serviceId, PeerId(), ad.ipsFromAd(), now
+    ).total
 
     let discoConfig2 =
       ServiceDiscoveryConfig.new(safetyParam = 1.0, advertExpiry = 10000.secs)
-    let w2 = registrar.waitingTime(discoConfig2, serviceId, ad.ipsFromAd(), now).total
+    let w2 = registrar.waitingTime(
+      discoConfig2, serviceId, PeerId(), ad.ipsFromAd(), now
+    ).total
 
     check w2 > w1
 
@@ -443,10 +586,14 @@ suite "Service Discovery Registrar - waitingTime":
     let serviceId = makeServiceId()
 
     let discoConfig1 = ServiceDiscoveryConfig.new(safetyParam = 0.0)
-    let w1 = registrar.waitingTime(discoConfig1, serviceId, ad.ipsFromAd(), now).total
+    let w1 = registrar.waitingTime(
+      discoConfig1, serviceId, PeerId(), ad.ipsFromAd(), now
+    ).total
 
     let discoConfig2 = ServiceDiscoveryConfig.new(safetyParam = 1.0)
-    let w2 = registrar.waitingTime(discoConfig2, serviceId, ad.ipsFromAd(), now).total
+    let w2 = registrar.waitingTime(
+      discoConfig2, serviceId, PeerId(), ad.ipsFromAd(), now
+    ).total
 
     check w2 > w1
 
@@ -460,10 +607,11 @@ suite "Service Discovery Registrar - waitingTime":
 
     # an empty cache has occupancy 1.0
     let emptyWait =
-      registrar.waitingTime(discoConfig, serviceId, ad.ipsFromAd(), now).total
+      registrar.waitingTime(discoConfig, serviceId, PeerId(), ad.ipsFromAd(), now).total
 
     registrar.ads.seedOccupancy(500, now)
-    let w = registrar.waitingTime(discoConfig, serviceId, ad.ipsFromAd(), now).total
+    let w =
+      registrar.waitingTime(discoConfig, serviceId, PeerId(), ad.ipsFromAd(), now).total
 
     check:
       emptyWait > ZeroDuration
@@ -480,7 +628,8 @@ suite "Service Discovery Registrar - waitingTime":
 
     let now = Moment.now()
 
-    let w = registrar.waitingTime(discoConfig, serviceId, ad.ipsFromAd(), now).total
+    let w =
+      registrar.waitingTime(discoConfig, serviceId, PeerId(), ad.ipsFromAd(), now).total
 
     check w >= ZeroDuration
 
@@ -496,7 +645,8 @@ suite "Service Discovery Registrar - waitingTime":
     let ad = makeAdvertisement(addrs = @[makeMultiAddress(ip)])
     let now = Moment.now()
 
-    let w = registrar.waitingTime(discoConfig, serviceId, ad.ipsFromAd(), now).total
+    let w =
+      registrar.waitingTime(discoConfig, serviceId, PeerId(), ad.ipsFromAd(), now).total
 
     check w >= ZeroDuration
 
@@ -514,13 +664,13 @@ suite "Service Discovery Registrar - waitingTime":
     registrar.boundService[serviceA] = now + 1000.secs
     registrar.timestampService[serviceA] = now
 
-    let waitA = registrar.waitingTime(conf, serviceA, @[ip], now)
+    let waitA = registrar.waitingTime(conf, serviceA, PeerId(), @[ip], now)
     check waitA.service == 1000.secs
     updateLowerBounds(registrar, serviceA, waitA, now)
 
     check registrar.boundIp["198.51.100.1"] == now
 
-    let waitB = registrar.waitingTime(conf, serviceB, @[ip], now)
+    let waitB = registrar.waitingTime(conf, serviceB, PeerId(), @[ip], now)
     check waitB.total == 50.secs
 
   test "IP bound from one advertiser does not raise wait for an advertiser on another IP":
@@ -537,13 +687,13 @@ suite "Service Discovery Registrar - waitingTime":
     registrar.boundIp["198.51.100.1"] = now + 1000.secs
     registrar.timestampIp["198.51.100.1"] = now
 
-    let waitX = registrar.waitingTime(conf, serviceId, @[ipX], now)
+    let waitX = registrar.waitingTime(conf, serviceId, PeerId(), @[ipX], now)
     check waitX.ips[0].wait == 1000.secs
     updateLowerBounds(registrar, serviceId, waitX, now)
 
     check registrar.boundService[serviceId] == now + 50.secs
 
-    let waitY = registrar.waitingTime(conf, serviceId, @[ipY], now)
+    let waitY = registrar.waitingTime(conf, serviceId, PeerId(), @[ipY], now)
     check waitY.total == 50.secs
 
   test "per-component bounds hold after lowering occupancy and score":
@@ -569,7 +719,7 @@ suite "Service Discovery Registrar - waitingTime":
         makeAdvertisement($filler, addrs = @[makeMultiAddress("192.168.1." & $i)])
       registrar.seedAd(filler, ad, now)
 
-    let wait = registrar.waitingTime(conf, serviceId, @[ip], now)
+    let wait = registrar.waitingTime(conf, serviceId, PeerId(), @[ip], now)
     check:
       wait.service > ZeroDuration
       wait.ips[0].wait > ZeroDuration
@@ -577,7 +727,7 @@ suite "Service Discovery Registrar - waitingTime":
 
     let elapsed = 5.secs
     registrar.ads.clear()
-    let later = registrar.waitingTime(conf, serviceId, @[ip], now + elapsed)
+    let later = registrar.waitingTime(conf, serviceId, PeerId(), @[ip], now + elapsed)
 
     check:
       later.service >= wait.service - elapsed
@@ -597,7 +747,7 @@ suite "Service Discovery Registrar - waitingTime":
 
     let lowIp = parseIpAddress("10.0.0.1")
     let highIp = parseIpAddress("192.168.1.50")
-    let w = registrar.waitingTime(conf, serviceId, @[lowIp, highIp], now)
+    let w = registrar.waitingTime(conf, serviceId, PeerId(), @[lowIp, highIp], now)
 
     check:
       w.ips.len == 2
@@ -616,13 +766,13 @@ suite "Service Discovery Registrar - waitingTime":
     let now = initMoment(1000)
     registrar.ads.seedOccupancy(10, now)
 
-    let w = registrar.waitingTime(conf, serviceId, @[], now)
+    let w = registrar.waitingTime(conf, serviceId, PeerId(), @[], now)
     updateLowerBounds(registrar, serviceId, w, now)
 
     check registrar.boundIp[w.ips[0].key] == now + MaxLowerBoundFactor * advertExpiry
 
     registrar.ads.clear()
-    let later = registrar.waitingTime(conf, serviceId, @[], now + 1.secs)
+    let later = registrar.waitingTime(conf, serviceId, PeerId(), @[], now + 1.secs)
 
     check:
       later.ips.len == 1
@@ -630,7 +780,8 @@ suite "Service Discovery Registrar - waitingTime":
       later.total == MaxLowerBoundFactor * advertExpiry - 1.secs
 
     # Another service with no address only pays the empty-cache IP base.
-    let other = registrar.waitingTime(conf, makeServiceId(254), @[], now + 1.secs)
+    let other =
+      registrar.waitingTime(conf, makeServiceId(254), PeerId(), @[], now + 1.secs)
     check other.ips[0].wait == advertExpiry
 
 suite "Service Discovery Registrar - request handlers":
@@ -732,7 +883,9 @@ suite "Service Discovery Registrar - request handlers":
     # An empty cache gives a small base wait, so the stored wait sets w.
     disco.registrar.ads.clear()
     let otherIp = @[parseIpAddress("200.0.0.1")]
-    let w = disco.registrar.waitingTime(conf, serviceId, otherIp, issuedAt + elapsed)
+    let w = disco.registrar.waitingTime(
+      conf, serviceId, PeerId(), otherIp, issuedAt + elapsed
+    )
 
     check w.total >= wPrevious - elapsed
 
@@ -817,7 +970,7 @@ suite "Service Discovery Registrar - request handlers":
     disco.registrar.ads.clear()
     let issuedAt = disco.registrar.timestampIp[ipKey]
     let w = disco.registrar.waitingTime(
-      conf, hashServiceId("other"), connectionIps, issuedAt + 50.secs
+      conf, hashServiceId("other"), PeerId(), connectionIps, issuedAt + 50.secs
     )
 
     # Remaining IP bound plus the empty-cache service base (advertExpiry * safetyParam).
