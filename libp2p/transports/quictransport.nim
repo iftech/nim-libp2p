@@ -29,7 +29,9 @@ export transport
 logScope:
   topics = "libp2p quic"
 
-const QuicHolePunchPacketSize* = 64
+const
+  QuicHolePunchPacketSize* = 64
+  CodeOutOfRange = 0x1008'u32
 
 type
   P2PConnection = connection.Connection
@@ -172,7 +174,7 @@ method remoteResetCode*(stream: QuicStream): Opt[uint32] =
   if code.isNone:
     return Opt.none(uint32)
   if code.get() > uint32.high.uint64:
-    return Opt.some(0x1008'u32) # libp2p CODE_OUT_OF_RANGE
+    return Opt.some(CodeOutOfRange)
   Opt.some(code.get().uint32)
 
 method resetImpl*(stream: QuicStream) {.async: (raises: []).} =
