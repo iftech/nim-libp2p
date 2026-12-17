@@ -49,6 +49,7 @@ const
 
 type PeerRecordValidator*[E] =
   proc(_: E, spr: seq[byte], peerId: PeerId): LPResult[void] {.gcsafe.}
+  ## Accepts or rejects an encoded record that `peerId` registers.
 
 type RendezVousConfig* = object
   minDuration*: Duration
@@ -147,14 +148,6 @@ func checkNamespace(ns: string): LPResult[void] =
     return err(fmt"{ns.len} > {MaximumNamespaceLen}", "namespace too long")
   ok()
 
-func checkTtl(config: RendezVousConfig, ttl: Duration): LPResult[void] =
-  if ttl < config.minDuration or ttl > config.maxDuration:
-    return err(
-      fmt"{ttl} not in [{config.minDuration}-{config.maxDuration}]",
-      "time to live out of range",
-    )
-  ok()
-
 func checkRequest(ns: Opt[string], limit: int): LPResult[void] =
   if limit <= 0 or limit > DiscoverLimit.int:
     return err("Invalid limit")
@@ -163,6 +156,7 @@ func checkRequest(ns: Opt[string], limit: int): LPResult[void] =
   ok()
 
 proc checkPeerRecord*(_: PeerRecord, spr: seq[byte], peerId: PeerId): LPResult[void] =
+  ## Rejects a record that does not decode or that `peerId` did not sign for itself.
   if spr.len == 0:
     return err("Empty peer record")
   let signedEnv = SignedPeerRecord.decode(spr).valueOr:
@@ -279,7 +273,7 @@ proc store[E](
     update: bool,
 ) =
   let known = rdv.indexOfPeer(ids, reg.peerId)
-  if known >= 0 and not update:
+  if known >= 0 and not update and reg.seqNo <= rdv.registered[ids[known]].seqNo:
     return
 
   # A refresh gets a new id, so a cookie past the old id still sees it.
@@ -299,8 +293,10 @@ proc save*[E](
     r: Register,
     update: bool = true,
     isLocal: bool = false,
+    seqNo: uint64 = 0,
 ): LPResult[void] =
-  ## The table caps bound remote input only; `isLocal` exempts our own advertise.
+  ## Without `update`, only a newer `seqNo` replaces an entry of the same peer.
+  ## The table caps limit remote input only; `isLocal` exempts our own advertise.
   let nsSalted = ns & rdv.salt
   if not isLocal and not rdv.isRegistered(ns, peerId):
     if (
@@ -316,6 +312,7 @@ proc save*[E](
 
   let reg = RegisteredData(
     peerId: peerId,
+    seqNo: seqNo,
     expiration: Moment.now() + r.ttl.get(rdv.config.minTTL).int64.seconds,
     data: r,
   )
@@ -335,13 +332,15 @@ proc register*[E](
     return stream.sendRegisterResponseError(InvalidTTL)
   rdv.peerRecordValidator(peerRecord, r.signedPeerRecord, stream.peerId).isOkOr:
     return stream.sendRegisterResponseError(InvalidSignedPeerRecord, $error)
+  let spr = SignedPayload[E].decode(r.signedPeerRecord).valueOr:
+    return stream.sendRegisterResponseError(InvalidSignedPeerRecord, $error)
   if rdv.countRegister(stream.peerId) >= rdv.config.registrationLimitPerPeer() and
       not rdv.isRegistered(r.ns, stream.peerId):
     rdv.dropExpiredIfDue()
     if rdv.countRegister(stream.peerId) >= rdv.config.registrationLimitPerPeer():
       return stream.sendRegisterResponseError(Unavailable, "Registration limit reached")
 
-  rdv.save(r.ns, stream.peerId, r).isOkOr:
+  rdv.save(r.ns, stream.peerId, r, seqNo = spr.data.seqNo).isOkOr:
     return stream.sendRegisterResponseError(Unavailable, $error)
   libp2p_rendezvous_registered.inc()
   libp2p_rendezvous_namespaces.set(int64(rdv.namespaces.len))
@@ -483,8 +482,7 @@ proc advertise*[E](
   let signedPeerRecord = SignedPayload[E].init(
     rdv.switch.localPeerInfo.privateKey, customPeerRecord
   ).valueOr:
-    info "Can't create the signed peer record", err = error
-    return
+    raise newException(AdvertiseError, "Cannot sign peer record: " & $error)
 
   let pBuff = signedPeerRecord.encode()
   await rdv.advertise(ns, ttl, peers, pBuff)
@@ -497,15 +495,18 @@ proc advertise*[E](
     sprBuff: seq[byte],
 ) {.async: (raises: [CancelledError, AdvertiseError]).} =
   ns.checkNamespace().onErrorRaise(AdvertiseError)
-  rdv.config.checkTtl(ttl).onErrorRaise(AdvertiseError)
+  let ttlSecs =
+    clamp(ttl, rdv.config.minDuration, rdv.config.maxDuration).seconds.uint64
 
+  let spr = SignedPayload[E].decode(sprBuff).valueOr:
+    raise newException(AdvertiseError, "Cannot decode signed peer record: " & $error)
   let
-    r = Register(ns: ns, signedPeerRecord: sprBuff, ttl: Opt.some(ttl.seconds.uint64))
+    r = Register(ns: ns, signedPeerRecord: sprBuff, ttl: Opt.some(ttlSecs))
     msg = encode(Message(msgType: MessageType.Register, register: Opt.some(r)))
 
-  rdv.save(ns, rdv.switch.peerInfo.peerId, r, isLocal = true).onErrorRaise(
-    AdvertiseError
-  )
+  rdv
+    .save(ns, rdv.switch.peerInfo.peerId, r, isLocal = true, seqNo = spr.data.seqNo)
+    .onErrorRaise(AdvertiseError)
 
   let futs = peers.mapIt(rdv.advertisePeer(it, msg))
   await allFutures(futs.mapIt(it.withTimeout(5.seconds)))
@@ -612,10 +613,12 @@ proc request*[E](
       do:
         s[pr.peerId] = (pr, r)
       limit.dec()
-    if ns.isSome():
-      for (_, r) in s.values():
-        rdv.save(ns.get(), peer, r, false).isOkOr:
-          trace "Cannot save registration", namespace = ns, description = error
+
+  if ns.isSome():
+    for peerId, (pr, r) in s.pairs():
+      rdv.save(ns.get(), peerId, r, update = false, seqNo = pr.seqNo).isOkOr:
+        trace "Cannot save registration", namespace = ns, description = error
+
   return toSeq(s.values()).mapIt(it[0])
 
 proc unsubscribeLocally*[E](rdv: GenericRendezVous[E], ns: string) =
