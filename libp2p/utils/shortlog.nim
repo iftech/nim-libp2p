@@ -8,6 +8,7 @@ import ./opt
 
 const ShortDumpMax = 12
 const ShortCollectionMax* = 5
+const Ellipsis = "..."
 
 func shortLogBytes(item: openArray[byte]): string =
   if item.len <= ShortDumpMax:
@@ -15,10 +16,10 @@ func shortLogBytes(item: openArray[byte]): string =
 
   const
     split = ShortDumpMax div 2
-    dumpLen = (ShortDumpMax * 2) + 3
+    dumpLen = (ShortDumpMax * 2) + Ellipsis.len
   var s = newStringOfCap(dumpLen)
   s &= item.toOpenArray(0, split - 1).toHex()
-  s &= "..."
+  s &= Ellipsis
   s &= item.toOpenArray(item.len - split, item.high).toHex()
   s
 
@@ -28,17 +29,17 @@ func shortLog*(item: seq[byte]): string =
 func shortLog*(item: openArray[byte]): string =
   shortLogBytes(item)
 
-func shortLog*(item: string, limit: Natural = ShortDumpMax + 3): string =
+func shortLog*(item: string, limit: Natural = ShortDumpMax + Ellipsis.len): string =
   doAssert limit >= 5, "shortLog limit must be at least 5"
   if item.len <= limit:
     return item
 
   let
-    prefixLength = (limit - 3) div 2
-    suffixLength = limit - 3 - prefixLength
+    prefixLength = (limit - Ellipsis.len) div 2
+    suffixLength = limit - Ellipsis.len - prefixLength
   var s = newStringOfCap(limit)
   s &= item[0 ..< prefixLength]
-  s &= "..."
+  s &= Ellipsis
   s &= item[(item.len - suffixLength) .. item.high]
   s
 
