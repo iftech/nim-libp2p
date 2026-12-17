@@ -28,17 +28,20 @@ func shortLog*(item: seq[byte]): string =
 func shortLog*(item: openArray[byte]): string =
   shortLogBytes(item)
 
-func shortLog*(item: string): string =
-  if item.len <= ShortDumpMax:
+func shortLog*(item: string, limit: Natural = ShortDumpMax + 3): string =
+  ## Limit the result length, including the ellipsis when both ends are shown.
+  if item.len <= limit:
     return item
+  if limit < 3:
+    return item[0 ..< limit]
 
-  const
-    split = ShortDumpMax div 2
-    dumpLen = ShortDumpMax + 3
-  var s = newStringOfCap(dumpLen)
-  s &= item[0 ..< split]
+  let
+    prefixLength = (limit - 3) div 2
+    suffixLength = limit - 3 - prefixLength
+  var s = newStringOfCap(limit)
+  s &= item[0 ..< prefixLength]
   s &= "..."
-  s &= item[(item.len - split) .. item.high]
+  s &= item[(item.len - suffixLength) .. item.high]
   s
 
 func shortLog*[T](item: Opt[T]): string =

@@ -32,8 +32,13 @@ suite "Short log":
 
   test "strings preserve values through the limit and shorten longer values":
     check:
-      shortLog("012345678901") == "012345678901"
-      shortLog("0123456789012") == "012345...789012"
+      shortLog("012345678901234") == "012345678901234"
+      shortLog("0123456789012345") == "012345...012345"
+      shortLog("01234567", 8) == "01234567"
+      shortLog("012345678", 8) == "01...678"
+      shortLog("0123", 3) == "..."
+      shortLog("0123", 2) == "01"
+      shortLog("0123", 0) == ""
 
   test "optional values use inner formatters, fallbacks, and unset markers":
     check:
