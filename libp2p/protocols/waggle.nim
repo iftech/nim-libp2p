@@ -453,17 +453,22 @@ proc target(p: Waggle, link: WaggleConnection, topicId: TopicId): Opt[TopicSessi
 proc config(p: Waggle, topicId: TopicId): TopicConfig =
   p.topicConfigs.getOrDefault(topicId, p.defaultTopicConfig)
 
-type QueueCapacity* = tuple[slots, bytes: int]
+type QueueCapacity* = object
+  slots*: int
+  bytes*: int
 
 proc remaining(p: Waggle, session: TopicSession): QueueCapacity =
   let limits = p.config(session.topicId)
-  result =
-    (p.maxQueued - session.link.queued, p.maxQueuedBytes - session.link.queuedBytes)
+  var available = QueueCapacity(
+    slots: p.maxQueued - session.link.queued,
+    bytes: p.maxQueuedBytes - session.link.queuedBytes,
+  )
   if limits.maxQueued > 0:
-    result.slots = min(result.slots, max(0, limits.maxQueued - session.queue.len))
+    available.slots = min(available.slots, max(0, limits.maxQueued - session.queue.len))
   if limits.maxQueuedBytes > 0:
-    result.bytes =
-      min(result.bytes, max(0, limits.maxQueuedBytes - session.queuedBytes))
+    available.bytes =
+      min(available.bytes, max(0, limits.maxQueuedBytes - session.queuedBytes))
+  return available
 
 proc capacity*(
     p: Waggle, connectionId: ConnectionId, topicId: TopicId
