@@ -58,6 +58,7 @@ type OptimisticStream = ref object of Connection
   stream: Stream
   confirmed: bool
   confirmFut: Future[void].Raising([CancelledError, LPStreamError])
+  releaseFut: Future[void].Raising([])
   closeTimeout: Duration
 
 method getWrapped(s: OptimisticStream): Connection =
@@ -92,6 +93,18 @@ proc confirm(s: OptimisticStream) {.async: (raises: [CancelledError, LPStreamErr
     raise newException(LPStreamError, "Optimistic multistream protocol rejected")
   s.confirmed = true
 
+proc release(s: OptimisticStream) {.async: (raises: []).} =
+  if s.closeEvent.isSet():
+    return
+  await procCall Connection(s).closeImpl()
+
+proc releaseWhenWrappedCloses(s: OptimisticStream) {.async: (raises: []).} =
+  try:
+    await s.stream.join()
+  except CancelledError:
+    discard
+  await noCancel(s.release())
+
 method closeImpl(s: OptimisticStream) {.async: (raises: []).} =
   if not s.confirmed and not s.stream.closed:
     # Let the responder finish negotiation before signalling that reads ended.
@@ -110,11 +123,14 @@ method closeImpl(s: OptimisticStream) {.async: (raises: []).} =
       await noCancel s.reset()
       return
   await s.stream.close()
-  await procCall Connection(s).closeImpl()
+  # Stay open while the wrapped stream is half-closed, so reset() still reaches it.
+  s.releaseFut = s.releaseWhenWrappedCloses()
 
 method resetImpl(s: OptimisticStream) {.async: (raises: []).} =
   await s.stream.reset()
-  await procCall Connection(s).closeImpl()
+  if not s.releaseFut.isNil():
+    s.releaseFut.cancelSoon()
+  await s.release()
 
 method closeWrite(s: OptimisticStream) {.async: (raises: []).} =
   await s.stream.closeWrite()
