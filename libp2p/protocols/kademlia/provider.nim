@@ -481,7 +481,7 @@ proc getProviders*(
 ): Future[HashSet[Provider]] {.async: (raises: [CancelledError]), gcsafe.} =
   ## Get providers for a given `key` from the nodes closest to that `key`.
   ## `onProviders` receives each provider once, as soon as it is found.
-
+  ## If a later reply has other addresses for it, `onProviders` doesn't receive them.
   var allProviders: HashSet[Provider]
 
   # Include ourselves if we already provide the key
