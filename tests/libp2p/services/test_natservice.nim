@@ -406,6 +406,18 @@ suite "NATService":
     expectMsgContains LPError, "maxNumRelays must be >= 1":
       discard makeSwitch(cfg, @[TcpAutoAddress])
 
+  test "hole punching interval rejects explicit reachability in either builder order":
+    for version in [AutonatV1, AutonatV2]:
+      for hpFirst in [true, false]:
+        let
+          hp = holePunchingConfig(scheduleInterval = Opt.some(1.seconds))
+          reachability = autonatConfig(version)
+        expectMsgContains LPError, "holePunching scheduleInterval cannot be used":
+          discard standardBuilder(@[TcpAutoAddress])
+            .withNAT(if hpFirst: hp else: reachability)
+            .withNAT(if hpFirst: reachability else: hp)
+            .build()
+
   asyncTest "hole punching follows v2 address verification in either builder order":
     privateAccess(NATService)
     privateAccess(HPService)
