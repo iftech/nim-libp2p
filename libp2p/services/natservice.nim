@@ -215,7 +215,8 @@ proc holePunchingConfig*(
     scheduleInterval = Opt.none(Duration),
 ): NATConfig =
   ## AutoRelay + DCUtR. Combine with autonatConfig to select the probe service.
-  ## scheduleInterval applies only to the implicit v1 service.
+  ## scheduleInterval applies only to the implicit v1 service and cannot be
+  ## combined with explicit reachability configuration.
   NATConfig(
     holePunching: Opt.some(
       HolePunchingConfig(
@@ -443,6 +444,11 @@ proc validateNATConfig*(
       ?validatePortMapperConfig(pm)
 
   config.holePunching.ifValue(hp):
+    if hp.scheduleInterval.isSome() and config.reachability.isSome():
+      return err(
+        "NATService: holePunching scheduleInterval cannot be used with explicit " &
+          "reachability; configure the reachability scheduleInterval instead"
+      )
     if hp.maxNumRelays < 1:
       return err(NatMaxNumRelaysCause)
     circuitRelay.ifValue(relay):

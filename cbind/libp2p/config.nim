@@ -105,7 +105,7 @@ type Libp2pConfig {.ffi.} = object
   natHolePunchingMaxNumRelays: int
     ## Relay reservation target for hole punching; <= 0 uses the core default.
   natHolePunchingScheduleIntervalMs: int64
-    ## Probe interval for implicit AutoNAT v1. Explicit reachability overrides this.
+    ## Probe interval for implicit AutoNAT v1; incompatible with explicit reachability.
 
 type ParsedGossipsub = object
   mount: bool
@@ -378,6 +378,11 @@ proc validateNATConfig(config: Libp2pConfig): Result[void, string] =
       return err("natHolePunchingMaxNumRelays requires natHolePunching")
     if config.natHolePunchingScheduleIntervalMs > 0:
       return err("natHolePunchingScheduleIntervalMs requires natHolePunching")
+  if config.natHolePunchingScheduleIntervalMs > 0 and wantsReachability:
+    return err(
+      "natHolePunchingScheduleIntervalMs cannot be used with explicit reachability; " &
+        "use natReachabilityScheduleIntervalMs instead"
+    )
   ok()
 
 proc parseNATConfig(config: Libp2pConfig): Result[Opt[NATConfig], string] =

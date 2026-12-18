@@ -369,6 +369,28 @@ suite "cbind config":
         "natHolePunchingScheduleIntervalMs requires natHolePunching",
       ),
       rejects(
+        "hole punching interval with explicit reachability",
+        Libp2pConfig(
+          natHolePunching: true,
+          natHolePunchingScheduleIntervalMs: 1,
+          natReachabilityV1: true,
+        ),
+        "natHolePunchingScheduleIntervalMs cannot be used with explicit reachability; " &
+          "use natReachabilityScheduleIntervalMs instead",
+      ),
+      rejects(
+        "hole punching interval with autonatV2 alias",
+        Libp2pConfig(
+          natHolePunching: true, natHolePunchingScheduleIntervalMs: 1, autonatV2: true
+        ),
+        "natHolePunchingScheduleIntervalMs cannot be used with explicit reachability; " &
+          "use natReachabilityScheduleIntervalMs instead",
+      ),
+      accepts(
+        "implicit v1 hole punching interval",
+        Libp2pConfig(natHolePunching: true, natHolePunchingScheduleIntervalMs: 1),
+      ),
+      rejects(
         "bad explicit ip",
         Libp2pConfig(natExplicitIp: "nope"),
         "invalid natExplicitIp: " &
