@@ -13,6 +13,7 @@ type
   RegisteredData* = object
     expiration*: Moment
     peerId*: PeerId
+    seqNo*: uint64 ## Sequence number of the signed peer record in `data`.
     data*: Register
 
   RegistrationEntry* = object

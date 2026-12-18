@@ -17,14 +17,22 @@ export DcutrError
 type DcutrClient* = ref object
   connectTimeout: Duration
   maxDialableAddrs: int
+  allowPrivateAddrs: bool
 
 logScope:
   topics = "libp2p hole-punching"
 
 proc new*(
-    T: typedesc[DcutrClient], connectTimeout = 15.seconds, maxDialableAddrs = 8
+    T: typedesc[DcutrClient],
+    connectTimeout = 15.seconds,
+    maxDialableAddrs = 8,
+    allowPrivateAddrs = false,
 ): T =
-  return T(connectTimeout: connectTimeout, maxDialableAddrs: maxDialableAddrs)
+  return T(
+    connectTimeout: connectTimeout,
+    maxDialableAddrs: maxDialableAddrs,
+    allowPrivateAddrs: allowPrivateAddrs,
+  )
 
 func connectTimeout*(self: DcutrClient): Duration =
   self.connectTimeout
@@ -103,15 +111,14 @@ proc tryStartSync*(
       await stream.close()
 
   try:
-    let ourDialableAddrs =
-      getHolePunchableAddrs(addrs).filterIt(not DNS.matchPartial(it))
+    let ourDialableAddrs = punchTargets(addrs, self.allowPrivateAddrs)
     if ourDialableAddrs.len == 0:
       trace "Aborting Dcutr because the initiator has no supported dialable addresses",
         addresses = addrs
       return ok()
 
     stream = await switch.dial(remotePeerId, DcutrCodec)
-    await stream.send(MsgType.Connect, addrs)
+    await stream.send(MsgType.Connect, ourDialableAddrs)
     trace "Dcutr initiator sent a Connect message"
     let rttStart = Moment.now()
     let connectAnswer = DcutrMsg.decode(await stream.readLp(1024)).valueOr:
@@ -122,7 +129,7 @@ proc tryStartSync*(
       )
 
     var peerDialableAddrs = switch.peerStore.addressPolicy.filterAddrs(
-      getHolePunchableAddrs(connectAnswer.addrs).filterIt(not DNS.matchPartial(it))
+      punchTargets(connectAnswer.addrs, self.allowPrivateAddrs)
     )
     if peerDialableAddrs.len == 0:
       trace "Aborting Dcutr because the receiver has no supported dialable addresses",

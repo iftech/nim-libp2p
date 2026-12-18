@@ -39,6 +39,10 @@ const
   Default_E* = 900.secs
   Default_C*: uint64 = 1_000
   Default_P_occ* = 10.0
+  MinOccupancyBase* = 1e-9
+    ## Floor of `1 - c/C`, so a near-full cache has a finite score.
+  MaxP_occ* = 30.0
+    ## Largest `occupancyExp` that keeps the wait in nanoseconds finite at MinOccupancyBase.
   Default_G* = 1e-7
   Default_Delta* = 1.secs
   Default_M_buckets* = 16
@@ -54,6 +58,9 @@ const
   ServiceDiscoveryMaxMsgSize* = nextPowerOfTwo(Default_F_return * ReturnSlotSize)
     ## a GET_ADS reply of Default_F_return ads and closer peers must fit
   MaxFReturn* = ServiceDiscoveryMaxMsgSize div ReturnSlotSize
+
+static:
+  doAssert pow(MinOccupancyBase, -MaxP_occ) * high(int64).float64 < Inf
 
 type
   ServiceId* = Key
@@ -186,6 +193,8 @@ proc new*(
     maxDialFailures = Default_MaxDialFailures,
 ): T {.raises: [].} =
   doAssert advertCacheCap > 0, "advertCacheCap must be > 0"
+  doAssert occupancyExp <= MaxP_occ,
+    "occupancyExp must be <= " & $MaxP_occ & ": " & $occupancyExp
   doAssert ipSimCoefficient >= 0.0, "ipSimCoefficient must be >= 0"
   doAssert maxDialFailures > 0, "maxDialFailures must be > 0"
   doAssert dialBackoffBase > 0.nanoseconds, "dialBackoffBase must be > 0"

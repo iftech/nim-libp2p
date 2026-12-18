@@ -32,9 +32,16 @@ suite "Content identifier CID test suite":
       hex(cid1) == chex
 
   test "CID collection logging stays short":
-    let cid = Cid.init("zb2rhhFAEMepUBbGyP1k8tGfz7BSciKXP6GHuUeUsJBaK6cqG").get()
-    check shortLog(@[cid]) == "[" & shortLog(cid) & "]"
-    check shortLog(cid).len < ($cid).len
+    let shortCid = Cid.init("zb2rhhFAEMepUBbGyP1k8tGfz7BSciKXP6GHuUeUsJBaK6cqG").get()
+    let digest = MultiHash.digest("sha2-512", [byte 1, 2, 3]).get()
+    let longCid = Cid.init(CIDv1, multiCodec("raw"), digest).get()
+    let preview = shortLog(longCid)
+
+    check:
+      shortLog(shortCid) == $shortCid
+      ($longCid).len > 60
+      preview.len == 60
+      shortLog(@[longCid]) == "[" & preview & "]"
 
   test "Comparison test":
     var msg = "Hello World!"
