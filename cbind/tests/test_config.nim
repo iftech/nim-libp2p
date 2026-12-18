@@ -326,9 +326,6 @@ suite "cbind config":
     const
       exclusiveMappings = "NAT port mapping modes are mutually exclusive"
       exclusiveReachability = "NAT reachability v1 and v2 are mutually exclusive"
-      exclusiveHolePunching =
-        "NAT hole punching and reachability are mutually exclusive; " &
-        "hole punching already runs AutoNAT v1"
     let cases = [
       accepts("defaults", Libp2pConfig()),
       rejects(
@@ -351,10 +348,9 @@ suite "cbind config":
         Libp2pConfig(natReachabilityV1: true, autonatV2: true),
         exclusiveReachability,
       ),
-      rejects(
+      accepts(
         "reachability and hole punching",
         Libp2pConfig(natReachabilityV2: true, natHolePunching: true),
-        exclusiveHolePunching,
       ),
       rejects(
         "reachability interval without reachability",
@@ -388,15 +384,13 @@ suite "cbind config":
         Libp2pConfig(natPortMappingAuto: true, natExplicitIp: "1.2.3.4"),
         exclusiveMappings,
       ),
-      rejects(
+      accepts(
         "reachability v1 and hole punching",
         Libp2pConfig(natReachabilityV1: true, natHolePunching: true),
-        exclusiveHolePunching,
       ),
-      rejects(
+      accepts(
         "autonatV2 alias and hole punching",
         Libp2pConfig(autonatV2: true, natHolePunching: true),
-        exclusiveHolePunching,
       ),
       accepts("auto port mapping", Libp2pConfig(natPortMappingAuto: true)),
       accepts("upnp port mapping", Libp2pConfig(natPortMappingUpnp: true)),
