@@ -24,27 +24,21 @@ type HPService* = ref object of Service
   onNewStatusHandler: ReachabilityHandler
   autoRelayService: AutoRelayService
   observers: ReachabilityObservers
-  ownedProbe: Service
+  subscribedObservers: ReachabilityObservers
+  ownedProbe: AutonatService
   dcutr: Dcutr
-
-proc withObservers*(
-    T: typedesc[HPService],
-    observers: ReachabilityObservers,
-    autoRelayService: AutoRelayService,
-): T =
-  ## The caller owns the probe service and its lifecycle.
-  T(observers: observers, autoRelayService: autoRelayService)
 
 proc new*(
     T: typedesc[HPService],
     autonatService: AutonatService,
     autoRelayService: AutoRelayService,
+    observers: ReachabilityObservers = nil,
 ): T =
-  ## Compatibility constructor for a standalone HP service owning its v1 probe.
-  let service = T(autoRelayService: autoRelayService, ownedProbe: autonatService)
-  if not autonatService.isNil():
-    service.observers = autonatService.reachabilityObservers
-  return service
+  ## If a probe is supplied, HP owns it and uses its observers. Otherwise, the
+  ## caller owns the probe lifecycle and supplies its observers.
+  T(
+    autoRelayService: autoRelayService, ownedProbe: autonatService, observers: observers
+  )
 
 func natAddrs(switch: Switch): seq[MultiAddress] =
   ## The addresses the peer should punch to, best proof first.
@@ -129,7 +123,9 @@ proc newConnectedPeerHandler(
     debug "Hole punching failed during dcutr", err = err.msg
 
 proc reachabilityObservers*(self: HPService): ReachabilityObservers =
-  self.observers
+  if not self.ownedProbe.isNil():
+    return self.ownedProbe.reachabilityObservers
+  return self.observers
 
 proc configure(self: HPService, switch: Switch) {.raises: [LPError].} =
   self.newConnectedPeerHandler = proc(
@@ -168,9 +164,10 @@ method start*(
     self.newConnectedPeerHandler, PeerEventKind.Identified
   )
 
-  discard self.reachabilityObservers.add(self.onNewStatusHandler)
+  self.subscribedObservers = self.reachabilityObservers()
+  discard self.subscribedObservers.add(self.onNewStatusHandler)
   await self.onNewStatusHandler(
-    self.observers.lastReachability(), Opt.none(float), Opt.none(MultiAddress)
+    self.subscribedObservers.lastReachability(), Opt.none(float), Opt.none(MultiAddress)
   )
   if not self.ownedProbe.isNil():
     await self.ownedProbe.start(switch)
@@ -184,7 +181,8 @@ method stop*(self: HPService, switch: Switch) {.async: (raises: [CancelledError]
   switch.connManager.removePeerEventHandler(
     self.newConnectedPeerHandler, PeerEventKind.Identified
   )
-  discard self.reachabilityObservers.remove(self.onNewStatusHandler)
+  discard self.subscribedObservers.remove(self.onNewStatusHandler)
+  self.subscribedObservers = nil
   if not self.ownedProbe.isNil():
     await self.ownedProbe.stop(switch)
   await self.autoRelayService.stop(switch)

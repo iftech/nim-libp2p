@@ -464,7 +464,7 @@ proc setupHolePunching(
 
   let autoRelay =
     AutoRelayService.new(hp.maxNumRelays, self.relayClient, hp.onReservation, self.rng)
-  self.holePunching = HPService.withObservers(self.observers, autoRelay)
+  self.holePunching = HPService.new(nil, autoRelay, self.observers)
   ok()
 
 proc setupAutonatV1(self: NATService, switch: Switch, r: ReachabilityConfig) =
