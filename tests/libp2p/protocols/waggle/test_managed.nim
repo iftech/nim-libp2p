@@ -117,7 +117,7 @@ suite "Waggle managed dissemination":
       if node.onEvent != nil:
         node.onEvent(event)
       if node.integrate and event.kind == WaggleEventKind.Received and
-          event.message.pieces.isSome:
+          event.message.objectId.isSome and event.message.pieces.isSome:
         let pieces = event.message.pieces.get()
         doAssert pieces.len == 1 and pieces[0] <= 7
         let have = node.have or pieces[0]
@@ -553,17 +553,30 @@ suite "Waggle managed dissemination":
     check ended.closeReason == WaggleCloseReason.Unsubscribed
 
   asyncTest "managed messages without object IDs reach the application without caching":
+    const eventTimeout = 5.seconds
     let a = await newNode()
-    let b = await newNode()
-    check b.protocol.subscribe(topic).get().added
+    let b = await newNode(integrate = true)
+    let (aPeer, bPeer) = (a.peer, b.peer)
+    let subscribed = newAsyncEvent()
+    a.onEvent = proc(event: WaggleEvent) {.gcsafe, raises: [].} =
+      if event.kind == WaggleEventKind.Subscribed and event.peerId == bPeer and
+          event.topicId == topic:
+        subscribed.fire()
+
+    require b.protocol.subscribe(topic).get().added
     discard await connect(a, b)
-    checkUntilTimeout:
-      a.protocol.subscribers(topic).len == 1
+    require await subscribed.wait().withTimeout(eventTimeout)
     for frame in [ObjectPieces(), ObjectPieces(pieces: Opt.some(@[byte 1]))]:
       let msg = frame
-      check (await a.protocol.send(b.peer, topic, msg)).get()
-      checkUntilTimeout:
-        b.events.anyIt(it.kind == WaggleEventKind.Received and it.message == msg)
+      let received = newAsyncEvent()
+      b.onEvent = proc(event: WaggleEvent) {.gcsafe, raises: [].} =
+        if event.kind == WaggleEventKind.Received and event.peerId == aPeer and
+            event.topicId == topic and event.message == msg:
+          received.fire()
+
+      require (await a.protocol.send(b.peer, topic, msg)).get()
+      require await received.wait().withTimeout(eventTimeout)
+    check b.have == 0
     check not b.protocol.removeObject(topic, @[])
 
   asyncTest "topic whitelist and configuration limits apply locally and remotely":
