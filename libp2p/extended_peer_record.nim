@@ -13,6 +13,10 @@ import multiaddress, multicodec, peerid, signed_envelope, routing_record, utils/
 export peerid, multiaddress, signed_envelope, routing_record
 
 const
+  XprMissingPeerIdCause = "missing peer id"
+  XprServiceDataSizeCause = "ServiceInfo.data exceeds the byte limit"
+  XprSignCause = "failed to create signed extended peer record"
+  XprSizeCause = "encoded XPR exceeds the byte limit"
   ## Maximum allowed size (in bytes) for the `data` field inside a `ServiceInfo`.
   ## Larger values are rejected at advertisement creation and on receipt.
   MaxServiceDataSize* = 33
@@ -36,7 +40,7 @@ proc validateDecoded(
     T: typedesc[ExtendedPeerRecord], xpr: ExtendedPeerRecord
 ): LPResult[void] =
   if xpr.peerId.len == 0:
-    return err("missing peer id")
+    return err(XprMissingPeerIdCause)
 
   xpr.addresses.checkAddresses()
 
@@ -90,13 +94,13 @@ proc build*(
 ): LPResult[SignedExtendedPeerRecord] =
   for svc in record.services:
     if not svc.isValid():
-      return err($MaxServiceDataSize, "ServiceInfo.data exceeds the byte limit")
+      return err($MaxServiceDataSize, XprServiceDataSizeCause)
 
   let signed = SignedExtendedPeerRecord.init(privateKey, record).valueOr:
-    return err(error, "failed to create signed extended peer record")
+    return err(error, XprSignCause)
 
   if not signed.isValid():
-    return err($MaxXPRSize, "encoded XPR exceeds the byte limit")
+    return err($MaxXPRSize, XprSizeCause)
 
   ok(signed)
 

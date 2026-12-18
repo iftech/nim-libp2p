@@ -48,6 +48,10 @@ export
   mdns.MdnsMaxQueryInterval, mdns.MdnsDefaultQueryInterval,
   mdns.MdnsDefaultMaxPendingCallbacks
 
+const
+  BuilderRngInitCause = "Could not initialize RNG"
+  BuilderPrivateKeyCause = "Could not create new private key"
+
 logScope:
   topics = "libp2p builders"
 
@@ -580,11 +584,11 @@ proc buildSwitch(b: SwitchBuilder): LPResult[Switch] =
   if b.rng.isNil:
     b.rng = newRng()
     if b.rng.isNil: # newRng could fail
-      return err("Could not initialize RNG")
+      return err(BuilderRngInitCause)
 
   let seckey = b.privKey.valueOr:
     PrivateKey.random(b.rng).valueOr:
-      return err(error, "Could not create new private key")
+      return err(error, BuilderPrivateKeyCause)
 
   if b.secureManagers.len == 0:
     debug "No secure managers configured; using Noise by default"

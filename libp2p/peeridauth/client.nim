@@ -17,6 +17,22 @@ const
   ChallengeCharset = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
   ChallengeDefaultLen = 48
 
+  PeerIdAuthMissingFieldCause = "Failed to find field in PeerID Auth header"
+  PeerIdAuthVarintCause = "could not encode fields length to varint"
+  PeerIdAuthPublicKeyBytesCause = "Failed to get public key bytes"
+  PeerIdAuthSignCause = "Failed to sign"
+  PeerIdAuthSignatureInitCause =
+    "Failed to initialize Signature from base64 encoded sig"
+  PeerIdAuthNoWwwAuthenticateCause = "WWW-authenticate not present in response"
+  PeerIdAuthDecodeServerKeyCause = "Failed to decode server public-key"
+  PeerIdAuthInitServerKeyCause = "Failed to initialize server public-key"
+  PeerIdAuthPeerInfoKeyBytesCause = "Failed to get bytes from PeerInfo's publicKey"
+  PeerIdAuthSendAuthorizationCause = "Failed to send Authorization for PeerID Auth"
+  PeerIdAuthInvalidServerSigCause = "Failed to validate server's signature"
+  PeerIdAuthBearerRequestCause =
+    "Failed to send request with bearer token for PeerID Auth"
+  PeerIdAuthGetRequestCause = "Failed to make PeerID Auth GET request"
+
 export Domain
 
 type PeerIDAuthClient* = ref object of RootObj
@@ -75,7 +91,7 @@ func extractField(data, key: string): LPResult[string] =
     let parts = segment.split("=", 1)
     if parts.len == 2 and parts[0].strip() == key:
       return ok(parts[1].strip(chars = {' ', '"'}))
-  err(key, "Failed to find field in PeerID Auth header")
+  err(key, PeerIdAuthMissingFieldCause)
 
 func genDataToSign(
     parts: seq[SigParam], prefix: string = PeerIDAuthPrefix
@@ -83,7 +99,7 @@ func genDataToSign(
   var buf: seq[byte] = prefix.toBytes()
   for p in parts:
     let varintLen = PB.encodeVarint(hint(p.k.len + p.v.len + 1)).valueOr:
-      return err(error, "could not encode fields length to varint")
+      return err(error, PeerIdAuthVarintCause)
     buf.add varintLen
     buf.add (p.k & "=").toBytes()
     buf.add p.v
@@ -93,7 +109,7 @@ proc getSigParams(
     clientSender: bool, hostname: string, challenge: string, publicKey: PublicKey
 ): LPResult[seq[SigParam]] =
   let keyBytes = publicKey.getBytes().valueOr:
-    return err(error, "Failed to get public key bytes")
+    return err(error, PeerIdAuthPublicKeyBytesCause)
   if clientSender:
     ok(
       @[
@@ -121,7 +137,7 @@ proc sign(
   let params = ?getSigParams(clientSender, hostname, challenge, publicKey)
   let bytesToSign = ?params.genDataToSign()
   let sig = privateKey.sign(bytesToSign).valueOr:
-    return err(error, "Failed to sign")
+    return err(error, PeerIdAuthSignCause)
   ok(PeerIDAuthSignature(base64.encode(sig.getBytes(), safe = true)))
 
 const UndecodableSignatureCause* = "Failed to decode server's signature"
@@ -140,7 +156,7 @@ proc tryCheckSignature*(
 
   var serverSignature: Signature
   if not serverSignature.init(sigBytes):
-    return err("Failed to initialize Signature from base64 encoded sig")
+    return err(PeerIdAuthSignatureInitCause)
 
   ok(serverSignature.verify(bytesToSign, serverPublicKey))
 
@@ -218,17 +234,17 @@ proc tryRequestAuthentication*(
     async: (raises: [CancelledError])
 .} =
   let response = (await self.tryGet(uri)).valueOr:
-    return err(error, "Failed to make PeerID Auth GET request to " & $uri)
+    return err($uri & ": " & $error, PeerIdAuthGetRequestCause)
 
   let wwwAuthenticate = response.headers.getString("WWW-Authenticate")
   if wwwAuthenticate == "":
-    return err("WWW-authenticate not present in response")
+    return err(PeerIdAuthNoWwwAuthenticateCause)
 
   let encodedPubkey = ?wwwAuthenticate.extractField("public-key")
   let pubkeyBytes = encodedPubkey.tryDecode().valueOr:
-    return err(error, "Failed to decode server public-key")
+    return err(error, PeerIdAuthDecodeServerKeyCause)
   let serverPubkey = PublicKey.init(pubkeyBytes).valueOr:
-    return err(error, "Failed to initialize server public-key")
+    return err(error, PeerIdAuthInitServerKeyCause)
 
   ok(
     PeerIDAuthAuthenticationResponse(
@@ -248,9 +264,7 @@ proc requestAuthentication*(
 
 proc pubkeyBytes*(pubkey: PublicKey): seq[byte] {.raises: [PeerIDAuthError].} =
   pubkey.getBytes().valueOr:
-    raise error.toException(
-      PeerIDAuthError, "Failed to get bytes from PeerInfo's publicKey"
-    )
+    raise error.toException(PeerIDAuthError, PeerIdAuthPeerInfoKeyBytesCause)
 
 proc parseBearerExpiry(value: string): Opt[DateTime] =
   let expires = parseRfc3339DateTime(value).valueOr:
@@ -272,14 +286,14 @@ proc tryRequestAuthorization*(
     async: (raises: [CancelledError])
 .} =
   let clientPubkey = localPeerInfo.publicKey.getBytes().valueOr:
-    return err(error, "Failed to get bytes from PeerInfo's publicKey")
+    return err(error, PeerIdAuthPeerInfoKeyBytesCause)
   let sig = ?localPeerInfo.privateKey.sign(challengeClient, serverPubkey, uri.hostname)
   let authHeader =
     PeerIDAuthPrefix & " public-key=\"" & clientPubkey.encode(safe = true) & "\"" &
     ", opaque=\"" & opaque & "\"" & ", challenge-server=\"" & challengeServer & "\"" &
     ", sig=\"" & sig & "\""
   let response = (await self.tryPost(uri, $payload, authHeader)).valueOr:
-    return err(error, "Failed to send Authorization for PeerID Auth")
+    return err(error, PeerIdAuthSendAuthorizationCause)
 
   let authenticationInfo = response.headers.getString("authentication-info")
   let bearerExpires = authenticationInfo.extractField("expires").valueOr("")
@@ -334,7 +348,7 @@ proc sendWithoutBearer(
     localPeerInfo.publicKey, uri.hostname,
   )
   if not validSig:
-    return err("Failed to validate server's signature")
+    return err(PeerIdAuthInvalidServerSigCause)
 
   ok((authorization.bearer, authorization.response))
 
@@ -351,7 +365,7 @@ proc sendWithBearer(
 
   let authHeader = PeerIDAuthPrefix & " bearer=\"" & bearer.token & "\""
   let response = (await self.tryPost(uri, $payload, authHeader)).valueOr:
-    return err(error, "Failed to send request with bearer token for PeerID Auth")
+    return err(error, PeerIdAuthBearerRequestCause)
 
   ok((bearer, response))
 

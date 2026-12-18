@@ -10,6 +10,10 @@ import ../../peerid
 
 const DefaultObjectLifetime* = 5.minutes
 
+const
+  WaggleTopicStateLimitCause = "Waggle topic state limit reached"
+  WaggleMissingPeerMetadataCause = "missing peer metadata for outgoing pieces"
+
 type
   RemoteView = ref object
     lastUsed: uint64
@@ -128,7 +132,7 @@ proc topicState(
   if state.topics.len >= state.maxTopics:
     state.reclaimEmptyTopics(now)
   if state.topics.len >= state.maxTopics:
-    return err("Waggle topic state limit reached")
+    return err(WaggleTopicStateLimitCause)
   let value = TopicState(nextExpiry: now + state.lifetime)
   state.topics[topic] = value
   ok(value)
@@ -210,7 +214,7 @@ proc prepare*(
   if action.send.isSome and not metadataOnly:
     let sending = action.send.get()
     if sending.peerMetadata == nil:
-      return err("missing peer metadata for outgoing pieces")
+      return err(WaggleMissingPeerMetadataCause)
     tx.message.pieces = Opt.some(sending.pieces)
     tx.tracked = sending.peerMetadata.clone()
   let current = shard.metadata()
@@ -266,7 +270,7 @@ proc received*(
   if action.send.isSome:
     let sending = action.send.get()
     if sending.peerMetadata == nil:
-      return err("missing peer metadata for outgoing pieces")
+      return err(WaggleMissingPeerMetadataCause)
     let current = shard.metadata()
     outcome.reply = Opt.some(
       Transmission(

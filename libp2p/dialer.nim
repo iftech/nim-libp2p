@@ -29,6 +29,16 @@ import
 
 export dial, dial_backoff, errors, results, MaxDialCandidates, MaxParallelDials
 
+const
+  DialerPeerDialCause = "peer dial failed"
+  DialerStoreMuxerCause = "failed storeMuxer in finishUpgrade"
+  DialerIdentifyCause = "failed identify in finishUpgrade"
+  DialerNoAddressesCause = "no addresses to dial in establishConnection"
+  DialerBackoffCause = "peer on dial backoff in establishConnection"
+  DialerOutgoingSlotCause = "failed getOutgoingSlot in establishConnection"
+  DialerNoLinkCause = "Unable to establish outgoing link in establishConnection"
+  DialerDialSelfCause = "internalConnect can't dial self!"
+
 logScope:
   topics = "libp2p dialer"
 
@@ -466,7 +476,7 @@ proc tryDialAndUpgrade(
     return ok(mux)
 
   outcome = if deadline.timeLeft().isZero(): "timedOut" else: "exhausted"
-  err(outcome, "peer dial failed")
+  err(outcome, DialerPeerDialCause)
 
 proc dialAndUpgrade*(
     self: Dialer,
@@ -535,7 +545,7 @@ proc finishUpgrade(
       await muxed.close()
 
   (await self.connManager.storeMuxer(muxed)).isOkOr:
-    return err(error, "failed storeMuxer in finishUpgrade")
+    return err(error, DialerStoreMuxerCause)
 
   try:
     # Its own budget, not the dial's leftovers: the connection stands at this
@@ -544,7 +554,7 @@ proc finishUpgrade(
     await self.peerStore.identify(muxed, dir).wait(self.dialTimeout)
   except AsyncTimeoutError, IdentityNoMatchError, IdentityInvalidMsgError,
       MultiStreamError, LPStreamError, MuxerError:
-    return err(getCurrentExceptionMsg(), "failed identify in finishUpgrade")
+    return err(getCurrentExceptionMsg(), DialerIdentifyCause)
   await self.connManager.triggerPeerEvents(
     muxed.connection.peerId, PeerEvent(kind: PeerEventKind.Identified, initiator: true)
   )
@@ -567,14 +577,14 @@ proc establishConnection(
         return ok(mux)
 
   if addrs.len == 0:
-    return err("no addresses to dial in establishConnection")
+    return err(DialerNoAddressesCause)
 
   self.dialBackoff.ifValue(backoff):
     if not (forceDial or bypassBackoff) and backoff.blocked(peerId):
-      return err("peer on dial backoff in establishConnection")
+      return err(DialerBackoffCause)
 
   let slot = self.connManager.getOutgoingSlot(forceDial).valueOr:
-    return err(error, "failed getOutgoingSlot in establishConnection")
+    return err(error, DialerOutgoingSlotCause)
 
   let
     dialAddrs = normalizedDialAddrs(peerId, addrs)
@@ -598,7 +608,7 @@ proc establishConnection(
     if reach.dialed:
       self.dialBackoff.ifValue(backoff):
         backoff.recordFailure(peerId)
-    return err("Unable to establish outgoing link in establishConnection")
+    return err(DialerNoLinkCause)
 
   slot.trackMuxer(muxed)
   (await self.finishUpgrade(muxed, dir)).isOkOr:
@@ -622,7 +632,7 @@ proc internalConnect(
     bypassBackoff = false,
 ): Future[LPResult[Muxer]] {.async: (raises: [CancelledError]).} =
   if peerId == self.localPeerId:
-    return err("internalConnect can't dial self!")
+    return err(DialerDialSelfCause)
 
   # A dial without a peer id has no connection to reuse and no identity to
   # serialize on. Sharing one lock for all of them would make an unreachable

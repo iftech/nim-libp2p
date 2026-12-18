@@ -10,6 +10,8 @@ import ./routing_record
 
 export peerinfo
 
+const LocalPeerInfoMissingSnapshotCause = "missing peer info snapshot"
+
 type
   PeerInfoChangeKind* {.pure.} = enum
     AddressesChanged
@@ -30,7 +32,7 @@ proc new*(
     p: typedesc[LocalPeerInfo], key: PrivateKey, snapshot: PeerInfo
 ): LPResult[LocalPeerInfo] =
   if snapshot.isNil:
-    return err("missing peer info snapshot")
+    return err(LocalPeerInfoMissingSnapshotCause)
 
   ok(LocalPeerInfo(key: ?key.copy(), snapshot: ?snapshot.copy()))
 

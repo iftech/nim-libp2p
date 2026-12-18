@@ -25,6 +25,27 @@ logScope:
 const
   WaggleCodec* = ProtoCodec("/waggle/1.0") ## Protocol id of Waggle.
   WaggleInvalidDataCause* = "Invalid Waggle data"
+  WaggleStoppedCause = "Waggle has stopped"
+  WaggleStreamLimitCause = "Waggle stream limit reached"
+  WaggleTopicTooLongCause = "Waggle topic exceeds maximum length"
+  WaggleDuplicateStreamCause = "Duplicate Waggle topic stream"
+  WaggleFanoutConfigCause =
+    "Waggle publish/forward fanouts must be positive and gossip nonnegative"
+  WaggleSizeLimitConfigCause = "Invalid Waggle message or topic size limit"
+  WaggleStreamLimitConfigCause = "Invalid Waggle stream limit"
+  WaggleObjectLimitConfigCause = "Invalid Waggle object or topic limit"
+  WaggleQueueLimitConfigCause = "Invalid Waggle queue limit"
+  WaggleLifetimeConfigCause = "Waggle object lifetime must be positive"
+  WaggleSubscriptionTooLongCause = "Waggle subscription exceeds maximum length"
+  WaggleMessageTooLongCause = "Waggle message exceeds maximum length"
+  WaggleTopicConfigLimitCause = "Waggle topic configuration limit reached"
+  WaggleNoShardCause = "Waggle is stopped or the shard is nil"
+  WaggleNoSubscribersCause = "No peers subscribed to the topic"
+  WaggleNotSentCause = "Message not sent on any connection"
+  WaggleTopicNotAllowedCause = "Topic is not allowed"
+  WaggleSubscriptionLimitCause = "Waggle topic subscription limit reached"
+  WaggleNoMuxerCause = "Waggle requires a live running muxer"
+  WaggleConnectionLimitCause = "Waggle connection limit reached"
 
 type
   ValidatedTopic = distinct TopicId
@@ -188,12 +209,12 @@ proc pendingSlots(p: Waggle, peer: PeerId): tuple[total, perPeer: int] =
 
 proc admit(p: Waggle, stream: Stream, receiving: bool): LPResult[TopicSession] =
   if p.stopping:
-    return err("Waggle has stopped")
+    return err(WaggleStoppedCause)
   let pending = p.pendingSlots(stream.peerId)
   if p.streams.len + pending.total >= p.maxStreams or
       p.streams.countIt(it.stream.peerId == stream.peerId) + pending.perPeer >=
       p.maxStreamsPerPeer:
-    return err("Waggle stream limit reached")
+    return err(WaggleStreamLimitCause)
   let session = TopicSession(
     stream: stream,
     receiving: receiving,
@@ -211,13 +232,13 @@ proc validateTopic(
     p: Waggle, session: TopicSession, topicId: TopicId
 ): LPResult[ValidatedTopic] =
   if topicId.len > p.maxTopicSize:
-    return err("Waggle topic exceeds maximum length")
+    return err(WaggleTopicTooLongCause)
   for other in p.streams:
     if other != session and other.ready and other.receiving == session.receiving and
         other.stream.peerId == session.stream.peerId and
         (other.link == session.link or other.link == nil or session.link == nil) and
         other.topicId == topicId:
-      return err("Duplicate Waggle topic stream")
+      return err(WaggleDuplicateStreamCause)
   return ok(ValidatedTopic(topicId))
 
 proc setTopic(session: TopicSession, topicId: ValidatedTopic) =
@@ -233,20 +254,20 @@ proc invalidSubscription(p: Waggle, session: TopicSession, reason: string) =
 
 proc validate*(config: TopicConfig): Result[void, string] =
   if config.publishFanout <= 0 or config.forwardFanout <= 0 or config.gossipFanout < 0:
-    return err("Waggle publish/forward fanouts must be positive and gossip nonnegative")
+    return err(WaggleFanoutConfigCause)
   ok()
 
 proc validate*(config: WaggleConfig): Result[void, string] =
   if config.maxMessageSize <= 0 or config.maxTopicSize < 0:
-    return err("Invalid Waggle message or topic size limit")
+    return err(WaggleSizeLimitConfigCause)
   if config.maxStreams <= 0 or config.maxStreamsPerPeer <= 0:
-    return err("Invalid Waggle stream limit")
+    return err(WaggleStreamLimitConfigCause)
   if config.maxCachedObjects <= 0 or config.maxTopics <= 0:
-    return err("Invalid Waggle object or topic limit")
+    return err(WaggleObjectLimitConfigCause)
   if config.maxQueued <= 0 or config.maxQueuedBytes <= 0:
-    return err("Invalid Waggle queue limit")
+    return err(WaggleQueueLimitConfigCause)
   if config.objectLifetime <= ZeroDuration:
-    return err("Waggle object lifetime must be positive")
+    return err(WaggleLifetimeConfigCause)
   ?config.defaultTopicConfig.validate()
   ok()
 
@@ -357,7 +378,7 @@ proc subscribe*(
     session.setTopic(?p.validateTopic(session, topicId))
     let subscription = TopicSubscription(topicId: topicId).encode()
     if subscription.len > p.maxMessageSize:
-      return err("Waggle subscription exceeds maximum length")
+      return err(WaggleSubscriptionTooLongCause)
     await stream.writeLp(subscription)
     while true:
       let decoded = ObjectPieces.decode(await stream.readLp(p.maxMessageSize))
@@ -407,7 +428,7 @@ proc send*(
   ## Do not mix this direct wire API with managed publishing on one subscription:
   ## direct sends bypass its queue and do not update reconciliation state.
   if msg.encodedSize() > p.maxMessageSize:
-    return err("Waggle message exceeds maximum length")
+    return err(WaggleMessageTooLongCause)
   while true:
     let session = p.streams.findSessionOpenWith(peer, topicId)
     if session.isNone:
@@ -515,9 +536,9 @@ proc setTopicConfig*(
 ): Result[void, string] =
   ?config.validate()
   if topicId.len > p.maxTopicSize:
-    return err("Waggle topic exceeds maximum length")
+    return err(WaggleTopicTooLongCause)
   if not p.topicConfigs.hasKey(topicId) and p.topicConfigs.len >= p.maxTopics:
-    return err("Waggle topic configuration limit reached")
+    return err(WaggleTopicConfigLimitCause)
   p.topicConfigs[topicId] = config
   ok()
 
@@ -632,10 +653,10 @@ proc publish*(p: Waggle, topicId: TopicId, shard: WaggleShard): Result[int, stri
   ## Cache a current snapshot and queue initial publication or selective forwarding.
   ## Updated snapshots also advertise metadata to observers and discovery peers.
   if p.stopping or shard == nil:
-    return err("Waggle is stopped or the shard is nil")
+    return err(WaggleNoShardCause)
   let candidates = p.eligible(topicId)
   if candidates.len == 0:
-    return err("No peers subscribed to the topic")
+    return err(WaggleNoSubscribersCause)
   let objectId = shard.objectId()
   let existing = p.state.hasLocal(topicId, objectId)
   let changed = ?p.state.store(topicId, shard)
@@ -644,7 +665,7 @@ proc publish*(p: Waggle, topicId: TopicId, shard: WaggleShard): Result[int, stri
   if existing:
     sent += p.advertise(topicId, objectId)
   if sent == 0 and (changed or attempted):
-    err("Message not sent on any connection")
+    err(WaggleNotSentCause)
   else:
     ok(sent)
 
@@ -717,7 +738,7 @@ proc beginReceiver(
   let activePeer = p.streams.countIt(it.stream.peerId == peer)
   if p.streams.len + pending.total >= p.maxStreams or
       activePeer + pending.perPeer >= p.maxStreamsPerPeer:
-    return err("Waggle stream limit reached")
+    return err(WaggleStreamLimitCause)
   inc link.opening
   let task = p.receiveTopic(link, topicId)
   link.readers[topicId] = task
@@ -744,14 +765,14 @@ proc subscribe*(p: Waggle, topicId: TopicId): Result[SubscriptionAttempt, string
   ## Explicit admission failures are returned in the report, without failure events.
   ## Negotiation and subsequent stream failures are reported through events.
   if p.stopping:
-    return err("Waggle has stopped")
+    return err(WaggleStoppedCause)
   if topicId.len > p.maxTopicSize:
-    return err("Waggle topic exceeds maximum length")
+    return err(WaggleTopicTooLongCause)
   if p.topicWhitelist.isSome and topicId notin p.topicWhitelist.get():
-    return err("Topic is not allowed")
+    return err(WaggleTopicNotAllowedCause)
   let added = topicId notin p.topics
   if added and p.topics.len >= p.maxTopics:
-    return err("Waggle topic subscription limit reached")
+    return err(WaggleSubscriptionLimitCause)
   ?p.state.reserveTopic(topicId)
   p.topics.incl(topicId)
   let links = p.links
@@ -795,11 +816,11 @@ proc addConnection*(p: Waggle, muxer: Muxer): Result[bool, string] =
   ## Register an upgraded muxer whose stream handler routes incoming protocols.
   ## Pass a switch to Waggle.new for automatic connection discovery on start.
   if p.stopping or muxer == nil or muxer.connection == nil or muxer.connection.closed:
-    return err("Waggle requires a live running muxer")
+    return err(WaggleNoMuxerCause)
   if muxer in p.registeredMuxers:
     return ok(false)
   if p.links.len >= p.maxStreams:
-    return err("Waggle connection limit reached")
+    return err(WaggleConnectionLimitCause)
   inc p.nextConnectionId
   let link = WaggleConnection(id: p.nextConnectionId, muxer: muxer)
   p.links.add(link)
