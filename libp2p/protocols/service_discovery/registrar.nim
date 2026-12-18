@@ -275,7 +275,7 @@ proc registration*(
     connectionIps: seq[IpAddress] = @[],
 ): Message =
   let serviceId = inMsg.key.valueOr(default(Key))
-  if serviceId.len != IdLength: #nolint
+  if serviceId.len != IdLength:
     trace "Key not set or not of service id length: registration", msg = inMsg
 
     cd_register_requests.inc(
