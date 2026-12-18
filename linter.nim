@@ -54,6 +54,16 @@ runLint:
     check patterns:
       severity = hint
       settings:
+        forbidden = [r"\.peerInfo\.peerId\b"]
+        findingMsg = "Use `.peerId` instead of `.peerInfo.peerId`."
+    check patterns:
+      severity = hint
+      settings:
+        forbidden = [r"\.peerInfo\.peerAddr\b"]
+        findingMsg = "Use `.peerAddr` instead of `.peerInfo.peerAddr`."
+    check patterns:
+      severity = hint
+      settings:
         forbidden = [r"\bsleepAsync\s+\S+\b", r"\bsleepAsync\(\S+\)"]
         findingMsg =
           "Avoid `sleepAsync`, especially to work around races. If it is necessary, explain why and use #nolint."
@@ -136,3 +146,8 @@ runLint:
         forbidden = [r"^\s*echo\s+\S+\b", r"^\s*echo\(\S+\)"]
         findingMsg =
           "Do not commit test output to stdout; use `checkpoint` for debugging or propagate errors."
+    check patterns:
+      severity = error
+      settings:
+        forbidden = [r"\bnewRng\s*\(\s*\)"]
+        findingMsg = "Use `rng()` from `tools/crypto` instead of `newRng()`."
