@@ -197,15 +197,14 @@ suite "KadDHT - Get Providers":
     kads[2].seedProvider(key, shared)
     kads[2].seedProvider(key, kads[5].toPeer())
 
-    var batches: seq[seq[Provider]]
+    var received: seq[Provider]
+    var batchCount = 0
     let providers = await kads[0].getProviders(
       key,
       proc(newProviders: seq[Provider]) {.gcsafe, raises: [].} =
-        batches.add(newProviders),
+        batchCount.inc()
+        received.add(newProviders),
     )
-
-    # Flat list of all providers
-    let received = batches.concat()
 
     # Because kads[0] is connected to kads[1] and kads[2] we are
     # sure that we will receive 2 batches.
@@ -213,7 +212,7 @@ suite "KadDHT - Get Providers":
     # Because kads[3] is shared between kads[1] and kads[2], we should receive it once.
     # So the total providers received should be 3.
     check:
-      batches.len() == 2
+      batchCount == 2
       received.len() == 3
       received.toHashSet() == providers
 
