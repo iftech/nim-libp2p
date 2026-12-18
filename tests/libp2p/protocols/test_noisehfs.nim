@@ -3,7 +3,7 @@
 
 {.used.}
 
-import std/[importutils, tables]
+import std/[importutils, strutils, tables]
 import chronos, chronicles, json_serialization, stew/byteutils
 import
   ../../../libp2p/[
@@ -55,6 +55,11 @@ type
     kemMixedBeforeEncrypt
     ekem1TagFlipped
     staticTagFlipped
+
+  RejectionOutcome = object
+    error: string
+    responderCompleted: bool
+    timeoutRestored: bool
 
   MessageBFactory = proc(messageA: seq[byte]): seq[byte] {.gcsafe, raises: [].}
 
@@ -128,7 +133,7 @@ proc handshakeOutcome(noise: NoiseHFS, conn: Connection): Future[string] {.async
 
 proc rejectedIdentity(
     wrongPeerId = false, invalidSignature = false
-): Future[tuple[error: string, responderCompleted, timeoutRestored: bool]] {.async.} =
+): Future[RejectionOutcome] {.async.} =
   let
     serverKey = PrivateKey.random()
     serverInfo = PeerInfo.newUnsignedPeerInfo(serverKey).get()
@@ -154,30 +159,32 @@ proc rejectedIdentity(
     finally:
       await conn.close()
 
-  let
-    responder = acceptHandler()
-    clientNoise = NoiseHFS.new(rng(), PrivateKey.random())
-    expectedPeerId =
-      if wrongPeerId:
-        PeerInfo.newUnsignedPeerInfo(otherKey).get().peerId
-      else:
-        serverInfo.peerId
-    conn = await clientTransport.dial(serverTransport.addrs[0])
-    timeoutBefore = conn.timeout
-
-  var error = ""
+  let responder = acceptHandler()
   try:
-    let sconn = await clientNoise.secure(conn, Opt.some(expectedPeerId))
-    await sconn.close()
-  except NoiseHandshakeError as exc:
-    error = exc.msg
+    let
+      clientNoise = NoiseHFS.new(rng(), PrivateKey.random())
+      expectedPeerId =
+        if wrongPeerId:
+          PeerInfo.newUnsignedPeerInfo(otherKey).get().peerId
+        else:
+          serverInfo.peerId
+      conn = await clientTransport.dial(serverTransport.addrs[0])
+      timeoutBefore = conn.timeout
 
-  let timeoutRestored = conn.timeout == timeoutBefore
-  await conn.close()
-  let responderCompleted = await responder
-  await serverTransport.stop()
-  await clientTransport.stop()
-  return (error, responderCompleted, timeoutRestored)
+    try:
+      let sconn = await clientNoise.secure(conn, Opt.some(expectedPeerId))
+      await sconn.close()
+    except NoiseHandshakeError as e:
+      result.error = e.msg
+    finally:
+      result.timeoutRestored = conn.timeout == timeoutBefore
+      await conn.close()
+
+    result.responderCompleted = await responder
+  finally:
+    await responder.cancelAndWait()
+    await serverTransport.stop()
+    await clientTransport.stop()
 
 proc responderError(messageA: seq[byte]): Future[string] {.async.} =
   ## Sends `messageA` to a NoiseHFS responder as the first handshake message
@@ -441,7 +448,7 @@ suite "NoiseHFS":
   asyncTest "e2e: rejects a peer id mismatch before sending message C":
     let res = await rejectedIdentity(wrongPeerId = true)
     check:
-      res.error.len > 0
+      res.error.startsWith("Noise handshake, peer id don't match! ")
       not res.responderCompleted
       res.timeoutRestored
 
