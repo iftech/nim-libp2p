@@ -112,7 +112,9 @@ proc retireStream(stream: Stream, deadline: Moment) {.async: (raises: []), gcsaf
   ## remote, then wait for the remote's EOF so nothing stays buffered on the
   ## muxer. A remote that never answers the close gets a reset instead of an
   ## unbounded wait.
-  if not await noCancel stream.closeWithEOF().withTimeout(deadline.timeLeft()):
+  let finished = await noCancel(stream.closeWithEOF().withTimeout(deadline.timeLeft()))
+  # `closeWithEOF` swallows the timeout's cancel, so check for the EOF itself.
+  if not finished or not stream.atEof():
     await stream.reset()
 
 proc trackCleanup(ms: MessageSender, fut: Future[void]) {.raises: [].} =

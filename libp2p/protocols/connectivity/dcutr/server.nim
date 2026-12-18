@@ -29,6 +29,7 @@ proc new*(
     switch: Switch,
     connectTimeout = 15.seconds,
     maxDialableAddrs = 8,
+    allowPrivateAddrs = false,
 ): T =
   proc handleStream(
       stream: Stream, proto: ProtoCodec
@@ -59,19 +60,17 @@ proc new*(
             switch.addressManager.boundAddrs.mapIt(
               switch.addressManager.externalAddrFor(it)
             )
-      let ourDialableAddrs =
-        getHolePunchableAddrs(ourAddrs).filterIt(not DNS.matchPartial(it))
+      let ourDialableAddrs = punchTargets(ourAddrs, allowPrivateAddrs)
       if ourDialableAddrs.len == 0:
         trace "Aborting Dcutr because the receiver has no supported dialable addresses",
           addresses = ourAddrs
         return
 
-      # a name has no endpoint to punch a hole towards
       peerDialableAddrs = switch.peerStore.addressPolicy.filterAddrs(
-        getHolePunchableAddrs(connectMsg.addrs).filterIt(not DNS.matchPartial(it))
+        punchTargets(connectMsg.addrs, allowPrivateAddrs)
       )
       if peerDialableAddrs.len == 0:
-        await stream.send(MsgType.Connect, ourAddrs)
+        await stream.send(MsgType.Connect, ourDialableAddrs)
         trace "Dcutr receiver sent a Connect message back"
         let syncMsg =
           DcutrMsg.decode(await stream.readLp(1024)).valueOrRaise(DcutrError)
@@ -94,7 +93,7 @@ proc new*(
       defer:
         expectedOutgoing.cancelSoon()
 
-      await stream.send(MsgType.Connect, ourAddrs)
+      await stream.send(MsgType.Connect, ourDialableAddrs)
       trace "Dcutr receiver sent a Connect message back"
       let syncMsg = DcutrMsg.decode(await stream.readLp(1024)).valueOrRaise(DcutrError)
       trace "Dcutr receiver received a Sync message", syncMsg

@@ -18,7 +18,8 @@ import
   ../../../errors,
   ../../../muxers/muxer,
   ../../../stream/connection,
-  ../../../utils/protobuf
+  ../../../utils/protobuf,
+  ../../../wire
 
 export multiaddress
 
@@ -97,3 +98,10 @@ proc getHolePunchableAddrs*(
     ):
       res.add(a[0 .. 2].tryGet())
   return res
+
+proc punchTargets*(
+    addrs: seq[MultiAddress], allowPrivateAddrs: bool
+): seq[MultiAddress] {.raises: [LPError].} =
+  getHolePunchableAddrs(addrs).filterIt(
+    not DNS.matchPartial(it) and (allowPrivateAddrs or it.isPublicMA())
+  )

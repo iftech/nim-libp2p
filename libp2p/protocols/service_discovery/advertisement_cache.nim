@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # Copyright (c) Status Research & Development GmbH
 
-import std/[net, tables]
+import std/[net, sequtils, tables]
 import chronos, results
 import ../../peerid
 import ../../utils/[iptree, opt]
@@ -111,6 +111,8 @@ proc put*(
     return
 
   c.removeSuperseded(serviceId, ad)
+
+  let ips = ips.deduplicate()
 
   c.byService.withValue(serviceId, peers):
     if advertiser in peers[]:

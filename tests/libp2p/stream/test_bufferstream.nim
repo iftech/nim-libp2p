@@ -366,3 +366,35 @@ suite "BufferStream":
     await stream.close()
 
     check (await readFut) == 0
+
+  asyncTest "readLine keeps a partial separator match":
+    type LineRead = object
+      line, rest: string
+
+    let cases = @[
+      (input: "a\rb\r\n", sep: "\r\n", limit: 0, line: "a\rb", rest: ""),
+      (input: "x\r\r\n", sep: "\r\n", limit: 0, line: "x\r", rest: ""),
+      (input: "aaab", sep: "aab", limit: 0, line: "a", rest: ""),
+      (input: "abababc", sep: "ababc", limit: 0, line: "ab", rest: ""),
+      (input: "aaXaaab", sep: "aaab", limit: 0, line: "aaX", rest: ""),
+      (input: "ab\rcd\r\n", sep: "\r\n", limit: 0, line: "ab\rcd", rest: ""),
+      (input: "ab\rcd\r\n", sep: "\r\n", limit: 3, line: "ab\r", rest: "cd\r\n"),
+      (input: "ab\r\n", sep: "\r\n", limit: 3, line: "ab\r", rest: "\n"),
+      (input: "abc\r\n", sep: "\r\n", limit: 3, line: "abc", rest: "\r\n"),
+    ]
+    # a defer with await inside the loop body crashes refc closure iterators
+    proc readLineOf(input, sep: string, limit: int): Future[LineRead] {.async.} =
+      let stream = BufferStream.new()
+      defer:
+        await stream.close()
+      await stream.pushData(input.toBytes())
+      let line = await stream.readLine(limit, sep)
+      var rest = newString(len(stream))
+      if len(rest) > 0:
+        await stream.readExactly(addr rest[0], len(rest))
+      LineRead(line: line, rest: rest)
+
+    for c in cases:
+      checkpoint($c)
+      check (await readLineOf(c.input, c.sep, c.limit)) ==
+        LineRead(line: c.line, rest: c.rest)

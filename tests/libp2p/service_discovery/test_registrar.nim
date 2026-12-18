@@ -190,6 +190,25 @@ suite "Service Discovery Registrar - waitingTime":
 
     check w >= FullCacheOccupancy * discoConfig.safetyWait()
 
+  test "waitingTime uses an occupancyExp above the default":
+    const
+      CacheCap = 10
+      HalfFull = CacheCap div 2
+      LargerP_occ = Default_P_occ + 2.0
+    let registrar = Registrar.new(advertCacheCap = CacheCap)
+    let ad = makeAdvertisement()
+    let serviceId = makeServiceId(byte(HalfFull + 1)) # not among the seeded services
+    let now = Moment.now()
+    registrar.ads.seedOccupancy(HalfFull, now)
+
+    let defaultConfig = ServiceDiscoveryConfig.new(ipSimCoefficient = 0.0)
+    let largerConfig =
+      ServiceDiscoveryConfig.new(occupancyExp = LargerP_occ, ipSimCoefficient = 0.0)
+    let wDefault = registrar.waitingTime(defaultConfig, serviceId, ad.ipsFromAd(), now)
+    let wLarger = registrar.waitingTime(largerConfig, serviceId, ad.ipsFromAd(), now)
+
+    check wDefault < wLarger
+
   test "waitingTime caps the formula at MaxLowerBoundFactor * advertExpiry":
     let registrar = Registrar.new(advertCacheCap = 10)
     let advertExpiry = 100.secs
@@ -747,6 +766,21 @@ suite "Service Discovery Registrar - request handlers":
       reply.status == kadprotobuf.RegistrationStatus.Confirmed
       disco.countAdsInCache(serviceId) == 1
 
+  test "registration rejects a message without a key or with a short key":
+    let disco = setupServiceDiscoveryNode()
+    let shortKey = Key.fromBytes(@[1'u8])
+
+    for key in [Opt.none(Key), shortKey]:
+      checkpoint "key: " & $key.isSome()
+      let reply = disco.registration(
+        PeerId.random(),
+        kadprotobuf.Message(msgType: kadprotobuf.MessageType.register, key: key),
+      )
+
+      check:
+        reply.msgType == Opt.some(kadprotobuf.MessageType.register)
+        reply.register.get().status == Opt.some(kadprotobuf.RegistrationStatus.Rejected)
+
   test "getAdvertisements replies empty to a message without a key":
     let disco = setupServiceDiscoveryNode()
     let serviceId = makeServiceId()
@@ -1059,8 +1093,8 @@ suite "Service Discovery Registrar - request handlers":
     let maddr = makeMultiAddress("10.0.0.1")
     let adBytes =
       makeAdvertisement(serviceName, advertiserKey, addrs = @[maddr]).encode().get()
-    # Peerstore IP so scoring is not max-penalized for a missing address set.
-    disco.switch.peerStore[AddressBook][advertiserId] = @[maddr]
+    # A connection IP so scoring is not max-penalized for a missing address set.
+    let connectionIps = @[parseIpAddress("10.0.0.1")]
 
     let pastNow = getTime().toUnix() - 5
     var ticket = Ticket(
@@ -1084,7 +1118,7 @@ suite "Service Discovery Registrar - request handlers":
       ),
     )
 
-    let reply = disco.registration(advertiserId, inMsg).register.get()
+    let reply = disco.registration(advertiserId, inMsg, connectionIps).register.get()
 
     check:
       reply.status == kadprotobuf.RegistrationStatus.Confirmed
@@ -1113,7 +1147,9 @@ suite "Service Discovery Registrar - request handlers":
       ),
     )
 
-    let reply = disco.registration(senderId, inMsg).register.get()
+    let reply = disco
+      .registration(senderId, inMsg, @[parseIpAddress("198.51.100.7")]).register
+      .get()
 
     check reply.status == kadprotobuf.RegistrationStatus.Confirmed
     check not disco.hasPeerInMainTable(senderId)
@@ -1510,6 +1546,28 @@ suite "Service Discovery Registrar - AdvertisementCache":
     check ads.len == 1
     check ads.ipTree.ipsLen == counterBefore
     check ads.getCachedAd(serviceId, ad.data.peerId).get().timestamp == newTime
+
+  test "put counts an IP once when two multiaddresses share it":
+    let ads = AdvertisementCache.new()
+    let serviceId = makeServiceId()
+    let ip = "10.0.0.1"
+    let ports = [4001, 4002]
+    let dup = makeAdvertisement(addrs = ports.mapIt(makeMultiAddress(ip, it)))
+    let other = makeAdvertisement(addrs = @[makeMultiAddress(ip)])
+    let expiry = 2.secs
+    let dupTime = initMoment(1000)
+    let otherTime = dupTime + expiry * 2
+
+    ads.putAd(serviceId, dup, dupTime)
+    check ads.ipTree.ipsLen == 1
+
+    ads.putAd(serviceId, other, otherTime)
+    check ads.ipTree.ipsLen == 2
+
+    # counters clamp at 0, so only a second ad on the IP shows an extra decrement
+    check ads.pruneExpired(otherTime, expiry) == 1
+    check ads.ipTree.ipsLen == 1
+    check ads.contains(serviceId, other.data.peerId)
 
   test "contains reports by advertiser peerId":
     let ads = AdvertisementCache.new()
@@ -2072,11 +2130,17 @@ suite "Service Discovery Registrar - connection IPs":
     let connectionIps = @[parseIpAddress("198.51.100.7")]
     check disco.advertiserIps(peerId, connectionIps) == connectionIps
 
-  test "advertiserIps falls back to peerstore when connectionIps empty":
+  test "advertiserIps ignores the peerstore for a remote peer without connectionIps":
     let disco = setupServiceDiscoveryNode()
     let peerId = PeerId.random()
     disco.switch.peerStore[AddressBook][peerId] = @[makeMultiAddress("10.0.0.1")]
-    check disco.advertiserIps(peerId) == @[parseIpAddress("10.0.0.1")]
+    check disco.advertiserIps(peerId).len == 0
+
+  test "advertiserIps falls back to peerstore for local registration":
+    let disco = setupServiceDiscoveryNode()
+    let selfId = disco.switch.peerInfo.peerId
+    disco.switch.peerStore[AddressBook][selfId] = @[makeMultiAddress("10.0.0.1")]
+    check disco.advertiserIps(selfId) == @[parseIpAddress("10.0.0.1")]
 
   test "advertiserIps falls back to self listen addrs for local registration":
     let disco = setupServiceDiscoveryNode()
