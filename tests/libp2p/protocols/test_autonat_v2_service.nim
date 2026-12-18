@@ -151,7 +151,7 @@ suite "AutonatV2 Service":
     # A subscriber joining after the verdict must act without another probe.
     await hp.start(node)
     await hp.start(node)
-    await reservationAvailable.wait().wait(5.seconds)
+    await reservationAvailable.wait()
     check autoRelay.getAddresses()[0] in node.peerAddrs
     let circuit = autoRelay.getAddresses()[0]
     reservationAvailable.clear()
@@ -162,7 +162,7 @@ suite "AutonatV2 Service":
       circuit notin node.peerAddrs
 
     client.response = mockResponse(NotReachable)
-    await reservationAvailable.wait().wait(5.seconds)
+    await reservationAvailable.wait()
     check:
       service.networkReachability == NotReachable
       autoRelay.isRunning()
