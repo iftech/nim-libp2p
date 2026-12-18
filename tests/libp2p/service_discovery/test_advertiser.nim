@@ -14,6 +14,7 @@ import
     protocols/service_discovery,
     protocols/service_discovery/advertiser,
     stream/connection,
+    varint,
   ]
 import ../../tools/[crypto, fault_stream, lifecycle, multiaddress, protobuf, unittest]
 import ./utils
@@ -29,6 +30,11 @@ proc settleStartupRepublish(disco: ServiceDiscovery) {.async.} =
 
 proc dropCachedAds(disco: ServiceDiscovery) =
   discard disco.registrar.ads.pruneExpired(Moment.now() + 1.hours, 0.secs)
+
+proc encodedReply(msg: Message): seq[byte] =
+  ## The message with the length prefix that readLp reads.
+  let encoded = msg.encode()
+  @(PB.toBytes(uint64(len(encoded))).toOpenArray()) & encoded
 
 suite "Advertiser - republish on address change":
   teardown:
@@ -250,6 +256,41 @@ suite "Advertiser - addProvidedService":
     check disco.rtManager.hasService(s2.id.hashServiceId())
     check disco.rtManager.hasService(s3.id.hashServiceId())
     check disco.advertiser.running.len() == 3
+
+  asyncTest "a remote registration task keeps running after Confirmed":
+    # The default advertExpiry outlasts the test.
+    let disco = setupServiceDiscoveryNode()
+    # Use a FaultStream to answer the REGISTER with Confirmed instead of a registrar node.
+    let stream = FaultStream.new(
+      reply = encodedReply(
+        Message(
+          msgType: Opt.some(MessageType.register),
+          register:
+            Opt.some(RegisterMessage(status: Opt.some(RegistrationStatus.Confirmed))),
+        )
+      )
+    )
+    # Every dial the advertiser makes gets this stream.
+    disco.switch = FaultSwitch.new(disco.switch, stream)
+    defer:
+      await disco.stopRegistrations()
+      await stream.close()
+
+    # One registrar, so addProvidedService starts one remote task.
+    let registrarPeerId = PeerId.random()
+    check disco.rtable.insert(registrarPeerId)
+    # Without an address the REGISTER fails before the dial.
+    disco.switch.peerStore[AddressBook][registrarPeerId] =
+      @[makeMultiAddress("127.0.0.1")]
+
+    # The stream never suspends, so the task reads Confirmed inside addProvidedService.
+    check disco.addProvidedService(makeServiceInfo()).isOk()
+
+    let task = disco.advertiser.running.toSeq()[0]
+    check:
+      stream.reads > 0
+      # The remote task keeps running after Confirmed.
+      not task.fut.finished()
 
 suite "Advertiser - caller-supplied advertisement":
   teardown:
@@ -584,6 +625,60 @@ suite "Advertiser - maintainRegistrations":
       stalled notin disco.advertiser.running
       toSeq(disco.advertiser.running).anyIt(it.registrar == replacement)
       stalled.fut.cancelled()
+
+  asyncTest "a maintenance tick counts a registration told to Wait toward kRegister":
+    # Each bucket keeps one registration.
+    let conf = ServiceDiscoveryConfig.new(kRegister = 1)
+    let disco = setupServiceDiscoveryNode(discoConfig = conf)
+    # Use a FaultStream to answer the REGISTER with Wait instead of a registrar node.
+    let stream = FaultStream.new(
+      reply = encodedReply(
+        Message(
+          msgType: Opt.some(MessageType.register),
+          register: Opt.some(
+            RegisterMessage(
+              status: Opt.some(RegistrationStatus.Wait),
+              # The ticket's Wait outlasts the test.
+              ticket: Opt.some(makeTicket()),
+            )
+          ),
+        )
+      )
+    )
+    # Every dial the advertiser makes gets this stream.
+    disco.switch = FaultSwitch.new(disco.switch, stream)
+    defer:
+      await disco.stopRegistrations()
+      await stream.close()
+
+    let service = makeServiceInfo()
+    let serviceId = service.id.hashServiceId()
+    # One registrar, so addProvidedService starts one remote task.
+    let registrarPeerId = PeerId.random()
+    check disco.rtable.insert(registrarPeerId)
+    # Without an address the REGISTER fails before the dial.
+    disco.switch.peerStore[AddressBook][registrarPeerId] =
+      @[makeMultiAddress("127.0.0.1")]
+
+    # The stream never suspends, so the task reads Wait inside addProvidedService.
+    check disco.addProvidedService(service).isOk()
+    let waitingTask = toSeq(disco.advertiser.running)[0]
+    # The remote task read the registrar's Wait reply.
+    check stream.reads > 0
+
+    # A second peer in the task's bucket is a candidate the maintenance tick could pick.
+    let table = disco.rtManager.getTable(serviceId).get()
+    let candidatePeerId =
+      PeerId.init(table.privateKeyInBucket(waitingTask.bucketIdx)).get()
+    check table.insert(candidatePeerId)
+
+    # The maintenance tick runs while the task waits on its ticket.
+    await disco.maintainRegistrations()
+
+    check:
+      # The task told to Wait keeps the bucket's only registration slot.
+      toSeq(disco.advertiser.running) == @[waitingTask]
+      not waitingTask.fut.finished()
 
 suite "Advertiser - removeProvidedService":
   teardown:
