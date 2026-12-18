@@ -34,6 +34,8 @@ proc new*(
     autoRelayService: AutoRelayService,
     observers: ReachabilityObservers = nil,
 ): T =
+  doAssert (not autonatService.isNil() or not observers.isNil()),
+    "HPService needs either an owned AutoNAT probe or external observers"
   ## If a probe is supplied, HP owns it and uses its observers. Otherwise, the
   ## caller owns the probe lifecycle and supplies its observers.
   T(
