@@ -10,6 +10,10 @@ import ../switch, ../protocols/connectivity/relay/[client, utils]
 logScope:
   topics = "libp2p auto-relay"
 
+const
+  ReservationTimeout = chronos.seconds(5)
+  PeerBackoff = chronos.seconds(5)
+
 type
   OnReservationHandler* = proc(addresses: seq[MultiAddress]) {.gcsafe, raises: [].}
 
@@ -46,8 +50,10 @@ proc reserveAndUpdate(
   # CatchableError used to simplify raised errors here, as there could be 
   # many different errors raised but caller don't really care what is cause of error
   while self.running:
+    let rsvp = await self.client.reserve(relayPid).wait(ReservationTimeout)
+    if not self.running:
+      return
     let
-      rsvp = await self.client.reserve(relayPid).wait(chronos.seconds(5))
       relayedAddr = rsvp.addrs.mapIt(MultiAddress.init($it & "/p2p-circuit").tryGet())
       ttl = rsvp.expire.int64 - times.getTime().toUnix
     if ttl <= 60:
@@ -93,7 +99,7 @@ proc configure(self: AutoRelayService, switch: Switch) =
 proc manageBackedOff(
     self: AutoRelayService, pid: PeerId
 ) {.async: (raises: [CancelledError]).} =
-  await sleepAsync(chronos.seconds(5))
+  await sleepAsync(PeerBackoff)
   self.backingOff.del(pid)
   self.peerAvailable.fire()
 
@@ -175,11 +181,11 @@ method start*(
   switch.addPeerEventHandler(self.onLeftHandler, Left)
   self.running = true
   switch.addressManager.addMapper(self.addressMapper, AddrSource.Circuit)
-  await switch.refreshAddresses()
   self.runner = self.innerRun(switch)
+  await switch.refreshAddresses()
   info "Auto-relay service started", maxRelays = self.maxNumRelays
 
-method stop*(
+proc shutdown(
     self: AutoRelayService, switch: Switch
 ) {.async: (raises: [CancelledError]).} =
   if not self.running:
@@ -188,8 +194,10 @@ method stop*(
   info "Stopping auto-relay service"
 
   self.running = false
-  await noCancel self.runner.cancelAndWait()
-  await noCancel (toSeq(self.relayPeers.values) & toSeq(self.backingOff.values)).cancelAndWait()
+  await self.runner.cancelAndWait()
+  await (toSeq(self.relayPeers.values) & toSeq(self.backingOff.values)).cancelAndWait()
+  self.runner = nil
+  self.peerAvailable.clear()
   self.relayPeers.clear()
   self.relayAddresses.clear()
   self.backingOff.clear()
@@ -198,7 +206,13 @@ method stop*(
   self.onIdentifiedHandler = nil
   self.onLeftHandler = nil
   switch.addressManager.removeMapper(self.addressMapper)
+  self.addressMapper = nil
   await switch.refreshAddresses()
+
+method stop*(
+    self: AutoRelayService, switch: Switch
+) {.async: (raises: [CancelledError]).} =
+  await noCancel self.shutdown(switch)
 
 proc getAddresses*(self: AutoRelayService): seq[MultiAddress] =
   concat(toSeq(self.relayAddresses.values))

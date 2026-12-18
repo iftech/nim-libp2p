@@ -3,7 +3,7 @@
 
 {.used.}
 
-import std/[importutils, sequtils]
+import std/[importutils, sequtils, tables]
 import chronos
 import
   ../../../libp2p/[
@@ -219,6 +219,49 @@ suite "Autorelay":
     answerReservation.fire()
     await reservationHandled
     check autorelay.getAddresses().len == 0
+
+  asyncTest "stop and restart drain reservation and backoff workers":
+    privateAccess(AutoRelayService)
+    relayClient = RelayClient.new()
+    autorelay = AutoRelayService.new(1, relayClient, nil, rng())
+    switchClient = createSwitch(relayClient)
+    switchRelay = createSwitch(Relay.new())
+    await allFutures(switchClient.start(), switchRelay.start())
+    defer:
+      await allFutures(stopAutorelaySwitch(switchClient, autorelay), switchRelay.stop())
+
+    await autorelay.start(switchClient)
+    await autorelay.stop(switchClient)
+    check:
+      not autorelay.isRunning()
+      autorelay.runner.isNil()
+
+    await autorelay.start(switchClient)
+    await switchClient.connect(switchRelay)
+    checkUntilTimeout:
+      autorelay.getAddresses().len > 0
+    let
+      worker = autorelay.relayPeers[switchRelay.peerId]
+      runner = autorelay.runner
+    await autorelay.stop(switchClient)
+    await autorelay.start(switchClient)
+    check:
+      runner.finished()
+      worker.finished()
+      autorelay.isRunning()
+    checkUntilTimeout:
+      autorelay.getAddresses().len > 0
+      autorelay.relayPeers.len == 1
+
+    await switchClient.disconnect(switchRelay.peerId)
+    checkUntilTimeout:
+      switchRelay.peerId in autorelay.backingOff
+    let backoff = autorelay.backingOff[switchRelay.peerId]
+    await autorelay.stop(switchClient)
+    check:
+      backoff.finished()
+      autorelay.backingOff.len == 0
+      autorelay.relayPeers.len == 0
 
   asyncTest "restart does not announce the previous cycle's relay address":
     switchRelay = createSwitch(Relay.new())
