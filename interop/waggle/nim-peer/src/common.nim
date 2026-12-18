@@ -3,7 +3,8 @@
 
 import std/strutils
 import chronos
-import ../../../../libp2p/[builders, protocols/waggle]
+import ../../../../libp2p/protocols/waggle
+import ../../../../tests/tools/[multiaddress, switch_builder]
 
 type InteropPeer* = ref object
   peer*: PeerId
@@ -15,21 +16,12 @@ type InteropPeer* = ref object
 proc newInteropPeer*(address: string): InteropPeer =
   let
     parts = address.rsplit("/p2p/", maxsplit = 1)
-    random = newRng()
-    builder = SwitchBuilder.new().withRng(random)
-    switch =
+    listenAddr =
       if parts[0].endsWith("/quic-v1"):
-        builder
-          .withAddress(MultiAddress.init("/ip4/127.0.0.1/udp/0/quic-v1").get())
-          .withQuicTransport()
-          .build()
+        QuicAutoAddress()
       else:
-        builder
-          .withAddress(MultiAddress.init("/ip4/127.0.0.1/tcp/0").get())
-          .withTcpTransport()
-          .withYamux()
-          .withNoise()
-          .build()
+        TcpAutoAddress()
+    switch = makeStandardSwitchBuilder(listenAddr).withYamux().build()
     client = InteropPeer(
       peer: PeerId.init(parts[1]).get(),
       address: MultiAddress.init(parts[0]).get(),
