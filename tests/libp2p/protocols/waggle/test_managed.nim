@@ -59,13 +59,14 @@ suite "Waggle configuration":
     check TopicConfig(publishFanout: 1, forwardFanout: 1, gossipFanout: -1).validate().isErr
 
   test "topic queue limits can inherit the connection budget but cannot be negative":
+    let invalidLimit = Result[void, string].err(WaggleInvalidQueueLimit)
     var config = WaggleConfig().defaultTopicConfig
     check config.validate().isOk
     config.maxQueued = -1
-    check config.validate().isErr
+    check config.validate() == invalidLimit
     config.maxQueued = 0
     config.maxQueuedBytes = -1
-    check config.validate().isErr
+    check config.validate() == invalidLimit
 
   test "protocol limits and default topic config are validated":
     check WaggleConfig().validate().isOk

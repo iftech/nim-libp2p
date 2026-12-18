@@ -23,7 +23,9 @@ export protocol, messages, shard, connection, chronicles
 logScope:
   topics = "libp2p waggle"
 
-const WaggleCodec* = ProtoCodec("/waggle/1.0") ## Protocol id of Waggle.
+const
+  WaggleCodec* = ProtoCodec("/waggle/1.0") ## Protocol id of Waggle.
+  WaggleInvalidQueueLimit* = "Invalid Waggle topic queue limit"
 
 type
   ValidatedTopic = distinct TopicId
@@ -226,7 +228,7 @@ proc invalidSubscription(p: Waggle, session: TopicSession, reason: string) =
 
 proc validate*(config: TopicConfig): Result[void, string] =
   if config.maxQueued < 0 or config.maxQueuedBytes < 0:
-    return err("Invalid Waggle topic queue limit")
+    return err(WaggleInvalidQueueLimit)
   if config.publishFanout <= 0 or config.forwardFanout <= 0 or config.gossipFanout < 0:
     return err("Waggle publish/forward fanouts must be positive and gossip nonnegative")
   ok()
