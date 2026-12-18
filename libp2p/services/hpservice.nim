@@ -41,9 +41,10 @@ proc new*(
     autoRelayService: AutoRelayService,
 ): T =
   ## Compatibility constructor for a standalone HP service owning its v1 probe.
-  result = T(autoRelayService: autoRelayService, ownedProbe: autonatService)
+  let service = T(autoRelayService: autoRelayService, ownedProbe: autonatService)
   if not autonatService.isNil():
-    result.observers = autonatService.reachabilityObservers
+    service.observers = autonatService.reachabilityObservers
+  return service
 
 func natAddrs(switch: Switch): seq[MultiAddress] =
   ## The addresses the peer should punch to, best proof first.
