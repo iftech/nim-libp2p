@@ -6,10 +6,12 @@
 {.push raises: [], gcsafe.}
 
 import chronos
-import ../../stream/connection, ../../results
+import ../../stream/connection, ../../results, ../../utils/lock
 import ./[messages, shard]
 
-const WaggleInvalidDataCause* = "Invalid Waggle data"
+const
+  WaggleInvalidDataCause* = "Invalid Waggle data"
+  WaggleWriteFailedCause* = "Waggle write failed"
 
 type
   PiecesHandler* = proc(peer: PeerId, topicId: TopicId, msg: ObjectPieces) {.
@@ -26,19 +28,22 @@ proc newPieceSender*(stream: Stream, maxMessageSize: int): PieceSender =
 
 proc retire*(sender: PieceSender) =
   # A stored event must not retain a closed stream or its connection.
-  sender.stream = nil
+  if sender != nil:
+    sender.stream = nil
+
+func isRetired(sender: PieceSender): bool =
+  sender == nil or sender.stream == nil
 
 proc send*(
     target: PieceSender, msg: ObjectPieces
 ): Future[LPResult[bool]] {.async: (raises: [CancelledError]).} =
   ## Write to this subscription only. A retired sender returns ok(false).
   ## Concurrent writes serialize. Cancellation during a write resets the stream.
-  if target == nil or target.stream == nil:
+  if target.isRetired():
     return ok(false)
   if msg.encodedSize() > target.maxMessageSize:
     return err("Waggle message exceeds maximum length")
-  await target.lock.acquire()
-  try:
+  target.lock.withLock:
     let stream = target.stream
     if stream == nil or stream.closed:
       return ok(false)
@@ -49,16 +54,8 @@ proc send*(
       raise exc
     except LPStreamError as exc:
       await noCancel stream.reset()
-      return err(exc)
+      return err(exc, WaggleWriteFailedCause)
     return ok(true)
-  finally:
-    when compiles(target.lock.release2()):
-      target.lock.release2()
-    else:
-      try:
-        target.lock.release()
-      except AsyncLockError as exc:
-        raiseAssert exc.msg
 
 proc readPieces*(
     stream: Stream, topicId: TopicId, handler: PiecesHandler, maxMessageSize: int

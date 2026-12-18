@@ -317,9 +317,10 @@ suite "Waggle direct streams":
     ) {.async: (raises: [CancelledError, LPStreamError]).} =
       raise newException(LPStreamError, "write failed")
 
-    check (await waggle.send(stream.peerId, topic, ObjectPieces())).isOfError(
-      "write failed"
-    )
+    let written = await waggle.send(stream.peerId, topic, ObjectPieces())
+    check:
+      written.isOfError(WaggleWriteFailedCause)
+      written.isOfError("write failed")
     await handling
     check:
       stream.wasResetLocally
@@ -990,6 +991,21 @@ suite "Waggle direct streams":
       msg.encode()
     )
 
+  asyncTest "lowering topic limits below queued usage leaves zero capacity":
+    let connection = registeredConnection()
+    let session = await inboundSubscription(connection)
+    let msg = ObjectPieces(objectId: @[byte 1])
+    check waggle.enqueue(session, msg)
+    check waggle.enqueue(session, msg)
+
+    var config = WaggleConfig().defaultTopicConfig
+    config.maxQueued = 1
+    config.maxQueuedBytes = msg.encodedSize()
+    check waggle.setTopicConfig(topic, config).isOk
+    check waggle.capacity(session.link.id, topic).get() == QueueCapacity()
+    check not waggle.enqueue(session, msg)
+    await waggle.stop()
+
   asyncTest "topic limits preserve room for another subscriber stream":
     for byBytes in [false, true]:
       let msg = ObjectPieces(objectId: @[byte 1])
@@ -1319,7 +1335,7 @@ suite "Waggle direct streams":
     check:
       # the writer reports the write's error
       events[].filterIt(it.kind == WaggleEventKind.StreamFailed).mapIt(it.reason) ==
-        @[writeFailure.msg]
+        @[WaggleWriteFailedCause & ": " & writeFailure.msg]
       # the writer stopped at the failure, so shards[1] stays in the queue unwritten
       session.queue.toSeq().mapIt(it.objectId) == @[shards[1].id]
       # the ended subscription gives back shards[1]'s place in the queue limits

@@ -245,6 +245,11 @@ proc validate*(config: WaggleConfig): Result[void, string] =
   ?config.defaultTopicConfig.validate()
   ok()
 
+proc releaseQueued(session: TopicSession, slots, bytes: int) =
+  session.link.queued -= slots
+  session.link.queuedBytes -= bytes
+  session.queuedBytes -= bytes
+
 proc new*(
     T: typedesc[Waggle],
     config = WaggleConfig(),
@@ -329,12 +334,10 @@ proc new*(
     finally:
       if session != nil:
         p.forget(session)
-        if session.sender != nil:
-          session.sender.retire()
+        session.sender.retire()
         if session.writer != nil:
           await noCancel session.writer.cancelAndWait()
-          session.link.queued -= session.queue.len
-          session.link.queuedBytes -= session.queuedBytes
+          session.releaseQueued(session.queue.len, session.queuedBytes)
           p.state.removeSubscription(session.topicId, session.link.id)
           p.notify(WaggleEventKind.Unsubscribed, session.link, session.topicId)
       await noCancel stream.reset()
@@ -422,10 +425,7 @@ proc beginWriter(p: Waggle, session: TopicSession) =
     try:
       while true:
         let msg = await session.queue.popFirst()
-        dec session.link.queued
-        let size = msg.encodedSize()
-        session.link.queuedBytes -= size
-        session.queuedBytes -= size
+        session.releaseQueued(1, msg.encodedSize())
         let written = await session.sender.send(msg)
         if written.isErr:
           p.notify(
@@ -463,6 +463,7 @@ proc remaining(p: Waggle, session: TopicSession): QueueCapacity =
     slots: p.maxQueued - session.link.queued,
     bytes: p.maxQueuedBytes - session.link.queuedBytes,
   )
+  # Unlike connection limits, topic limits can drop below current usage.
   if limits.maxQueued > 0:
     available.slots = min(available.slots, max(0, limits.maxQueued - session.queue.len))
   if limits.maxQueuedBytes > 0:
@@ -493,7 +494,7 @@ proc enqueue(p: Waggle, session: TopicSession, msg: ObjectPieces): bool =
     )
     return false
   let available = p.remaining(session)
-  if available.slots == 0 or size > available.bytes:
+  if available.slots <= 0 or size > available.bytes:
     p.notify(WaggleEventKind.FullQueue, link, topicId)
     return false
   try:
