@@ -139,7 +139,7 @@ suite "AutonatV2 Service":
       node = createSwitch(relay = relayClient)
       peer = createSwitch(relay = Relay.new())
       autoRelay = AutoRelayService.new(1, relayClient, onReservation, rng())
-      hp = HPService.withObservers(service.reachabilityObservers, autoRelay)
+      hp = HPService.new(nil, autoRelay, service.reachabilityObservers)
     await allFuturesRaising(startAutonatSwitch(node, service), peer.start())
     defer:
       await hp.stop(node)

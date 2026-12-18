@@ -10,6 +10,7 @@ import ../../../libp2p/[builders, switch, multiaddress, multicodec, peerinfo, wi
 import ../../../libp2p/services/[natservice, hpservice, autorelayservice]
 import ../../../libp2p/services/nat/portmapper
 import ../../../libp2p/protocols/connectivity/dcutr/core
+import ../../../libp2p/protocols/connectivity/autonat/[client, service]
 import ../../../libp2p/protocols/connectivity/relay/[relay, client]
 import ../../../libp2p/muxers/[mplex/mplex, yamux/yamux]
 import ../../../libp2p/upgrademngrs/muxedupgrade
@@ -453,6 +454,36 @@ suite "NATService":
           nat.networkReachability == expected
           relay.isRunning() == running
           node.transports.allIt(it.networkReachability == expected)
+
+  asyncTest "owned AutoNAT uses observers assigned after HP construction":
+    let
+      relayClient = RelayClient.new()
+      node = standardBuilder(@[TcpAutoAddress]).withCircuitRelay(relayClient).build()
+      probe = AutonatService.new(AutonatClient.new(), rng())
+      relay = AutoRelayService.new(1, relayClient, nil, rng())
+      hp = HPService.new(probe, relay)
+      original = probe.reachabilityObservers
+      shared = ReachabilityObservers.new()
+    probe.reachabilityObservers = shared
+    check hp.reachabilityObservers() == shared
+    await node.start()
+    defer:
+      await node.stop()
+    await hp.start(node)
+    await shared.notify(NetworkReachability.NotReachable, Opt.none(float))
+    check:
+      relay.isRunning()
+      shared.len == 1
+      original.len == 0
+
+    let replacement = ReachabilityObservers.new()
+    probe.reachabilityObservers = replacement
+    check hp.reachabilityObservers() == replacement
+    await hp.stop(node)
+    check:
+      shared.len == 0
+      replacement.len == 0
+      not relay.isRunning()
 
   asyncTest "explicit v1 reachability composes with hole punching":
     let node = standardBuilder(@[TcpAutoAddress])
