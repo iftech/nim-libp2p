@@ -222,8 +222,13 @@ suite "Autorelay":
 
   asyncTest "stop and restart drain reservation and backoff workers":
     privateAccess(AutoRelayService)
+    let reservationAvailable = newAsyncEvent()
+    proc onReservation(addresses: seq[MultiAddress]) =
+      if addresses.len > 0:
+        reservationAvailable.fire()
+
     relayClient = RelayClient.new()
-    autorelay = AutoRelayService.new(1, relayClient, nil, rng())
+    autorelay = AutoRelayService.new(1, relayClient, onReservation, rng())
     switchClient = createSwitch(relayClient)
     switchRelay = createSwitch(Relay.new())
     await allFutures(switchClient.start(), switchRelay.start())
@@ -238,8 +243,9 @@ suite "Autorelay":
 
     await autorelay.start(switchClient)
     await switchClient.connect(switchRelay)
-    checkUntilTimeout:
-      autorelay.getAddresses().len > 0
+    await reservationAvailable.wait()
+    check autorelay.getAddresses().len > 0
+    reservationAvailable.clear()
     let
       worker = autorelay.relayPeers[switchRelay.peerId]
       runner = autorelay.runner
@@ -249,7 +255,8 @@ suite "Autorelay":
       runner.finished()
       worker.finished()
       autorelay.isRunning()
-    checkUntilTimeout:
+    await reservationAvailable.wait()
+    check:
       autorelay.getAddresses().len > 0
       autorelay.relayPeers.len == 1
 
