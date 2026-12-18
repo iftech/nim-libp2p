@@ -24,6 +24,17 @@ import
     [crypto, fault_stream, lifecycle, metrics_utils, multiaddress, unittest, topology]
 import ../utils
 
+proc nextServiceTableCreated(disco: ServiceDiscovery): Future[void] =
+  ## Completes when `disco` next creates a service table.
+  ## A registrar creates one when it caches the first ad of a service.
+  let createdFut = newFuture[void]("nextServiceTableCreated")
+  let onServiceTableCreated = disco.rtManager.onServiceTableCreated
+  disco.rtManager.onServiceTableCreated = proc(serviceId: ServiceId) =
+    disco.rtManager.onServiceTableCreated = onServiceTableCreated
+    onServiceTableCreated(serviceId)
+    createdFut.complete()
+  createdFut
+
 suite "Service Discovery Component - Advertise Discover":
   teardown:
     checkTrackers()
@@ -240,30 +251,31 @@ suite "Service Discovery Component - Advertise Discover":
     check ads[0].data.peerId == advertiserNode.switch.peerId
 
   asyncTest "advertiser sends REGISTER to its kRegister registrars at once":
-    # At an empty cache, safetyParam = 1.0 makes a registrar's Wait last advertExpiry.
-    let conf = ServiceDiscoveryConfig.new(safetyParam = 1.0)
+    # A registrar with an empty cache confirms the first REGISTER.
+    let conf = ServiceDiscoveryConfig.new(safetyParam = 0.0)
     # kRegister registrars share bucket 0 of the service table.
     let (registrarNodes, serviceName) =
       setupRegistrarsInSameBucket(conf, conf.kRegister)
+    # After a Confirmed, each REGISTER task sleeps the default advertExpiry.
     let advertiserNode = setupServiceDiscoveryNode(discoConfig = conf)
     startAndDeferStop(@[advertiserNode] & registrarNodes)
     for registrarNode in registrarNodes:
       # The advertiser knows every registrar.
       await connect(registrarNode, advertiserNode)
+    # Each future completes when its registrar caches the advertiser's ad.
+    let tableCreatedFuts = registrarNodes.mapIt(it.nextServiceTableCreated())
 
     let service = makeServiceInfo(serviceName)
-    let serviceId = service.id.hashServiceId()
 
     # The advertiser starts one REGISTER task for each registrar.
     check advertiserNode.addProvidedService(service).isOk()
-    # Every registrar receives its REGISTER and answers Wait.
-    checkUntilTimeout:
-      registrarNodes.allIt(it.registrar.boundService.hasKey(serviceId))
+    # Waits for every registrar to confirm its REGISTER.
+    await allFutures(tableCreatedFuts)
 
     check:
       # The advertiser runs one task per registrar.
       advertiserNode.advertiser.running.len == conf.kRegister
-      # No task ended before every registrar answered its REGISTER.
+      # Every task still runs, so no REGISTER waited for another task to end.
       advertiserNode.advertiser.running.allIt(not it.fut.finished)
 
   asyncTest "remote registration task terminates after one Confirmed cycle and maintenance refills the slot":
@@ -340,14 +352,15 @@ suite "Service Discovery Component - Advertise Discover":
     startAndDeferStop(@[advertiserNode] & registrarNodes)
     # victimRegistrar is the only peer the service table starts from.
     await connect(victimRegistrar, advertiserNode)
+    # Completes when victimRegistrar caches the advertiser's ad.
+    let victimTableCreatedFut = victimRegistrar.nextServiceTableCreated()
 
     let service = makeServiceInfo(serviceName)
     let serviceId = service.id.hashServiceId()
 
     # The advertiser registers with victimRegistrar.
     check advertiserNode.addProvidedService(service).isOk()
-    checkUntilTimeout:
-      victimRegistrar.countAdsInCache(serviceId) == 1
+    await victimTableCreatedFut
 
     # The bucket holds only victimRegistrar, so this admission rotates it out.
     advertiserNode.rtManager.admitPeers(
@@ -365,10 +378,11 @@ suite "Service Discovery Component - Advertise Discover":
       (tableId: serviceId, peerId: newcomerRegistrar.switch.peerId)
     ]
 
+    # Completes when newcomerRegistrar caches the advertiser's ad.
+    let newcomerTableCreatedFut = newcomerRegistrar.nextServiceTableCreated()
     # The maintenance tick gives victimRegistrar's slot to newcomerRegistrar.
     await advertiserNode.maintainRegistrations()
-    checkUntilTimeout:
-      newcomerRegistrar.countAdsInCache(serviceId) == 1
+    await newcomerTableCreatedFut
 
     check:
       # Rotation left victimRegistrar out of the service table.
