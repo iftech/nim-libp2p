@@ -448,12 +448,15 @@ suite "NATService":
         (AddrState.Confirmed, NetworkReachability.Reachable, false),
         (AddrState.Unreachable, NetworkReachability.NotReachable, true),
       ]:
+        let
+          expectedReachability = expected
+          expectedRunning = running
         check node.addressManager.update(address, state)
         await node.refreshAddresses()
         checkUntilTimeout:
-          nat.networkReachability == expected
-          relay.isRunning() == running
-          node.transports.allIt(it.networkReachability == expected)
+          nat.networkReachability == expectedReachability
+          relay.isRunning() == expectedRunning
+          node.transports.allIt(it.networkReachability == expectedReachability)
 
   asyncTest "owned AutoNAT uses observers assigned after HP construction":
     let
