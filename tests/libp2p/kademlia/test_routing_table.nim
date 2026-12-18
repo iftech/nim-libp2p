@@ -781,3 +781,118 @@ suite "KadDHT Routing Table":
     check:
       rt.randomPeersClosestFirst(rng(), 0).len == 0
       rt.randomPeersClosestFirst(testKey(1), rng(), 0).len == 0
+
+  test "usefulNewPeer accepts an empty bucket but never self":
+    let selfId = testKey(0)
+    let config = RoutingTableConfig.new(hasher = Opt.some(noOpHasher))
+    let rt = RoutingTable.new(selfId, config)
+
+    check:
+      rt.usefulNewPeer(rt.keyInBucket(TargetBucket))
+      not rt.usefulNewPeer(selfId)
+
+  test "usefulNewPeer rejects a key that already holds a seat":
+    let selfId = testKey(0)
+    let config = RoutingTableConfig.new(hasher = Opt.some(noOpHasher))
+    var rt = RoutingTable.new(selfId, config)
+    let seated = rt.keyInBucket(TargetBucket)
+    check rt.insert(seated)
+
+    check not rt.usefulNewPeer(seated)
+
+  test "usefulNewPeer rejects every key once the table is detached":
+    let selfId = testKey(0)
+    let config = RoutingTableConfig.new(hasher = Opt.some(noOpHasher))
+    var rt = RoutingTable.new(selfId, config)
+    let key = rt.keyInBucket(TargetBucket)
+    rt.detachAll()
+
+    check not rt.usefulNewPeer(key)
+
+  test "usefulNewPeer accepts a bucket with a free seat":
+    let selfId = testKey(0)
+    let config = RoutingTableConfig.new(hasher = Opt.some(noOpHasher))
+    var rt = RoutingTable.new(selfId, config)
+    for _ in 0 ..< config.replication - 1:
+      check rt.insert(rt.keyInBucket(TargetBucket))
+    rt.buckets[TargetBucket].lastRotation = Opt.some(Moment.now())
+
+    check rt.usefulNewPeer(rt.keyInBucket(TargetBucket))
+
+  test "usefulNewPeer accepts a full bucket only when a seat can free up":
+    let selfId = testKey(0)
+    let config = RoutingTableConfig.new(hasher = Opt.some(noOpHasher))
+    var rt = RoutingTable.new(selfId, config)
+    for _ in 0 ..< config.replication:
+      check rt.insert(rt.keyInBucket(TargetBucket))
+    let newcomer = rt.keyInBucket(TargetBucket)
+
+    # Rotation still available and every member fresh.
+    check:
+      rt.buckets[TargetBucket].lastRotation.isNone()
+      rt.usefulNewPeer(newcomer)
+
+    # Rotation spent: a fresh newcomer has no way in.
+    rt.buckets[TargetBucket].lastRotation = Opt.some(Moment.now())
+    check not rt.usefulNewPeer(newcomer)
+
+    # A stale member still frees a seat.
+    rt.agePastGrace(TargetBucket)
+    check rt.usefulNewPeer(newcomer)
+
+  test "usefulNewPeer judges rotation and grace at the given time":
+    let selfId = testKey(0)
+    let config = RoutingTableConfig.new(
+      hasher = Opt.some(noOpHasher), usefulnessGracePeriod = 1.seconds
+    )
+    var rt = RoutingTable.new(selfId, config)
+    for _ in 0 ..< config.replication:
+      check rt.insert(rt.keyInBucket(TargetBucket))
+    let newcomer = rt.keyInBucket(TargetBucket)
+    let now = Moment.now()
+
+    # Grace: every member is fresh now and stale 2s later.
+    rt.buckets[TargetBucket].lastRotation = Opt.some(now)
+    check:
+      not rt.usefulNewPeer(newcomer, now)
+      rt.usefulNewPeer(newcomer, now + 2.seconds)
+
+    # Rotation: spent now, open again 200ms later.
+    var fresh =
+      RoutingTable.new(selfId, RoutingTableConfig.new(hasher = Opt.some(noOpHasher)))
+    for _ in 0 ..< config.replication:
+      check fresh.insert(fresh.keyInBucket(TargetBucket))
+    fresh.buckets[TargetBucket].lastRotation =
+      Opt.some(now - BucketRotationInterval + 200.milliseconds)
+    check:
+      not fresh.usefulNewPeer(newcomer, now)
+      fresh.usefulNewPeer(newcomer, now + 1.seconds)
+
+  test "usefulNewPeer agrees with insert for a full bucket":
+    let selfId = testKey(0)
+    let config = RoutingTableConfig.new(hasher = Opt.some(noOpHasher))
+
+    var open = RoutingTable.new(selfId, config)
+    for _ in 0 ..< config.replication:
+      check open.insert(open.keyInBucket(TargetBucket))
+    let newcomer = open.keyInBucket(TargetBucket)
+    # ``usefulNewPeer`` first: ``insert`` mutates the table.
+    let rotationAvailable = open.usefulNewPeer(newcomer)
+    check rotationAvailable == open.insert(newcomer, probed = true)
+
+    var spent = RoutingTable.new(selfId, config)
+    for _ in 0 ..< config.replication:
+      check spent.insert(spent.keyInBucket(TargetBucket))
+    spent.buckets[TargetBucket].lastRotation = Opt.some(Moment.now())
+    let closedOut = spent.keyInBucket(TargetBucket)
+    let seatToWin = spent.usefulNewPeer(closedOut)
+    check seatToWin == spent.insert(closedOut, probed = true)
+
+    var stale = RoutingTable.new(selfId, config)
+    for _ in 0 ..< config.replication:
+      check stale.insert(stale.keyInBucket(TargetBucket))
+    stale.buckets[TargetBucket].lastRotation = Opt.some(Moment.now())
+    stale.agePastGrace(TargetBucket)
+    let latecomer = stale.keyInBucket(TargetBucket)
+    let staleSeatToWin = stale.usefulNewPeer(latecomer)
+    check staleSeatToWin == stale.insert(latecomer, probed = true)

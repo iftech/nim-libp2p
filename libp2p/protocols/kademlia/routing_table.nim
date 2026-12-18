@@ -149,12 +149,11 @@ proc isReplaceable*(
   rtable.registry.isReplaceable(nodeId, rtable.selfId, gracePeriod, now)
 
 proc replaceableCandidate(
-    rtable: RoutingTable, bucket: Bucket, gracePeriod: Duration
+    rtable: RoutingTable, bucket: Bucket, gracePeriod: Duration, now: Moment
 ): Opt[int] =
   ## Least-recently-seen peer past the grace period for this table. Orphan keys
   ## (missing registry row/membership) are always eligible. ``Opt.none`` when
   ## every peer is still useful/fresh.
-  let now = Moment.now()
   var candidateIdx = -1
   var oldestSeen: Moment
   for i, nodeId in bucket.peers:
@@ -187,6 +186,23 @@ proc rotationVictim(rtable: RoutingTable, bucket: Bucket): int =
     Bucket(peers: byAge[byAge.len div 2 .. ^1]).oldestPeer(rtable.registry)
   bucket.peers.find(victim)
 
+proc usefulNewPeer*(rtable: RoutingTable, nodeId: Key, now = Moment.now()): bool =
+  ## Whether ``insert(probed = true)`` could add ``nodeId`` at ``now``.
+  if rtable.detached or nodeId == rtable.selfId or nodeId == rtable.localNodeId:
+    return false
+  let idx = rtable.bucketIndex(nodeId)
+  if idx >= rtable.buckets.len:
+    return true
+  let bucket = rtable.buckets[idx]
+  if peerIndexInBucket(bucket, nodeId).isSome():
+    return false
+  bucket.peers.len < rtable.config.replication or
+    rtable.replaceableCandidate(bucket, rtable.config.usefulnessGracePeriod, now).isSome() or
+    bucket.canRotate(now)
+
+proc usefulNewPeer*(rtable: RoutingTable, peerId: PeerId, now = Moment.now()): bool =
+  rtable.usefulNewPeer(peerId.toKey(), now)
+
 proc tryReplacePeer(
     rtable: RoutingTable, bucket: var Bucket, newNodeId: Key, probed: bool
 ): bool =
@@ -195,7 +211,9 @@ proc tryReplacePeer(
     return false
 
   let now = Moment.now()
-  let idx = rtable.replaceableCandidate(bucket, rtable.config.usefulnessGracePeriod).valueOr:
+  let idx = rtable.replaceableCandidate(
+    bucket, rtable.config.usefulnessGracePeriod, now
+  ).valueOr:
     if not probed or not bucket.canRotate(now):
       trace "Skipping replace: no peer past usefulness grace period",
         newNodeId = newNodeId, probed = probed
