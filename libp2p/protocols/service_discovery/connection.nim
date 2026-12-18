@@ -42,12 +42,12 @@ proc retireStream(stream: Stream) {.async: (raises: []), gcsafe.} =
     await stream.reset()
 
 proc send*(
-    disco: ServiceDiscovery, peerId: PeerId, msg: Message
+    disco: ServiceDiscovery, peerId: PeerId, addrs: seq[MultiAddress], msg: Message
 ): Future[LPResult[Message]] {.async: (raises: [CancelledError]), gcsafe.} =
+  ## Send `msg` to `peerId` over `addrs`. Dial failures back off `addrs`.
   let msgType = msg.msgType.valueOr:
     return err("outbound RPC without a message type")
 
-  let addrs = disco.switch.peerStore[AddressBook][peerId]
   if addrs.len == 0:
     return err($peerId, "no address found for peer")
 
@@ -114,6 +114,12 @@ proc send*(
 
   disco.clearDialFailures(peerId)
   return ok(reply)
+
+proc send*(
+    disco: ServiceDiscovery, peerId: PeerId, msg: Message
+): Future[LPResult[Message]] {.async: (raises: [CancelledError]), gcsafe.} =
+  ## Send `msg` to `peerId` over the addresses in the peer store.
+  await disco.send(peerId, disco.switch.peerStore[AddressBook][peerId], msg)
 
 proc encodeWithinReadLimit*(msg: var Message): seq[byte] {.raises: [].} =
   var bytes = msg.encode()

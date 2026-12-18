@@ -1127,6 +1127,7 @@ proc libp2pServiceDiscoStart*(lib: LibP2P): Future[Result[bool, string]] {.ffi.}
 
 proc libp2pServiceDiscoStop*(lib: LibP2P): Future[Result[bool, string]] {.ffi.} =
   ## Stops discovery while the switch runs; the other discovery calls fail until a resume.
+  ## `libp2p_ctx_service_disco_start` registers the kept adverts again.
   let disco = runningServiceDiscovery(lib).valueOr:
     return err(error)
   if lib.discoStopping():

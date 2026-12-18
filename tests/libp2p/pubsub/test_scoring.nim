@@ -120,6 +120,22 @@ suite "GossipSub Scoring":
       check:
         round(stats[].topicInfos[topic].firstMessageDeliveries, 1) == 2.0 # 4.0 * 0.5
 
+  asyncTest "Delivery from a non-mesh peer with no topic stats earns P2 only when first":
+    let (gossipSub, conns, peers) = setupGossipSubWithPeers(2, topic)
+    defer:
+      await teardownGossipSub(gossipSub, conns)
+
+    gossipSub.rewardDelivered(peers[0], topic, first = true)
+    gossipSub.rewardDelivered(peers[1], topic, first = false)
+
+    let first = gossipSub.peerStats[peers[0].peerId].topicInfos[topic]
+    let duplicate = gossipSub.peerStats[peers[1].peerId].topicInfos[topic]
+    check:
+      first.firstMessageDeliveries == 1.0
+      first.meshMessageDeliveries == 0.0
+      duplicate.firstMessageDeliveries == 0.0
+      duplicate.meshMessageDeliveries == 0.0
+
   asyncTest "Mesh message deliveries scoring (P3)":
     let (gossipSub, conns, peers) =
       setupGossipSubWithPeers(3, topic, populateMesh = true)

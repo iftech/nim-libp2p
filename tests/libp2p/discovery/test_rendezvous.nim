@@ -47,7 +47,7 @@ proc encode*(record: CustomPeerRecord): seq[byte] =
 proc checkCustomPeerRecord(
     _: CustomPeerRecord, spr: seq[byte], peerId: PeerId
 ): LPResult[void] {.gcsafe.} =
-  if spr.len == 0:
+  if len(spr) == 0:
     return err("Empty peer record")
   let signedEnv = SignedPayload[CustomPeerRecord].decode(spr).valueOr:
     return err(error)
@@ -135,6 +135,21 @@ suite "RendezVous":
       peerRecords.len == 1
       peerRecords[0] == nodes[0].switch.peerInfo.signedPeerRecord.data
 
+  asyncTest "Advertise clamps the ttl to the config range":
+    let nodes = setupNodes(1)
+    startAndDeferStop(nodes)
+
+    const
+      tooLong = "too-long"
+      tooShort = "too-short"
+      outOfRange = 1.hours
+    let config = nodes[0].config
+    await nodes[0].advertise(tooLong, Opt.some(config.maxDuration + outOfRange))
+    await nodes[0].advertise(tooShort, Opt.some(config.minDuration - outOfRange))
+
+    let ttls = nodes[0].registered.toSeq().mapIt(it.registration.data.ttl)
+    check ttls == @[Opt.some(config.maxTTL), Opt.some(config.minTTL)]
+
   asyncTest "Unsubscribe Locally removes registered peer":
     let nodes = setupNodes(1)
     startAndDeferStop(nodes)
@@ -174,7 +189,29 @@ suite "RendezVous":
       peerRecords.len == 1
       peerRecords[0] == peerNodes[0].switch.peerInfo.signedPeerRecord.data
 
-  asyncTest "Peer is not registered when peer record validation fails":
+  asyncTest "Request caches every remote record under its own peer id":
+    const advertiserCount = 3
+    let (rendezvousNode, peerNodes) =
+      setupRendezvousNodeWithPeerNodes(advertiserCount + 1)
+    startAndDeferStop(rendezvousNode & peerNodes)
+
+    await connectHub(rendezvousNode, peerNodes)
+
+    const namespace = "foo"
+    let advertisers = peerNodes[1 ..^ 1]
+    await allFutures(advertisers.mapIt(it.advertise(namespace)))
+    let discovered = await rendezvous.request(
+      peerNodes[0], Opt.some(namespace), Opt.none(int), Opt.none(seq[PeerId])
+    )
+    check len(discovered) == advertiserCount
+
+    let cached = rendezvous.requestLocally(peerNodes[0], namespace)
+    check:
+      len(cached) == advertiserCount
+      advertisers.allIt(it.switch.peerInfo.signedPeerRecord.data in cached)
+      peerNodes[0].countRegister(rendezvousNode.switch.peerInfo.peerId) == 0
+
+  asyncTest "Advertise rejects a peer record that fails validation":
     let (rendezvousNode, peerNodes) = setupRendezvousNodeWithPeerNodes(1)
     startAndDeferStop(rendezvousNode & peerNodes)
 
@@ -185,9 +222,12 @@ suite "RendezVous":
     )
 
     const namespace = "foo"
-    await peerNodes[0].advertise(namespace)
+    expect AdvertiseError:
+      await peerNodes[0].advertise(namespace)
 
-    check rendezvousNode.registered.len == 0
+    check:
+      len(rendezvousNode.registered) == 0
+      len(peerNodes[0].registered) == 0
 
   asyncTest "Unsubscribe removes registered peer from remote":
     let (rendezvousNode, peerNodes) = setupRendezvousNodeWithPeerNodes(2)
@@ -920,7 +960,8 @@ suite "RendezVous":
       "namespace-new" & rendezvousNode.salt notin rendezvousNode.namespaces
       rendezvousNode.countRegister(peerId) == RegistrationLimitPerPeer
 
-  test "Saving with update false keeps the existing entry untouched":
+  test "Saving with update false replaces only a newer record":
+    const newerSeqNo = 1'u64
     let
       rdv = RendezVous.new(rng())
       peerId = PeerId.random()
@@ -936,6 +977,15 @@ suite "RendezVous":
       rdv.countRegister(peerId) == 1
       rdv.registered[0].expiration == expiration
       rdv.registered[0].data.ttl == first.ttl
+
+    checkpoint "a newer record replaces the entry"
+    rdv.save(second.ns, peerId, second, update = false, seqNo = newerSeqNo).tryGet()
+
+    check:
+      rdv.registered.toSeq().mapIt(it.id) == @[1.RegistrationId]
+      rdv.countRegister(peerId) == 1
+      rdv.registered[1].seqNo == newerSeqNo
+      rdv.registered[1].data.ttl == second.ttl
 
   test "Re-registering after expiry adds a new id with the new TTL":
     let
@@ -1060,3 +1110,67 @@ suite "RendezVous":
     check:
       peerRecords.len == 1
       peerRecords[0] == custRecord
+
+  asyncTest "Request caches only the newest record of a peer seen at several rendezvous points":
+    const
+      namespace = "foo"
+      staleSeqNo = 1'u64
+      newestSeqNo = 2'u64
+    let
+      rendezvousPoints = @[CustomRendezVous.new(), CustomRendezVous.new()]
+      advertiser = CustomRendezVous.new()
+      requester = CustomRendezVous.new()
+      nodes = rendezvousPoints & @[advertiser, requester]
+    for node in nodes:
+      node.setup(createSwitch())
+      node.switch.mount(node)
+    startAndDeferStop(nodes)
+
+    for point in rendezvousPoints:
+      await advertiser.switch.connect(point.switch)
+      await requester.switch.connect(point.switch)
+
+    let
+      staleRecord = CustomPeerRecord.init(advertiser.switch.peerId, staleSeqNo)
+      newestRecord = CustomPeerRecord.init(advertiser.switch.peerId, newestSeqNo)
+      signedStale = SignedPayload[CustomPeerRecord]
+        .init(advertiser.switch.localPeerInfo.privateKey, staleRecord)
+        .tryGet()
+      signedNewest = SignedPayload[CustomPeerRecord]
+        .init(advertiser.switch.localPeerInfo.privateKey, newestRecord)
+        .tryGet()
+    await advertiser.advertise(
+      namespace,
+      advertiser.config.minDuration,
+      @[rendezvousPoints[0].switch.peerId],
+      signedStale.encode(),
+    )
+    await advertiser.advertise(
+      namespace,
+      advertiser.config.minDuration,
+      @[rendezvousPoints[1].switch.peerId],
+      signedNewest.encode(),
+    )
+    check:
+      rendezvousPoints[0].countRegister(advertiser.switch.peerInfo.peerId) == 1
+      rendezvousPoints[1].countRegister(advertiser.switch.peerInfo.peerId) == 1
+
+    # A stale cache entry from an earlier request must give way to a newer record.
+    check (
+      await rendezvous.request[CustomPeerRecord](
+        requester,
+        Opt.some(namespace),
+        Opt.none(int),
+        Opt.some(@[rendezvousPoints[0].switch.peerId]),
+      )
+    ) == @[staleRecord]
+    check rendezvous.requestLocally[CustomPeerRecord](requester, namespace) ==
+      @[staleRecord]
+
+    check (
+      await rendezvous.request[CustomPeerRecord](
+        requester, Opt.some(namespace), Opt.none(int), Opt.none(seq[PeerId])
+      )
+    ) == @[newestRecord]
+    check rendezvous.requestLocally[CustomPeerRecord](requester, namespace) ==
+      @[newestRecord]
