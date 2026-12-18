@@ -234,7 +234,7 @@ suite "Service Discovery Registrar - waitingTime":
   test "waitingTime formula includes safety parameter":
     let registrar = Registrar.new()
     let discoConfig = ServiceDiscoveryConfig.new(safetyParam = 0.5)
-    # No addresses → ipsMaxScore is 1.0 (max penalty when IPs are missing).
+    # No addresses → IP score is 1.0 (max penalty when IPs are missing).
     let ad = makeAdvertisement()
     let now = Moment.now()
     let serviceId = makeServiceId()

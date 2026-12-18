@@ -51,14 +51,13 @@ suite "IpTree":
       canonicalIp(v6) == v6
       canonicalIp(compatible) == compatible
 
-  test "insertIps / removeIps / ipsMaxScore / ipsLen":
+  test "insertIps / removeIps / ipsLen":
     let tree = IpTree.new()
     let ips = @[ip4(192, 168, 1, 1), ip4(192, 168, 1, 2), ip6(0x20, 0x01, 1)]
     tree.insertIps(ips)
     check tree.ipsLen == 3
-    check tree.ipsMaxScore(@[ip4(192, 168, 1, 3)]) > 0.7
-    check tree.ipsMaxScore(@[ip4(10, 0, 0, 1)]) < 0.3
-    check tree.ipsMaxScore(@[]) == 1.0
+    check tree.ipScore(ip4(192, 168, 1, 3)) > 0.7
+    check tree.ipScore(ip4(10, 0, 0, 1)) < 0.3
     tree.removeIps(@[ip4(192, 168, 1, 1), ip6(0x20, 0x01, 1)])
     check tree.ipsLen == 1
     tree.removeIps(@[ip4(192, 168, 1, 2)])
