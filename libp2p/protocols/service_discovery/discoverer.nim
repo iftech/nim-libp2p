@@ -16,6 +16,11 @@ import
 logScope:
   topics = "libp2p service-discovery"
 
+const
+  DiscoGetAdsNotFoundCause = "get ads message response not found"
+  DiscoGetAdsTimeoutCause = "get ads timed out"
+  DiscoNoServiceTableCause = "service table not found for service id"
+
 type GetAdsResult = object
   ads: seq[Advertisement]
   closerPeers: seq[PeerInfo]
@@ -95,7 +100,7 @@ proc dispatchGetAds(
     return err(error)
 
   let getAdsMsg = reply.getAds.valueOr:
-    return err("get ads message response not found")
+    return err(DiscoGetAdsNotFoundCause)
 
   trace "Adverts found",
     serviceId, remote = peerId, count = getAdsMsg.advertisements.len
@@ -145,7 +150,7 @@ proc queryGetAds(
   if not await query.withTimeout(disco.config.timeout):
     await noCancel(query.cancelAndWait())
     disco.recordDialFailure(peerId, addrs)
-    return err($peerId, "get ads timed out")
+    return err($peerId, DiscoGetAdsTimeoutCause)
   await query
 
 proc registerInterest*(disco: ServiceDiscovery, serviceId: string): bool =
@@ -280,7 +285,7 @@ proc lookup*(
   )
 
   let searchTable = disco.rtManager.getTable(serviceId).valueOr:
-    return err($serviceId, "service table not found for service id")
+    return err($serviceId, DiscoNoServiceTableCause)
 
   let walk = (ref LookupWalk)(
     serviceId: serviceId,

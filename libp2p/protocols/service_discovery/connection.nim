@@ -14,6 +14,16 @@ import
 logScope:
   topics = "libp2p service-discovery"
 
+const
+  DiscoMissingMsgTypeCause = "outbound RPC without a message type"
+  DiscoNoPeerAddressCause = "no address found for peer"
+  DiscoDialFailedCause = "dialing peer failed"
+  DiscoWriteFailedCause = "connection writing failed"
+  DiscoReplyTooLargeCause = "reply exceeds the read limit"
+  DiscoReadFailedCause = "connection reading failed"
+  DiscoDecodeReplyCause = "failed to decode message response"
+  DiscoReplyTypeMismatchCause = "reply type does not match the request"
+
 proc observedIps*(stream: Stream): seq[IpAddress] {.raises: [].} =
   ## Remote endpoint IP(s) from the transport connection, if known.
   var ips: seq[IpAddress]
@@ -46,10 +56,10 @@ proc send*(
 ): Future[LPResult[Message]] {.async: (raises: [CancelledError]), gcsafe.} =
   ## Send `msg` to `peerId` over `addrs`. Dial failures back off `addrs`.
   let msgType = msg.msgType.valueOr:
-    return err("outbound RPC without a message type")
+    return err(DiscoMissingMsgTypeCause)
 
   if addrs.len == 0:
-    return err($peerId, "no address found for peer")
+    return err($peerId, DiscoNoPeerAddressCause)
 
   if disco.dialBackedOff(peerId, addrs):
     return err(makeDialBackoffError(peerId))
@@ -60,7 +70,7 @@ proc send*(
     except DialFailedError as e:
       disco.recordDialFailure(peerId, addrs)
       disco.evictOnReset(peerId, e)
-      return err(e, "dialing peer failed")
+      return err(e, DiscoDialFailedCause)
 
   var replyRead = false
   defer:
@@ -83,16 +93,16 @@ proc send*(
   except LPStreamError as e:
     disco.recordDialFailure(peerId, addrs)
     disco.evictOnReset(peerId, e)
-    return err(e, "connection writing failed")
+    return err(e, DiscoWriteFailedCause)
   let replyBuf =
     try:
       await stream.readLp(ServiceDiscoveryMaxMsgSize)
     except MaxSizeError as e:
-      return err(e, "reply exceeds the read limit")
+      return err(e, DiscoReplyTooLargeCause)
     except LPStreamError as e:
       disco.recordDialFailure(peerId, addrs)
       disco.evictOnReset(peerId, e)
-      return err(e, "connection reading failed")
+      return err(e, DiscoReadFailedCause)
   cd_message_duration_ms.observe(
     Moment.since(started).toMilliseconds(), labelValues = [$msgType]
   )
@@ -103,14 +113,12 @@ proc send*(
 
   let reply = Message.decode(replyBuf).valueOr:
     disco.recordDialFailure(peerId, addrs)
-    return err(error, "failed to decode message response")
+    return err(error, DiscoDecodeReplyCause)
 
   if reply.msgType != Opt.some(msgType):
     disco.recordDialFailure(peerId, addrs)
-    return err(
-      "got " & $reply.msgType & ", want " & $msgType,
-      "reply type does not match the request",
-    )
+    return
+      err("got " & $reply.msgType & ", want " & $msgType, DiscoReplyTypeMismatchCause)
 
   disco.clearDialFailures(peerId)
   return ok(reply)

@@ -16,6 +16,8 @@ logScope:
   topics = "libp2p kademlia"
 
 const
+  KadNoPeerAddressesCause = "Could not find peer addresses in address book"
+  KadNoRecordsCause = "No records to choose from"
   MaxBucketsLimit* = IdLength * 8
     ## a bucket per shared prefix bit; deeper prefixes than the key is long cannot exist
   MaxRegionBits* = IdLength * 8
@@ -124,7 +126,7 @@ proc toPeer*(k: Key, switch: Switch): LPResult[Peer] =
     .mapIt(it.address)
     .take(MaxPeerAddrs)
   if addrs.len == 0:
-    return err("Could not find peer addresses in address book")
+    return err(KadNoPeerAddressesCause)
 
   ok(
     Peer(
@@ -411,7 +413,7 @@ method select*(
     self: DefaultEntrySelector, key: RecordKey, records: seq[EntryRecord]
 ): LPResult[int] {.raises: [], gcsafe.} =
   if records.len == 0:
-    return err("No records to choose from")
+    return err(KadNoRecordsCause)
 
   # Map value -> (count, firstIndex)
   var counts: Table[Value, (int, int)]

@@ -28,6 +28,11 @@ import std/[atomics, locks, tables, typetraits]
 import chronos, chronos/threadsync
 import ../results
 
+const
+  PoolRequestSignalCause = "Failed to create request signal"
+  PoolResponseSignalCause = "Failed to create response signal"
+  PoolSpawnWorkerCause = "Failed to spawn pool worker"
+
 const JobDiscarded* = "Pool job discarded"
   ## Error cause when `work` returned false, the pool stopped, or the job was queued at stop.
 
@@ -210,10 +215,10 @@ proc startWorkers[T](p: BlockingPool[T]): LPResult[void] =
   shared[].work = p.work
   shared[].requestSignal = ThreadSignalPtr.new().valueOr:
     shared.destroy()
-    return err(error, "Failed to create request signal")
+    return err(error, PoolRequestSignalCause)
   shared[].responseSignal = ThreadSignalPtr.new().valueOr:
     shared.destroy()
-    return err(error, "Failed to create response signal")
+    return err(error, PoolResponseSignalCause)
 
   # createThread hands pthread the Thread address, so spawn into the final
   # storage and never resize it while threads run.
@@ -230,7 +235,7 @@ proc startWorkers[T](p: BlockingPool[T]): LPResult[void] =
     joinThreads(p.workers.toOpenArray(0, started - 1))
     p.workers = @[]
     shared.destroy()
-    return err(e, "Failed to spawn pool worker")
+    return err(e, PoolSpawnWorkerCause)
 
   p.shared = shared
   p.dispatcherFut = p.dispatchLoop()

@@ -15,6 +15,9 @@ import ../../peerid
 import ./[types, routing_table]
 
 const
+  KadNetsizeBelowOneCause = "network size estimate below one"
+  KadNetsizeBucketSizeCause = "expected bucket size number of peers"
+  KadNetsizeNotEnoughDataCause = "not enough data"
   MaxMeasurementAge = 2.hours
   MinMeasurementsThreshold = 5 ## per index, before an estimate is produced
   MaxMeasurementsThreshold = 150 ## newest kept per index
@@ -51,7 +54,7 @@ proc track*(
   ## Record the `peers` of a converged lookup on `target`, closest first. They
   ## must be exactly ``bucketSize`` many.
   if peers.len != est.bucketSize:
-    return err("expected bucket size number of peers")
+    return err(KadNetsizeBucketSizeCause)
 
   let now = Moment.now()
   let maxAgeTs = now - MaxMeasurementAge
@@ -93,7 +96,7 @@ proc networkSize*(est: NetworkSizeEstimator): LPResult[int] =
   for i in 0 ..< est.bucketSize:
     est.measurements[i] = est.measurements[i].filterIt(it.timestamp > maxAgeTs)
     if est.measurements[i].len < MinMeasurementsThreshold:
-      return err("not enough data")
+      return err(KadNetsizeNotEnoughDataCause)
 
     let (avg, stddev) = est.measurements[i].weightedStats()
     let stddevFloored = max(stddev, MinStdDev)
@@ -107,7 +110,7 @@ proc networkSize*(est: NetworkSizeEstimator): LPResult[int] =
 
   let netSize = int(x2Sum / xySum - 1.0)
   if netSize < 1:
-    return err("network size estimate below one")
+    return err(KadNetsizeBelowOneCause)
 
   ok(netSize)
 

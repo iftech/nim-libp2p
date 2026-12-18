@@ -11,6 +11,12 @@ import ./[protobuf, types, find, rpc, kademlia_metrics, local_record]
 logScope:
   topics = "libp2p kademlia"
 
+const
+  KadCompareLocalRecordCause = "could not compare with the local record"
+  KadInvalidKeyValueCause = "invalid key/value pair"
+  KadValueRejectedCause = "Value rejected, we have a better one"
+  KadValueTooLargeCause = "value exceeds maxValueSize"
+
 proc dispatchPutVal*(
     kad: KadDHT, peer: PeerId, key: RecordKey, value: Value
 ): Future[LPResult[void]] {.async: (raises: [CancelledError]).} =
@@ -38,19 +44,18 @@ proc putValue*(
   ## The caller decides what count counts as success. An error means the
   ## value was rejected before replication.
   if value.len > kad.config.limits.maxValueSize:
-    return err(
-      fmt"{value.len} > {kad.config.limits.maxValueSize}", "value exceeds maxValueSize"
-    )
+    return
+      err(fmt"{value.len} > {kad.config.limits.maxValueSize}", KadValueTooLargeCause)
 
   let record = EntryRecord(value: value, time: Timestamp.now())
 
   if not kad.config.validator.isValid(key, record):
-    return err("invalid key/value pair")
+    return err(KadInvalidKeyValueCause)
 
   let isBest = kad.isBestValue(key, record).valueOr:
-    return err(error, "could not compare with the local record")
+    return err(error, KadCompareLocalRecordCause)
   if not isBest:
-    return err("Value rejected, we have a better one")
+    return err(KadValueRejectedCause)
 
   let peers = await kad.findNode(key.toKey())
 

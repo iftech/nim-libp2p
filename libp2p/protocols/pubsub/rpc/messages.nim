@@ -10,6 +10,10 @@ import ../../../utils/[opt, shortlog]
 
 export results
 
+const
+  PubSubSubscriptionTopicUnsetCause = "Subsciption topic must be set"
+  PubSubMessageTopicUnsetCause = "Message topic must be set"
+
 proc expectedFields[T](
     t: typedesc[T], existingFieldNames: seq[string]
 ) {.raises: [CatchableError].} =
@@ -539,7 +543,7 @@ func anonymize*(msg: sink RPCMsg, anonymize: bool): RPCMsg =
 
 func validate*(sub: SubOpts): LPResult[void] =
   if sub.topic.isNone:
-    return err("Subsciption topic must be set")
+    return err(PubSubSubscriptionTopicUnsetCause)
   ok()
 
 func validate*(msg: RPCMsg): LPResult[void] =
@@ -548,5 +552,5 @@ func validate*(msg: RPCMsg): LPResult[void] =
     ?sub.validate()
   for message in msg.messages:
     if message.topic.len == 0:
-      return err("Message topic must be set")
+      return err(PubSubMessageTopicUnsetCause)
   ok()

@@ -28,6 +28,12 @@ logScope:
 const
   FloodSubCodec* = ProtoCodec("/floodsub/1.0.0") ## Protocol id of FloodSub.
   FloodSubSeenMaxSize* = 1_000_000 # ~112 bytes per entry, so a ~120 MB ceiling
+  FloodSubDisconnectPeerAboveRateLimitCause =
+    "floodsub: disconnectPeerAboveRateLimit parameter error, Requires overheadRateLimit"
+  FloodSubOverheadRateLimitBytesCause =
+    "floodsub: overheadRateLimit.bytes parameter error, Must be > 0"
+  FloodSubOverheadRateLimitIntervalCause =
+    "floodsub: overheadRateLimit.interval parameter error, Must be > 0"
 
 type FloodSub* = ref object of PubSub
   floodsub*: PeerTable # topic to remote peer map
@@ -281,14 +287,12 @@ method publish*(
 func validateOverheadRateLimit(f: FloodSub): Result[void, cstring] =
   let limit = f.overheadRateLimit.valueOr:
     if f.disconnectPeerAboveRateLimit:
-      return err(
-        "floodsub: disconnectPeerAboveRateLimit parameter error, Requires overheadRateLimit"
-      )
+      return err(FloodSubDisconnectPeerAboveRateLimitCause)
     return ok()
   if limit.bytes <= 0:
-    return err("floodsub: overheadRateLimit.bytes parameter error, Must be > 0")
+    return err(FloodSubOverheadRateLimitBytesCause)
   if limit.interval <= ZeroDuration:
-    return err("floodsub: overheadRateLimit.interval parameter error, Must be > 0")
+    return err(FloodSubOverheadRateLimitIntervalCause)
   ok()
 
 method getOrCreatePeer*(

@@ -15,6 +15,10 @@ import ./utils
 
 export api
 
+const
+  AcmeSignalCompletionCause = "Failed to signal ACME server about challenge completion"
+  AcmeFinalizeDomainCause = "Failed to finalize certificate for domain"
+
 type KeyAuthorization* = string
 
 type ACMEClient* = ref object
@@ -77,7 +81,7 @@ proc getCertificate*(
   let completed =
     ?(await self.api.checkChallengeCompleted(chalURL, self.key, kid, acmeRetries))
   if not completed:
-    return err("Failed to signal ACME server about challenge completion")
+    return err(AcmeSignalCompletionCause)
 
   trace "Waiting for certificate to be finalized"
   let finalized = ?(
@@ -86,7 +90,7 @@ proc getCertificate*(
     )
   )
   if not finalized:
-    return err(domain, "Failed to finalize certificate for domain")
+    return err(domain, AcmeFinalizeDomainCause)
 
   trace "Downloading certificate"
   await self.api.downloadCertificate(orderURL, self.key, kid)

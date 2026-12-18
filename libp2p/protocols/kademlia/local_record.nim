@@ -11,10 +11,12 @@ import ./[key_value, protobuf, store, types, kademlia_metrics]
 logScope:
   topics = "libp2p kademlia"
 
+const KadLocalRecordReadCause = "local record read failed"
+
 proc getLocalRecord*(kad: KadDHT, key: RecordKey): LPResult[Opt[EntryRecord]] =
   let stored = kad.store.getValue(key, UnixTimestamp.now()).valueOr:
     kad_store_errors.inc(labelValues = ["getValue"])
-    return err(error, "local record read failed")
+    return err(error, KadLocalRecordReadCause)
   let value = stored.valueOr:
     return ok(Opt.none(EntryRecord))
   ok(Opt.some(value.record))

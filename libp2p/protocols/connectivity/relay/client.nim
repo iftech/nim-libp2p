@@ -19,7 +19,31 @@ import
 logScope:
   topics = "libp2p relay"
 
-const RelayClientMsgSize = 4096
+const
+  RelayClientMsgSize = 4096
+  RelayInvalidVoucherCause = "Invalid voucher"
+  RelayWriteStopStatusCause = "error writing stop status"
+  RelayUnexpectedResponseCause = "Unexpected relay response type"
+  RelayMissingReservationCause = "Missing reservation information"
+  RelayMissingExpireCause = "Missing expire"
+  RelayBadExpirationCause = "Bad expiration date"
+  RelayMissingVoucherPeerIdCause = "Missing voucher relay PeerId"
+  RelayVoucherPeerIdMismatchCause = "Voucher relay PeerId mismatch"
+  RelayDialPeerFailedCause = "dial relay peer failed"
+  RelayInvalidReservationCause = "Invalid reservation response"
+  RelayHopOpenStreamCause = "Hop can't open destination stream"
+  RelayHopWrongMsgTypeCause = "Hop can't open destination stream: wrong message type"
+  RelayHopStatusFailedCause = "Hop can't open destination stream: status failed"
+  RelayWriteHopRequestCause = "error writing hop request"
+  RelayReadStopResponseCause = "error reading stop response"
+  RelayUnexpectedStopResponseCause = "Unexpected stop response"
+  RelayStopFailureCause = "Relay stop failure"
+  RelayInvalidStopResponseCause = "invalid stop response"
+  RelayExchangeStopCause = "error exchanging stop messages"
+  RelayReadStopMessageCause = "error reading stop message"
+  RelayWriteHopStatusCause = "error writing hop status"
+  RelayReadMessageCause = "error reading relay message"
+  RelayUnexpectedProtocolCause = "unexpected protocol"
 
 type
   RelayClientError* = object of LPError
@@ -80,7 +104,7 @@ proc handleRelayedConnect(
   try:
     await stream.writeLp(encode(msg))
   except LPStreamError as e:
-    return err(e, "error writing stop status")
+    return err(e, RelayWriteStopStatusCause)
 
   # This sound redundant but the callback could, in theory, be set to nil during
   # stream.writeLp so it's safer to double check
@@ -94,17 +118,17 @@ const ReservationFailedCause* = "Reservation failed"
 
 proc toRsvp(msg: HopMessage, relayPeerId: PeerId): LPResult[Rsvp] =
   if msg.msgType != HopMessageType.Status:
-    return err("Unexpected relay response type")
+    return err(RelayUnexpectedResponseCause)
   if msg.status != Ok:
     return err(ReservationFailedCause)
 
   let reservation = msg.reservation.valueOr:
-    return err("Missing reservation information")
+    return err(RelayMissingReservationCause)
   let expire = reservation.expire.valueOr:
-    return err("Missing expire")
+    return err(RelayMissingExpireCause)
   let now = getTime().toUnix()
   if expire > int64.high().uint64 or expire < now.uint64:
-    return err("Bad expiration date")
+    return err(RelayBadExpirationCause)
 
   let maxExpire = (now + MaxReservationTTL.inSeconds()).uint64
   if expire > maxExpire:
@@ -118,11 +142,11 @@ proc toRsvp(msg: HopMessage, relayPeerId: PeerId): LPResult[Rsvp] =
   )
   reservation.svoucher.ifValue(sv):
     let svoucher = SignedVoucher.decode(sv).valueOr:
-      return err("Invalid voucher: " & $error)
+      return err($error, RelayInvalidVoucherCause)
     let voucherRelayPeerId = svoucher.data.relayPeerId.valueOr:
-      return err("Missing voucher relay PeerId")
+      return err(RelayMissingVoucherPeerIdCause)
     if voucherRelayPeerId != relayPeerId:
-      return err("Voucher relay PeerId mismatch")
+      return err(RelayVoucherPeerIdMismatchCause)
     rsvp.voucher = Opt.some(svoucher.data)
 
   ok(rsvp)
@@ -134,7 +158,7 @@ proc tryReserve*(
     try:
       await cl.switch.dial(peerId, addrs, RelayV2HopCodec)
     except DialFailedError as e:
-      return err(e, "dial relay peer failed")
+      return err(e, RelayDialPeerFailedCause)
   defer:
     await stream.close()
 
@@ -144,7 +168,7 @@ proc tryReserve*(
         encode(HopMessage(msgType: Opt.some(HopMessageType.Reserve)))
       )
       HopMessage.decode(await stream.readLp(RelayClientMsgSize)).valueOr:
-        return err(error, "Invalid reservation response")
+        return err(error, RelayInvalidReservationCause)
     except LPStreamError as e:
       trace "error writing or reading reservation message", err = e.msg
       return err(e)
@@ -158,11 +182,11 @@ proc reserve*(
 
 func checkHopResponse(msg: Result[RelayMessage, string]): LPResult[void] =
   let response = msg.valueOr:
-    return err(error, "Hop can't open destination stream")
+    return err(error, RelayHopOpenStreamCause)
   if response.msgType != RelayType.Status:
-    return err("Hop can't open destination stream: wrong message type")
+    return err(RelayHopWrongMsgTypeCause)
   if response.status != StatusV1.Success:
-    return err("Hop can't open destination stream: status failed")
+    return err(RelayHopStatusFailedCause)
   ok()
 
 proc tryDialPeerV1*(
@@ -182,7 +206,7 @@ proc tryDialPeerV1*(
     await stream.writeLp(encode(msg))
   except LPStreamError as e:
     trace "error writing hop request", err = e.msg
-    return err(e, "error writing hop request")
+    return err(e, RelayWriteHopRequestCause)
 
   let response =
     try:
@@ -190,7 +214,7 @@ proc tryDialPeerV1*(
     except LPStreamError as e:
       trace "error reading stop response", err = e.msg
       await sendStatus(stream, StatusV1.HopCantOpenDstStream)
-      return err(e, "error reading stop response")
+      return err(e, RelayReadStopResponseCause)
 
   checkHopResponse(response).isOkOr:
     await sendStatus(stream, StatusV1.HopCantOpenDstStream)
@@ -205,9 +229,9 @@ proc dialPeerV1*(
 
 func checkStopResponse(msg: HopMessage): LPResult[void] =
   if msg.msgType != HopMessageType.Status:
-    return err("Unexpected stop response")
+    return err(RelayUnexpectedStopResponseCause)
   if msg.status != Ok:
-    return err("Relay stop failure")
+    return err(RelayStopFailureCause)
   ok()
 
 proc tryDialPeerV2*(
@@ -226,10 +250,10 @@ proc tryDialPeerV2*(
         encode(HopMessage(msgType: Opt.some(HopMessageType.Connect), peer: Opt.some(p)))
       )
       HopMessage.decode(await relayConn.readLp(RelayClientMsgSize)).valueOr:
-        return err(error, "invalid stop response")
+        return err(error, RelayInvalidStopResponseCause)
     except LPStreamError as e:
       trace "error exchanging stop messages", err = e.msg
-      return err(e, "error exchanging stop messages")
+      return err(e, RelayExchangeStopCause)
 
   checkStopResponse(response).isOkOr:
     trace "Relay stop failed", description = response.status
@@ -256,12 +280,12 @@ proc handleStopStreamV2(
     try:
       StopMessage.decode(await stream.readLp(RelayClientMsgSize))
     except LPStreamError as e:
-      return err(e, "error reading stop message")
+      return err(e, RelayReadStopMessageCause)
   let msg = decoded.valueOr:
     try:
       await sendHopStatus(stream, MalformedMessage)
     except LPStreamError as e:
-      return err(e, "error writing hop status")
+      return err(e, RelayWriteHopStatusCause)
     return ok()
   trace "client circuit relay v2 handle stream", msg
 
@@ -308,7 +332,7 @@ proc handleStreamV1(
     try:
       RelayMessage.decode(await stream.readLp(RelayClientMsgSize))
     except LPStreamError as e:
-      return err(e, "error reading relay message")
+      return err(e, RelayReadMessageCause)
   let msg = decoded.valueOr:
     await sendStatus(stream, StatusV1.MalformedMessage)
     return ok()
@@ -374,7 +398,7 @@ proc new*(
       except LPStreamError as e:
         err(e)
     else:
-      err(proto, "unexpected protocol")
+      err(proto, RelayUnexpectedProtocolCause)
 
   proc handleStream(
       stream: Stream, proto: ProtoCodec
