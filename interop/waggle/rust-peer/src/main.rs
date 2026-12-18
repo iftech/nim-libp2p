@@ -185,7 +185,7 @@ impl Peer {
                         cause: format!("{cause:?}"),
                     });
                 }
-                _ => {}
+                event => eprintln!("skipped swarm event: {event:?}"),
             }
         }
     }
@@ -265,7 +265,7 @@ async fn run(address_file: &str) -> anyhow::Result<()> {
                 }
             }
             Update::Disconnected { cause, .. } => {
-                bail!("connection closed before final ack: {cause:?}")
+                bail!("connection closed before final ack: {cause}")
             }
             event => eprintln!("unhandled wire event: {event:?}"),
         }
@@ -377,7 +377,7 @@ async fn reconcile(address_file: &str) -> anyhow::Result<()> {
                     )?;
                 }
             }
-            Update::Disconnected { cause, .. } => bail!("early close: {cause:?}"),
+            Update::Disconnected { cause, .. } => bail!("early close: {cause}"),
             event => eprintln!("unhandled reconcile event: {event:?}"),
         }
     }
@@ -590,7 +590,7 @@ async fn lifecycle(address_file: &str) -> anyhow::Result<()> {
             Update::Disconnected { peer_id, cause, .. } => {
                 ensure!(
                     phase == Phase::Resubscribed && Some(peer_id) == identity && !closed,
-                    "unexpected disconnect: peer={peer_id}, identity={identity:?}, phase={phase:?}, closed={closed}, unsubscribed={unsubscribed}, cause={cause:?}"
+                    "unexpected disconnect: peer={peer_id}, identity={identity:?}, phase={phase:?}, closed={closed}, unsubscribed={unsubscribed}, cause={cause}"
                 );
                 closed = true;
                 data_subscribers.remove(&peer_id);
