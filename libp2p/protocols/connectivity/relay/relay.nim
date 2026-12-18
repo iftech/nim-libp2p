@@ -107,6 +107,9 @@ proc isRelayed*(stream: Stream): bool =
 proc handleReserve(
     r: Relay, stream: Stream
 ) {.async: (raises: [CancelledError, LPStreamError]).} =
+  if not r.started:
+    await sendHopStatus(stream, ReservationRefused)
+    return
   if stream.isRelayed():
     libp2p_relay_reservation_attempts.inc(labelValues = ["permission_denied"])
     trace "reservation attempt over relay connection", pid = stream.peerId
@@ -427,23 +430,23 @@ proc deletesReservation(r: Relay) {.async: (raises: [CancelledError]).} =
     except KeyError:
       raiseAssert "checked with in"
 
-method start*(r: Relay): Future[void] {.async: (raises: [CancelledError], raw: true).} =
-  let fut = newFutureCompleted[void]()
-  if not r.reservationLoop.isNil:
+method start*(r: Relay) {.async: (raises: [CancelledError]).} =
+  if not r.reservationLoop.isNil():
     warn "Starting relay twice"
-    return fut
+    return
   r.reservationLoop = r.deletesReservation()
   r.started = true
   info "Circuit relay service started", protocols = r.codecs
-  fut
 
-method stop*(r: Relay): Future[void] {.async: (raises: [], raw: true).} =
-  if r.reservationLoop.isNil:
+proc shutdown(r: Relay) {.async: (raises: [CancelledError]).} =
+  if r.reservationLoop.isNil():
     warn "Stopping relay without starting it"
-    return newFutureCompleted[void]()
-
+    return
   r.started = false
-  libp2p_relay_reservations_active.set(0)
-  r.reservationLoop.cancelSoon()
+  await r.reservationLoop.cancelAndWait()
   r.reservationLoop = nil
-  newFutureCompleted[void]()
+  r.rsvp.clear()
+  libp2p_relay_reservations_active.set(0)
+
+method stop*(r: Relay) {.async: (raises: []).} =
+  await noCancel r.shutdown()

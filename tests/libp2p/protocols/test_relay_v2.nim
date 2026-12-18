@@ -261,6 +261,22 @@ suite "Circuit Relay V2":
         rsvp.limitDuration == ldur
         rsvp.limitData == ldata
 
+    asyncTest "stop drains reservation cleanup and restart creates one fresh loop":
+      privateAccess(Relay)
+      let previous = rv2.reservationLoop
+      check rv2.rsvp.len == 1
+      await rv2.stop()
+      check:
+        previous.finished()
+        rv2.rsvp.len == 0
+      await rv2.start()
+      let current = rv2.reservationLoop
+      await rv2.start()
+      check:
+        current != previous
+        not current.finished()
+        rv2.reservationLoop == current
+
     asyncTest "Too many reservations":
       let stream = await cl2.switch.dial(rel, RelayV2HopCodec)
       let pb = encode(HopMessage(msgType: Opt.some(HopMessageType.Reserve)))
