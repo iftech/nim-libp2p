@@ -126,6 +126,11 @@ suite "AutonatV2 Service":
       switch.addressManager.confirmedAddrs().len > 0
 
   asyncTest "v2 dial-back results withdraw and restore a live relay reservation":
+    let reservationAvailable = newAsyncEvent()
+    proc onReservation(addresses: seq[MultiAddress]) =
+      if addresses.len > 0:
+        reservationAvailable.fire()
+
     let
       (service, client) = newService(
         NotReachable, config = AutonatV2ServiceConfig.new(negativeQuorum = 1)
@@ -133,7 +138,7 @@ suite "AutonatV2 Service":
       relayClient = RelayClient.new()
       node = createSwitch(relay = relayClient)
       peer = createSwitch(relay = Relay.new())
-      autoRelay = AutoRelayService.new(1, relayClient, nil, rng())
+      autoRelay = AutoRelayService.new(1, relayClient, onReservation, rng())
       hp = HPService.withObservers(service.reachabilityObservers, autoRelay)
     await allFuturesRaising(startAutonatSwitch(node, service), peer.start())
     defer:
@@ -146,9 +151,10 @@ suite "AutonatV2 Service":
     # A subscriber joining after the verdict must act without another probe.
     await hp.start(node)
     await hp.start(node)
-    checkUntilTimeout:
-      autoRelay.getAddresses().len > 0 and autoRelay.getAddresses()[0] in node.peerAddrs
+    await reservationAvailable.wait().wait(5.seconds)
+    check autoRelay.getAddresses()[0] in node.peerAddrs
     let circuit = autoRelay.getAddresses()[0]
+    reservationAvailable.clear()
     client.response = mockResponse(Reachable)
     checkUntilTimeout:
       service.networkReachability == Reachable
@@ -156,7 +162,8 @@ suite "AutonatV2 Service":
       circuit notin node.peerAddrs
 
     client.response = mockResponse(NotReachable)
-    checkUntilTimeout:
+    await reservationAvailable.wait().wait(5.seconds)
+    check:
       service.networkReachability == NotReachable
       autoRelay.isRunning()
       circuit in node.peerAddrs
