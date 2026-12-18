@@ -19,7 +19,7 @@ const fileHeader = """# SPDX-License-Identifier: Apache-2.0 OR MIT
 runLint:
   sources = ["."]
   ignoredPatterns =
-    ["**/nimbledeps/**/*", "**/nimcache*/**", "./build/**/*", "./nim_runtime/**/*"]
+    ["**/nimbledeps/**/*", "**/nimcache*/**", "./build/**/*", "./nim_runtime/**/*", "linter.nim"]
 
   step "License headers":
     ignoredPatterns = ["./examples/**/*"]
@@ -59,8 +59,8 @@ runLint:
     check patterns:
       severity = hint
       settings:
-        forbidden = [r"\.peerInfo\.peerAddr\b"]
-        findingMsg = "Use `.peerAddr` instead of `.peerInfo.peerAddr`."
+        forbidden = [r"\.peerInfo\.peerAddrs\b"]
+        findingMsg = "Use `.peerAddrs` instead of `.peerInfo.peerAddrs`."
     check patterns:
       severity = hint
       settings:
