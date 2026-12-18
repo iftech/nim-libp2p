@@ -22,6 +22,26 @@ proc ipBytes(ip: IpAddress): seq[uint8] {.raises: [].} =
   of IpAddressFamily.IPv6:
     @(ip.address_v6)
 
+const V4MappedPrefix = [0'u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff]
+
+func canonicalIp*(ip: IpAddress): IpAddress {.raises: [].} =
+  ## Converts an IPv4-mapped IPv6 address (`::ffff:a.b.c.d`) to plain IPv4;
+  ## IPv4 and other IPv6 addresses are returned unchanged.
+  ## Dual-stack sockets report IPv4 peers in this form, so without this one host
+  ## could appear as two IPs and dodge the IP-similarity score.
+  case ip.family
+  of IpAddressFamily.IPv4:
+    ip
+  of IpAddressFamily.IPv6:
+    for i, b in V4MappedPrefix:
+      if ip.address_v6[i] != b:
+        return ip
+    IpAddress(
+      family: IpAddressFamily.IPv4,
+      address_v4:
+        [ip.address_v6[12], ip.address_v6[13], ip.address_v6[14], ip.address_v6[15]],
+    )
+
 proc treeRoot(ipTree: IpTree, ip: IpAddress): IpTreeNode =
   case ip.family
   of IpAddressFamily.IPv4: ipTree.root
@@ -149,16 +169,3 @@ proc ipScore*(ipTree: IpTree, ip: IpAddress): float64 {.raises: [].} =
       threshold *= 0.5
 
   (float64(score) / float64(nBits))
-
-proc ipsMaxScore*(ipTree: IpTree, ips: seq[IpAddress]): float64 {.raises: [].} =
-  ## Max IP similarity score across the given addresses.
-  if ips.len < 1:
-    return 1.0
-
-  var maxScore = 0.0
-  for ip in ips:
-    let score = ipTree.ipScore(ip)
-    if score > maxScore:
-      maxScore = score
-
-  return maxScore
