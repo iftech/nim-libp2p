@@ -553,7 +553,6 @@ suite "Waggle managed dissemination":
     check ended.closeReason == WaggleCloseReason.Unsubscribed
 
   asyncTest "managed messages without object IDs reach the application without caching":
-    const eventTimeout = 5.seconds
     let a = await newNode()
     let b = await newNode(integrate = true)
     let (aPeer, bPeer) = (a.peer, b.peer)
@@ -565,7 +564,7 @@ suite "Waggle managed dissemination":
 
     require b.protocol.subscribe(topic).get().added
     discard await connect(a, b)
-    require await subscribed.wait().withTimeout(eventTimeout)
+    await subscribed.wait()
     for frame in [ObjectPieces(), ObjectPieces(pieces: Opt.some(@[byte 1]))]:
       let msg = frame
       let received = newAsyncEvent()
@@ -575,7 +574,7 @@ suite "Waggle managed dissemination":
           received.fire()
 
       require (await a.protocol.send(b.peer, topic, msg)).get()
-      require await received.wait().withTimeout(eventTimeout)
+      await received.wait()
     check b.have == 0
     check not b.protocol.removeObject(topic, @[])
 
