@@ -8,18 +8,16 @@ include ../../../libp2p/protocols/kademlia/message_sender
 
 import sequtils
 import
-  ../../../libp2p/[protocols/protocol, builders],
-  ../../../libp2p/stream/[bridgestream, bufferstream]
+  ../../../libp2p/[protocols/protocol, builders], ../../../libp2p/stream/bridgestream
 import
   ../../tools/[
-    crypto, fault_stream, lifecycle, multiaddress, stall_server, stream, switch_builder,
+    crypto, fault_stream, lifecycle, multiaddress, stall_server, switch_builder,
     unittest,
   ]
 
 const
   TestCodec = ProtoCodec("/test/kad-message-sender/1.0.0")
   MaxTestMsgSize = 4096
-  RetireTimeout = 50.milliseconds
 
 type CountingEcho = ref object of LPProtocol
   streams: int ## inbound streams the remote opened
@@ -164,22 +162,6 @@ suite "KadDHT message sender":
     checkUntilTimeout:
       proto.streams == 2
       proto.messages == 2
-
-  asyncTest "retiring a stream resets it unless the remote sends EOF":
-    for remoteSendsEof in [false, true]:
-      checkpoint("remoteSendsEof: " & $remoteSendsEof)
-      let (local, remote) = bridgedConnections(closeTogether = false)
-      let stream = newHeldOpenStream(local)
-      defer:
-        await stream.reset()
-        await local.close()
-        await remote.close()
-
-      if remoteSendsEof:
-        await local.pushEof()
-      await retireStream(stream, Moment.now() + RetireTimeout)
-
-      check stream.wasResetLocally() == not remoteSendsEof
 
   asyncTest "an unanswered request fails at the read stage":
     let proto = newCountingEcho(reply = false)

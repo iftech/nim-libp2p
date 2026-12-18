@@ -365,3 +365,12 @@ proc closeWithEOF*(s: LPStream): Future[void] {.async: (raises: []).} =
     trace "Expected EOF came", err = e.msg, stream = s
   except LPStreamError as exc:
     debug "Unexpected error while waiting for EOF", err = exc.msg, stream = s
+
+proc retire*(s: LPStream, timeout: Duration): Future[void] {.async: (raises: []).} =
+  ## Close `s`, then wait up to `timeout` for the remote's EOF, which a muxer needs
+  ## to free the channel. With no EOF, reset `s`. Reset a stream with an unread
+  ## reply instead of retiring it: mplex blocks the whole connection on that reply.
+  let finished = await noCancel(s.closeWithEOF().withTimeout(timeout))
+  # `closeWithEOF` swallows the timeout's cancel, so check for the EOF itself.
+  if not finished or not s.atEof():
+    await noCancel(s.reset())
