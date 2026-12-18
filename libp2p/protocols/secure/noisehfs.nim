@@ -62,6 +62,10 @@ type
     # here so that the `burnMem(hs)` on every exit path covers it too.
     kemSecret: MLKEM768SharedSecret
 
+  OutboundHandshakeResult = object
+    handshake: HandshakeResult
+    remoteIdentity: RemoteIdentity
+
   NoiseHFS* = ref object of Secure
     rng: Rng
     localPrivateKey: PrivateKey
@@ -81,8 +85,9 @@ proc init(_: type[HandshakeStateHFS]): HandshakeStateHFS =
   HandshakeStateHFS(ss: SymmetricState.init(ProtocolXXHFSName))
 
 proc handshakeXXHFSOutbound(
-    p: NoiseHFS, conn: RawConn, p2pSecret: seq[byte]
-): Future[HandshakeResult] {.async: (raises: [CancelledError, LPStreamError]).} =
+    p: NoiseHFS, conn: RawConn, p2pSecret: seq[byte], expectedPeerId: Opt[PeerId]
+): Future[OutboundHandshakeResult] {.async: (raises: [CancelledError, LPStreamError]).} =
+  const initiator = true
   var hs = HandshakeStateHFS.init()
 
   try:
@@ -140,6 +145,9 @@ proc handshakeXXHFSOutbound(
 
       remoteP2psecret = hs.ss.decryptAndHash(msg.data())
 
+    let remoteIdentity =
+      authenticateRemote(remoteP2psecret, hs.rs, expectedPeerId, initiator)
+
     block: # -> s, se
       let sbytes = hs.ss.encryptAndHash(hs.s.publicKey)
       hs.ss.mixKeyDh(hs.s.privateKey, hs.re) # se (initiator)
@@ -147,7 +155,10 @@ proc handshakeXXHFSOutbound(
 
       conn.sendHSMessage(sbytes, hbytes)
 
-    return hs.ss.toHandshakeResult(remoteP2psecret, hs.rs)
+    return OutboundHandshakeResult(
+      handshake: hs.ss.toHandshakeResult(remoteP2psecret, hs.rs),
+      remoteIdentity: remoteIdentity,
+    )
   finally:
     burnMem(hs)
 
@@ -242,13 +253,19 @@ method handshake*(
     p.localPrivateKey, p.localPublicKey, p.noiseKeys.publicKey, p.muxers
   )
 
-  var handshakeRes =
-    if initiator:
-      await handshakeXXHFSOutbound(p, conn, payload)
-    else:
-      await handshakeXXHFSInbound(p, conn, payload)
+  var
+    handshakeRes: HandshakeResult
+    authenticatedRemote = Opt.none(RemoteIdentity)
+  if initiator:
+    var outbound = await handshakeXXHFSOutbound(p, conn, payload, peerId)
+    handshakeRes = move(outbound.handshake)
+    authenticatedRemote = Opt.some(outbound.remoteIdentity)
+  else:
+    handshakeRes = await handshakeXXHFSInbound(p, conn, payload)
 
-  let secure = newNoiseConnection(conn, handshakeRes, initiator, peerId, p.muxers)
+  let secure = newNoiseConnection(
+    conn, handshakeRes, initiator, peerId, p.muxers, authenticatedRemote
+  )
 
   trace "NoiseHFS handshake completed", initiator, peerId = secure.peerId
 

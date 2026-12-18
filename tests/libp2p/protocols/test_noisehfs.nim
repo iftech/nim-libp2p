@@ -3,7 +3,7 @@
 
 {.used.}
 
-import std/tables
+import std/[importutils, tables]
 import chronos, chronicles, json_serialization, stew/byteutils
 import
   ../../../libp2p/[
@@ -125,6 +125,59 @@ proc handshakeOutcome(noise: NoiseHFS, conn: Connection): Future[string] {.async
     return $e.name
   finally:
     await conn.close()
+
+proc rejectedIdentity(
+    wrongPeerId = false, invalidSignature = false
+): Future[tuple[error: string, responderCompleted, timeoutRestored: bool]] {.async.} =
+  let
+    serverKey = PrivateKey.random()
+    serverInfo = PeerInfo.newUnsignedPeerInfo(serverKey).get()
+    otherKey = PrivateKey.random()
+    serverNoise = NoiseHFS.new(rng(), serverKey)
+    serverTransport: TcpTransport = TcpTransport.new(upgrade = Upgrade())
+    clientTransport: TcpTransport = TcpTransport.new(upgrade = Upgrade())
+
+  if invalidSignature:
+    privateAccess(NoiseHFS)
+    serverNoise.localPrivateKey = otherKey
+
+  await serverTransport.start(@[TcpWildcardAddress])
+
+  proc acceptHandler(): Future[bool] {.async.} =
+    let conn = await serverTransport.accept()
+    try:
+      let sconn = await serverNoise.secure(conn, Opt.none(PeerId))
+      await sconn.close()
+      return true
+    except LPStreamError:
+      return false
+    finally:
+      await conn.close()
+
+  let
+    responder = acceptHandler()
+    clientNoise = NoiseHFS.new(rng(), PrivateKey.random())
+    expectedPeerId =
+      if wrongPeerId:
+        PeerInfo.newUnsignedPeerInfo(otherKey).get().peerId
+      else:
+        serverInfo.peerId
+    conn = await clientTransport.dial(serverTransport.addrs[0])
+    timeoutBefore = conn.timeout
+
+  var error = ""
+  try:
+    let sconn = await clientNoise.secure(conn, Opt.some(expectedPeerId))
+    await sconn.close()
+  except NoiseHandshakeError as exc:
+    error = exc.msg
+
+  let timeoutRestored = conn.timeout == timeoutBefore
+  await conn.close()
+  let responderCompleted = await responder
+  await serverTransport.stop()
+  await clientTransport.stop()
+  return (error, responderCompleted, timeoutRestored)
 
 proc responderError(messageA: seq[byte]): Future[string] {.async.} =
   ## Sends `messageA` to a NoiseHFS responder as the first handshake message
@@ -385,43 +438,19 @@ suite "NoiseHFS":
     check string.fromBytes(msg) == "Hello!"
     check serverReceived == "Hi back!"
 
-  asyncTest "e2e: rejects a peer id mismatch and restores the connection timeout":
-    let
-      server = @[ma]
-      serverPrivKey = PrivateKey.random()
-      serverNoise = NoiseHFS.new(rng(), serverPrivKey)
+  asyncTest "e2e: rejects a peer id mismatch before sending message C":
+    let res = await rejectedIdentity(wrongPeerId = true)
+    check:
+      res.error.len > 0
+      not res.responderCompleted
+      res.timeoutRestored
 
-    let transport1: TcpTransport = TcpTransport.new(upgrade = Upgrade())
-    asyncSpawn transport1.start(server)
-
-    proc acceptHandler() {.async.} =
-      # The responder cannot see the mismatch: the initiator checks the
-      # identity only after sending its last handshake message, so this
-      # side's handshake completes and it is left holding a secured
-      # connection that must still be closed.
-      let conn = await transport1.accept()
-      let sconn = await serverNoise.secure(conn, Opt.none(PeerId))
-      await sconn.close()
-      await conn.close()
-
-    let
-      handlerWait = acceptHandler()
-      transport2: TcpTransport = TcpTransport.new(upgrade = Upgrade())
-      clientPrivKey = PrivateKey.random()
-      clientNoise = NoiseHFS.new(rng(), clientPrivKey)
-      wrongPeer = PeerInfo.newUnsignedPeerInfo(PrivateKey.random()).get()
-      conn = await transport2.dial(transport1.addrs[0])
-      timeoutBefore = conn.timeout
-
-    expect NoiseHandshakeError:
-      discard await clientNoise.secure(conn, Opt.some(wrongPeer.peerId))
-
-    check conn.timeout == timeoutBefore
-
-    await conn.close()
-    await handlerWait
-    await transport1.stop()
-    await transport2.stop()
+  asyncTest "e2e: rejects an invalid signature before sending message C":
+    let res = await rejectedIdentity(invalidSignature = true)
+    check:
+      res.error == "Noise handshake signature verify failed."
+      not res.responderCompleted
+      res.timeoutRestored
 
   asyncTest "e2e: the responder rejects a malformed first message":
     var e = newSeq[byte](32)
