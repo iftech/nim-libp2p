@@ -20,6 +20,10 @@ const
     ## Protocol id of GossipSub topic streams.
   TopicStreamDialTimeout = 5.seconds
   TopicStreamHeaderTimeout = 1.seconds
+  TopicStreamInvalidLimitsCause = "gossipsub: invalid topic stream limits"
+  TopicStreamMaxIncomingBytesCause =
+    "gossipsub: maxIncomingBytes must be at least twice maxMessageSize"
+  TopicStreamHeaderBudgetCause = "topic header exceeds remaining byte budget"
 
 logScope:
   topics = "libp2p pubsub topic-streams"
@@ -95,14 +99,14 @@ type
 func validate*(config: TopicStreamsConfig): Result[void, cstring] =
   if config.maxIncomingStreams < 3 or config.maxOutgoingStreams <= 0 or
       config.maxIncomingBytes <= 0:
-    return err("gossipsub: invalid topic stream limits")
+    return err(TopicStreamInvalidLimitsCause)
   ok()
 
 func validate*(config: TopicStreamsConfig, maxMessageSize: int): Result[void, cstring] =
   ?config.validate()
   # Headers and frames are each bounded by maxMessageSize and share the budget.
   if maxMessageSize > config.maxIncomingBytes div 2:
-    return err("gossipsub: maxIncomingBytes must be at least twice maxMessageSize")
+    return err(TopicStreamMaxIncomingBytesCause)
   ok()
 
 proc evictQueued(s: TopicStreams, priority: MessagePriority, amount: int): int
@@ -353,7 +357,7 @@ proc readHeader(
     raise newException(MaxSizeError, "topic header exceeds maximum message size")
   if length > uint64(s.config.maxIncomingBytes - s.incomingBytes):
     trace "resetting topic stream because incoming header budget is full"
-    return err("topic header exceeds remaining byte budget")
+    return err(TopicStreamHeaderBudgetCause)
   let size = int(length)
   s.incomingBytes += size
   reader.headerBytes = size

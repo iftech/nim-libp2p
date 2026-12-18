@@ -12,6 +12,10 @@ import ../utils/opt
 
 export chronicles, Upgrade
 
+const
+  MuxedUpgradeSecureCause = "unable to secure connection, stopping upgrade"
+  MuxedUpgradeClosedCause = "Connection closed or missing peer info, stopping upgrade"
+
 logScope:
   topics = "libp2p connection-upgrade"
 
@@ -71,7 +75,7 @@ proc tryUpgrade*(
 
   let sconn = ?(await self.trySecure(conn, peerId))
   if sconn == nil:
-    return err("unable to secure connection, stopping upgrade")
+    return err(MuxedUpgradeSecureCause)
 
   let muxer = ?(await self.mux(sconn))
 
@@ -80,7 +84,7 @@ proc tryUpgrade*(
 
   if sconn.closed():
     await sconn.close()
-    return err("Connection closed or missing peer info, stopping upgrade")
+    return err(MuxedUpgradeClosedCause)
 
   trace "Connection upgrade completed", conn, secureConn = sconn, direction = conn.dir
   ok(muxer)

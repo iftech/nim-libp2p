@@ -3,7 +3,7 @@
 
 {.push raises: [].}
 
-import std/[sequtils, strformat], chronos, chronicles
+import std/sequtils, chronos, chronicles
 
 import
   ./client,
@@ -67,18 +67,22 @@ const
   InvalidDialAddressCause* = "dial address not valid"
   MissingPeerIdCause* = "relay dial needs a peer id"
     ## The dial gives no destination peer id.
+  RelayTooFewPartsCause = "too few parts"
+  RelayNoDestinationCause = "Destination doesn't exist"
+  RelayUnexpectedRelayProtocolCause = "unexpected relay protocol"
+  RelayDialFailedCause = "dial relay failed"
 
 proc parseRelayAddr(ma: MultiAddress): LPResult[RelayAddr] =
   let parts = ?ma.len()
   if parts < 4:
-    return err($ma, "too few parts")
+    return err($ma, RelayTooFewPartsCause)
   if not CircuitRelay.match(?ma[parts - 2]):
     return err($ma, MissingCircuitCause)
 
   let relayPeerId = peerIdOf(?ma[parts - 3]).valueOr:
     return err(error, NoRelayCause)
   let dstPeerId = peerIdOf(?ma[parts - 1]).valueOr:
-    return err(error, "Destination doesn't exist")
+    return err(error, RelayNoDestinationCause)
 
   ok(
     RelayAddr(
@@ -100,7 +104,7 @@ proc tryDial*(
         address.relayPeerId, @[address.relay], @[RelayV2HopCodec, RelayV1Codec]
       )
     except DialFailedError as e:
-      return err(e, "dial relay peer failed")
+      return err(e, RelayDialPeerFailedCause)
   conn.dir = Direction.Out
 
   var dialedConn: Stream = conn
@@ -113,14 +117,16 @@ proc tryDial*(
         dialedConn = rc
         await self.client.tryDialPeerV2(rc, address.dstPeerId, @[])
       else:
-        LPResult[RawConn].err("unexpected relay protocol")
+        LPResult[RawConn].err(RelayUnexpectedRelayProtocolCause)
     except CancelledError as e:
       safeClose(dialedConn)
       raise e
 
   if dialed.isErr():
     safeClose(dialedConn)
-    return err(dialed.error, fmt"dial relay {conn.protocol} failed")
+    return err(
+      dialed.error.wrapError(LPResultError.init(RelayDialFailedCause, $conn.protocol))
+    )
 
   dialed
 

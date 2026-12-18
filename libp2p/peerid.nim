@@ -26,6 +26,13 @@ import ./cid
 export results, opt, shortlog, collections
 
 const
+  PeerIdBinaryFormCause = "peerid: incorrect PeerId binary form"
+  PeerIdStringCause = "peerid: incorrect PeerId string"
+  PeerIdCreateCidCause = "peerid: could not create CID"
+  PeerIdEncodeCidCause = "peerid: could not encode CID"
+  PeerIdKeyBytesCause = "peerid: failed to get bytes from given key"
+  PeerIdPrivateKeyCause = "invalid private key"
+  PeerIdRandomKeyCause = "failed to generate random key"
   maxInlineKeyLength* = 42
   identityMultihashHeaderLength = 2
     # Single-byte identity codec and digest length (at most 42).
@@ -237,7 +244,7 @@ func init*(t: typedesc[PeerId], data: openArray[byte]): Result[PeerId, cstring] 
   ## Create new peer id from raw binary representation ``data``.
   var res: PeerId
   if not init(res, data):
-    err("peerid: incorrect PeerId binary form")
+    err(PeerIdBinaryFormCause)
   else:
     ok(res)
 
@@ -246,7 +253,7 @@ proc init*(t: typedesc[PeerId], data: string): Result[PeerId, cstring] =
   ## ``libp2p-key`` multibase text.
   var res: PeerId
   if not init(res, data):
-    err("peerid: incorrect PeerId string")
+    err(PeerIdStringCause)
   else:
     ok(res)
 
@@ -254,20 +261,20 @@ proc toCid*(pid: PeerId): Result[Cid, cstring] =
   ## Return ``pid`` as a CIDv1 ``libp2p-key`` content identifier.
   let mh = ?MultiHash.init(pid.data)
   let cid = Cid.init(CIDv1, multiCodec("libp2p-key"), mh).valueOr:
-    return err("peerid: could not create CID")
+    return err(PeerIdCreateCidCause)
   ok(cid)
 
 proc toCidString*(pid: PeerId, encoding = "base32"): Result[string, cstring] =
   ## Return ``pid`` as CIDv1 ``libp2p-key`` text using multibase ``encoding``.
   let cid = ?pid.toCid()
   let encoded = MultiBase.encode(encoding, cid.data.buffer).valueOr:
-    return err("peerid: could not encode CID")
+    return err(PeerIdEncodeCidCause)
   ok(encoded)
 
 func init*(t: typedesc[PeerId], pubkey: PublicKey): Result[PeerId, cstring] =
   ## Create new peer id from public key ``pubkey``.
   let pubraw = pubkey.getBytes().valueOr:
-    return err("peerid: failed to get bytes from given key")
+    return err(PeerIdKeyBytesCause)
   var mh: MultiHash
   if len(pubraw) <= maxInlineKeyLength:
     mh = ?MultiHash.digest("identity", pubraw)
@@ -278,14 +285,14 @@ func init*(t: typedesc[PeerId], pubkey: PublicKey): Result[PeerId, cstring] =
 func init*(t: typedesc[PeerId], seckey: PrivateKey): Result[PeerId, cstring] =
   ## Create new peer id from private key ``seckey``.
   let pubkey = seckey.getPublicKey().valueOr:
-    return err("invalid private key")
+    return err(PeerIdPrivateKeyCause)
   PeerId.init(pubkey)
 
 proc random*(t: typedesc[PeerId], rng: Rng): Result[PeerId, cstring] =
   ## Create new peer id with random public key.
   let randomKey = PrivateKey.random(Secp256k1, rng)[]
   let peerId = PeerId.init(randomKey).valueOr:
-    return err("failed to generate random key")
+    return err(PeerIdRandomKeyCause)
   ok(peerId)
 
 proc random*(t: typedesc[PeerId], count: uint, rng: Rng): Result[seq[PeerId], cstring] =

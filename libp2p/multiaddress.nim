@@ -20,6 +20,36 @@ import
 import stew/[base32, endians2]
 export results, vbuffer, errors, opt, shortlog, collections
 
+const
+  MaMalformedBinaryCause = "multiaddress: Malformed binary address!"
+  MaUnsupportedProtocolCause = "multiaddress: Unsupported protocol"
+  MaDecodingProtocolCause = "multiaddress: Decoding protocol error"
+  MaNegativePartIndexCause = "multiaddress: negative index given to getPart"
+  MaNegativeSliceIndexCause = "multiaddress: negative slice index"
+  MaIncorrectCause = "multiaddress: Incorrect MultiAddress!"
+  MaSliceOutOfBoundsCause = "multiaddress: slice index out of bounds"
+  MaCodecNotPresentCause = "multiaddress: Codec is not present in address"
+  MaMissingCoderCause = "multiaddress: Missing protocol coder"
+  MaProtocolNotFoundCause = "multiaddress: Protocol not found"
+  MaTooLongCause = "multiaddress: Address is too long"
+  MaFixedLengthCause = "multiaddress: Incorrect fixed protocol value length"
+  MaEmptyValueCause = "multiaddress: Value must not be empty array"
+  MaInvalidSniCause = "multiaddress: Invalid sni protocol value"
+  MaMarkerValueCause = "multiaddress: Value must be empty for markers"
+  MaIntegerProtocolCause = "multiaddress: Incorrect protocol for integer value"
+  MaIntegerValueCause = "multiaddress: Incorrect integer value"
+  MaNoSuchCodecCause = "no such codec in multiaddress"
+  MaCodecNotFoundCause = "Multiaddress codec has not been found"
+  MaEmptyCause = "multiaddress: Address must not be empty!"
+  MaMissingSlashCause = "multiaddress: Invalid MultiAddress, must start with `/`"
+  MaTooManyComponentsCause = "multiaddress: Too many components"
+  MaMissingTranscoderCause = "multiaddress: Missing protocol transcoder"
+  MaMissingArgumentCause = "multiaddress: Missing protocol argument"
+  MaEncodingCause = "multiaddress: Error encoding"
+  MaNotTcpOrUdpCause = "multiaddress: protocol should be either TCP or UDP"
+  MaEmptyUnixPathCause = "multiaddress: Unix path must not be empty"
+  MaNoIpComponentCause = "multiaddress: no IP component to replace"
+
 logScope:
   topics = "libp2p multiaddress"
 
@@ -543,11 +573,11 @@ proc protoCode*(ma: MultiAddress): MaResult[MultiCodec] =
   var header: uint64
   var cursor = initCursor(ma)
   if cursor.readVarint(header) == -1:
-    err("multiaddress: Malformed binary address!")
+    err(MaMalformedBinaryCause)
   else:
     let proto = CodeAddresses.getOrDefault(toMultiCodec(header))
     if proto.kind == None:
-      err($header, "multiaddress: Unsupported protocol")
+      err($header, MaUnsupportedProtocolCause)
     else:
       ok(proto.mcodec)
 
@@ -556,11 +586,11 @@ proc protoName*(ma: MultiAddress): MaResult[string] =
   var header: uint64
   var cursor = initCursor(ma)
   if cursor.readVarint(header) == -1:
-    err("multiaddress: Malformed binary address!")
+    err(MaMalformedBinaryCause)
   else:
     let proto = CodeAddresses.getOrDefault(toMultiCodec(header))
     if proto.kind == None:
-      err($header, "multiaddress: Unsupported protocol")
+      err($header, MaUnsupportedProtocolCause)
     else:
       ok($(proto.mcodec))
 
@@ -572,24 +602,24 @@ proc protoArgument*(ma: MultiAddress, value: var openArray[byte]): MaResult[int]
   var header: uint64
   var cursor = initCursor(ma)
   if cursor.readVarint(header) == -1:
-    err("multiaddress: Malformed binary address!")
+    err(MaMalformedBinaryCause)
   else:
     let proto = CodeAddresses.getOrDefault(toMultiCodec(header))
     if proto.kind == None:
-      err($header, "multiaddress: Unsupported protocol")
+      err($header, MaUnsupportedProtocolCause)
     else:
       var res: int
       if proto.kind == Fixed:
         res = proto.size
         if len(value) >= res and
             cursor.readArray(value.toOpenArray(0, proto.size - 1)) != proto.size:
-          err("multiaddress: Decoding protocol error")
+          err(MaDecodingProtocolCause)
         else:
           ok(res)
       elif proto.kind in {MAKind.Length, Path}:
         var temp: seq[byte]
         if cursor.readSeq(temp) == -1:
-          err("multiaddress: Decoding protocol error")
+          err(MaDecodingProtocolCause)
         else:
           res = len(temp)
           if res > 0 and len(value) >= res:
@@ -625,19 +655,19 @@ proc getPart(ma: MultiAddress, index: int): MaResult[MultiAddress] =
     # initial capacity for a part buffer; larger parts may still reallocate
 
   if index < 0:
-    return err("multiaddress: negative index gived to getPart")
+    return err(MaNegativePartIndexCause)
 
   while offset <= index:
     if cursor.readVarint(header) == -1:
-      return err("multiaddress: Malformed binary address!")
+      return err(MaMalformedBinaryCause)
 
     let proto = CodeAddresses.getOrDefault(toMultiCodec(header))
     if proto.kind == None:
-      return err($header, "multiaddress: Unsupported protocol")
+      return err($header, MaUnsupportedProtocolCause)
     elif proto.kind == Fixed:
       data.setLen(proto.size)
       if cursor.readArray(data) != proto.size:
-        return err("multiaddress: Decoding protocol error")
+        return err(MaDecodingProtocolCause)
 
       if offset == index:
         res.data.writeVarint(header)
@@ -645,7 +675,7 @@ proc getPart(ma: MultiAddress, index: int): MaResult[MultiAddress] =
         res.data.finish()
     elif proto.kind in {MAKind.Length, Path}:
       if cursor.readSeq(data) == -1:
-        return err("multiaddress: Decoding protocol error")
+        return err(MaDecodingProtocolCause)
 
       if offset == index:
         res.data.writeVarint(header)
@@ -673,7 +703,7 @@ proc getParts[U, V](ma: MultiAddress, slice: HSlice[U, V]): MaResult[MultiAddres
   if indexEnd < indexStart:
     return ok(MultiAddress())
   if indexStart < 0:
-    return err("multiaddress: negative slice index")
+    return err(MaNegativeSliceIndexCause)
 
   mixin items, validate
   var res: MultiAddress
@@ -684,10 +714,10 @@ proc getParts[U, V](ma: MultiAddress, slice: HSlice[U, V]): MaResult[MultiAddres
       res.data.buffer.add(part.data.buffer)
     if index == indexEnd:
       if not res.validate():
-        return err("multiaddress: Incorrect MultiAddress!")
+        return err(MaIncorrectCause)
       return ok(res)
     inc index
-  err("multiaddress: slice index out of bounds")
+  err(MaSliceOutOfBoundsCause)
 
 proc `[]`*(ma: MultiAddress, i: int | BackwardsIndex): MaResult[MultiAddress] =
   ## Returns part with index ``i`` of MultiAddress ``ma``.
@@ -702,7 +732,7 @@ proc `[]`*(ma: MultiAddress, slice: HSlice): MaResult[MultiAddress] =
   ma.getParts(slice)
 
 func unsupportedProtocol(header: uint64): MaResult[MultiAddress] =
-  err($header, "multiaddress: Unsupported protocol")
+  err($header, MaUnsupportedProtocolCause)
 
 iterator items*(ma: MultiAddress): MaResult[MultiAddress] =
   ## Iterates over all addresses inside of MultiAddress ``ma``.
@@ -713,7 +743,7 @@ iterator items*(ma: MultiAddress): MaResult[MultiAddress] =
       break
 
     if cursor.readVarint(header) == -1:
-      yield err(MaResult[MultiAddress], "Malformed binary address!")
+      yield err(MaResult[MultiAddress], MaMalformedBinaryCause)
       break
 
     let proto = CodeAddresses.getOrDefault(toMultiCodec(header))
@@ -729,14 +759,14 @@ iterator items*(ma: MultiAddress): MaResult[MultiAddress] =
         var buf: seq[byte]
         buf.setLen(proto.size)
         if cursor.readArray(buf) != proto.size:
-          yield err(MaResult[MultiAddress], "Decoding protocol error")
+          yield err(MaResult[MultiAddress], MaDecodingProtocolCause)
           break
         else:
           res.data.writeArray(buf)
       elif proto.kind in {MAKind.Length, Path}:
         var temp: seq[byte]
         if cursor.readSeq(temp) == -1 or len(temp) == 0:
-          yield err(MaResult[MultiAddress], "Decoding protocol error")
+          yield err(MaResult[MultiAddress], MaDecodingProtocolCause)
           break
         else:
           res.data.writeSeq(temp)
@@ -767,7 +797,7 @@ proc `[]`*(ma: MultiAddress, codec: MultiCodec): MaResult[MultiAddress] =
   for item in ma.items:
     if ?(?item).protoCode == codec:
       return item
-  err("multiaddress: Codec is not present in address")
+  err(MaCodecNotPresentCause)
 
 proc toString*(value: MultiAddress): MaResult[string] =
   ## Return string representation of MultiAddress ``value``.
@@ -780,17 +810,17 @@ proc toString*(value: MultiAddress): MaResult[string] =
     if cursor.isEmpty():
       break
     if cursor.readVarint(header) == -1:
-      return err("multiaddress: Malformed binary address!")
+      return err(MaMalformedBinaryCause)
     let proto = CodeAddresses.getOrDefault(toMultiCodec(header))
     if proto.kind == None:
-      return err($header, "multiaddress: Unsupported protocol")
+      return err($header, MaUnsupportedProtocolCause)
     res.add('/')
     res.add($(proto.mcodec))
     if proto.kind in {Fixed, Length, Path}:
       if isNil(proto.coder.bufferToString):
-        return err($proto.mcodec, "multiaddress: Missing protocol coder")
+        return err($proto.mcodec, MaMissingCoderCause)
       if not proto.coder.bufferToString(cursor, part):
-        return err("multiaddress: Decoding protocol error")
+        return err(MaDecodingProtocolCause)
       if len(part) > 0:
         if (proto.kind == Path) and (part[0] == '/'):
           res.add(part) # path includes the leading /
@@ -883,10 +913,10 @@ proc init*(
   ## of bytes ``value``.
   let proto = CodeAddresses.getOrDefault(protocol)
   if proto.kind == None:
-    err("multiaddress: Protocol not found")
+    err(MaProtocolNotFoundCause)
   else:
     if len(value) > MaxMultiAddressLen:
-      return err("multiaddress: Address is too long")
+      return err(MaTooLongCause)
     var res: MultiAddress
     # Pre-allocate: varint(protocol) ≈ maxSize(proto.mcodec) + value size + overhead
     res.data = initVBuffer(32 + len(value))
@@ -894,31 +924,31 @@ proc init*(
     case proto.kind
     of Fixed:
       if len(value) != proto.size:
-        err("multiaddress: Incorrect fixed protocol value length")
+        err(MaFixedLengthCause)
       else:
         res.data.writeArray(value)
         res.data.finish()
         ok(res)
     of Length, Path:
       if len(value) == 0:
-        err("multiaddress: Value must not be empty array")
+        err(MaEmptyValueCause)
       else:
         if protocol == multiCodec("sni"):
           var validation = initVBuffer(len(value) + 10)
           validation.writeSeq(value)
           validation.finish()
           if not proto.coder.validateBuffer(validation):
-            return err("multiaddress: Invalid sni protocol value")
+            return err(MaInvalidSniCause)
 
         res.data.writeSeq(value)
         # the cap covers the headers too, so the address decodes back
         if res.data.buffer.len > MaxMultiAddressLen:
-          return err("multiaddress: Address is too long")
+          return err(MaTooLongCause)
         res.data.finish()
         ok(res)
     of Marker:
       if len(value) != 0:
-        err("multiaddress: Value must be empty for markers")
+        err(MaMarkerValueCause)
       else:
         res.data.finish()
         ok(res)
@@ -941,14 +971,14 @@ proc init*(
   var allowed =
     [multiCodec("tcp"), multiCodec("udp"), multiCodec("dccp"), multiCodec("sctp")]
   if protocol notin allowed:
-    err("multiaddress: Incorrect protocol for integer value")
+    err(MaIntegerProtocolCause)
   else:
     let proto = CodeAddresses.getOrDefault(protocol)
     var res: MultiAddress
     res.data = initVBuffer(10) # varint(protocol) + 2 bytes port + overhead
     res.data.writeVarint(cast[uint64](proto.mcodec))
     if value < 0 or value > 65535:
-      err("multiaddress: Incorrect integer value")
+      err(MaIntegerValueCause)
     else:
       res.data.writeArray(toBytesBE(cast[uint16](value)))
       res.data.finish()
@@ -960,7 +990,7 @@ proc getPart*(ma: MultiAddress, codec: MultiCodec): MaResult[MultiAddress] =
     let part = ?part
     if codec == ?part.protoCode:
       return ok(part)
-  err("no such codec in multiaddress")
+  err(MaNoSuchCodecCause)
 
 proc getProtocolArgument*(ma: MultiAddress, codec: MultiCodec): MaResult[seq[byte]] =
   ## Returns the raw byte argument of the first component in ``ma`` matching
@@ -972,7 +1002,7 @@ proc getProtocolArgument*(ma: MultiAddress, codec: MultiCodec): MaResult[seq[byt
       code = ?ritem.protoCode()
     if code == codec:
       return ok(?ritem.protoAddress())
-  err("Multiaddress codec has not been found")
+  err(MaCodecNotFoundCause)
 
 proc getProtocol(name: string): MAProtocol =
   let mc = MultiCodec.codec(name)
@@ -984,12 +1014,12 @@ proc getProtocol(name: string): MAProtocol =
 proc init*(mtype: typedesc[MultiAddress], value: string): MaResult[MultiAddress] =
   ## Initialize MultiAddress object from string representation ``value``.
   if len(value) == 0 or value == "/":
-    return err("multiaddress: Address must not be empty!")
+    return err(MaEmptyCause)
   if value[0] != '/':
-    return err("multiaddress: Invalid MultiAddress, must start with `/`")
+    return err(MaMissingSlashCause)
   # Bound text parsing work independently of the encoded address limit.
   if len(value) > 64 * MaxMultiAddressLen:
-    return err("multiaddress: Address is too long")
+    return err(MaTooLongCause)
 
   var
     trimmed = value.trimRight('/')
@@ -1003,22 +1033,22 @@ proc init*(mtype: typedesc[MultiAddress], value: string): MaResult[MultiAddress]
     let part = parts[offset]
     let proto = getProtocol(part)
     if proto.kind == None:
-      return err(part, "multiaddress: Unsupported protocol")
+      return err(part, MaUnsupportedProtocolCause)
     # counted first: a Path component ends the loop
     inc components
     if components > MaxMultiAddressParts:
-      return err("multiaddress: Too many components")
+      return err(MaTooManyComponentsCause)
 
     if proto.kind in {Fixed, Length, Path}:
       if isNil(proto.coder.stringToBuffer):
-        return err(part, "multiaddress: Missing protocol transcoder")
+        return err(part, MaMissingTranscoderCause)
       if offset + 1 >= len(parts):
-        return err(part, "multiaddress: Missing protocol argument")
+        return err(part, MaMissingArgumentCause)
 
     if proto.kind in {Fixed, Length}:
       res.data.write(proto.mcodec)
       if not proto.coder.stringToBuffer(parts[offset + 1], res.data):
-        return err(fmt"{part}/{parts[offset + 1]}", "multiaddress: Error encoding")
+        return err(fmt"{part}/{parts[offset + 1]}", MaEncodingCause)
       offset += 2
     elif proto.kind == Path:
       # Reconstruct path from trimmed string to avoid seq slice + join overhead.
@@ -1033,13 +1063,13 @@ proc init*(mtype: typedesc[MultiAddress], value: string): MaResult[MultiAddress]
           "/" & parts[(offset + 1) .. ^1].join("/")
       res.data.write(proto.mcodec)
       if not proto.coder.stringToBuffer(path, res.data):
-        return err(fmt"{part}/{path}", "multiaddress: Error encoding")
+        return err(fmt"{part}/{path}", MaEncodingCause)
     elif proto.kind == Marker:
       res.data.write(proto.mcodec)
       offset += 1
 
     if res.data.buffer.len > MaxMultiAddressLen:
-      return err("multiaddress: Address is too long")
+      return err(MaTooLongCause)
     if proto.kind == Path:
       break
   res.data.finish()
@@ -1050,14 +1080,14 @@ proc init*(
 ): MaResult[MultiAddress] =
   ## Initialize MultiAddress with array of bytes ``data``.
   if len(data) == 0:
-    err("multiaddress: Address must not be empty!")
+    err(MaEmptyCause)
   elif len(data) > MaxMultiAddressLen:
-    err("multiaddress: Address is too long")
+    err(MaTooLongCause)
   else:
     var res: MultiAddress
     res.data = initVBuffer(data)
     if not res.validate():
-      err("multiaddress: Incorrect MultiAddress!")
+      err(MaIncorrectCause)
     else:
       ok(res)
 
@@ -1115,7 +1145,7 @@ proc init*(
     else:
       default(MAProtocol)
   if protoProto.size == 0:
-    return err("multiaddress: protocol should be either TCP or UDP")
+    return err(MaNotTcpOrUdpCause)
   if address.family == AddressFamily.IPv4:
     res.data.write(getProtocol("ip4").mcodec)
     res.data.writeArray(address.address_v4)
@@ -1135,7 +1165,7 @@ proc init*(
       else:
         nul
     if pathLen == 0:
-      return err("multiaddress: Unix path must not be empty")
+      return err(MaEmptyUnixPathCause)
     res.data.writeSeq(address.address_un.toOpenArray(0, pathLen - 1))
   res.data.finish()
   ok(res)
@@ -1148,7 +1178,7 @@ proc concat*(m1, m2: MultiAddress): MaResult[MultiAddress] =
   var res: MultiAddress
   res.data = initVBuffer(m1.data.buffer & m2.data.buffer)
   if not res.validate():
-    err("multiaddress: Incorrect MultiAddress!")
+    err(MaIncorrectCause)
   else:
     ok(res)
 
@@ -1380,7 +1410,7 @@ proc replaceIp*(ma: MultiAddress, ip: IpAddress): MaResult[MultiAddress] =
     else:
       ?res.append(part)
   if not found:
-    return err("multiaddress: no IP component to replace")
+    return err(MaNoIpComponentCause)
   ok(res)
 
 const AvgMultiAddressStringLength = 32

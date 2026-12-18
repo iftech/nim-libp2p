@@ -10,6 +10,14 @@ import utils/future
 
 export results
 
+const
+  ConnMgrNilMuxerCause = "muxer cannot be nil"
+  ConnMgrNilConnectionCause = "muxer's connection cannot be nil"
+  ConnMgrConnClosedCause = "Connection closed or EOF"
+  ConnMgrPeerLimitCause = "Per peer connections limit reached"
+  ConnMgrMuxerStoredCause = "muxer already stored"
+  ConnMgrOutgoingLimitCause = "Total outgoing connections limit reached"
+
 logScope:
   topics = "libp2p connection-manager"
 
@@ -551,13 +559,13 @@ proc storeMuxer*(
   ## store the connection and muxer
 
   if muxer.isNil:
-    return err("muxer cannot be nil")
+    return err(ConnMgrNilMuxerCause)
 
   if muxer.connection.isNil:
-    return err("muxer's connection cannot be nil")
+    return err(ConnMgrNilConnectionCause)
 
   if muxer.connection.closed or muxer.connection.atEof:
-    return err("Connection closed or EOF")
+    return err(ConnMgrConnClosedCause)
 
   let
     peerId = muxer.connection.peerId
@@ -572,10 +580,10 @@ proc storeMuxer*(
       expectedConn.complete(muxer)
     else:
       trace "Per peer connections limit reached", conns = peerConnsCount, peerId
-      return err("Per peer connections limit reached")
+      return err(ConnMgrPeerLimitCause)
 
   if not c.muxerStore.add(muxer):
-    return err("muxer already stored")
+    return err(ConnMgrMuxerStoredCause)
 
   libp2p_peers.set(c.muxerStore.countPeers().int64)
   libp2p_connections_opened.inc(labelValues = [metricLabel(dir)])
@@ -657,7 +665,7 @@ proc getOutgoingSlot*(
       discard c.outSema.acquire()
     elif not c.outSema.tryAcquire():
       trace "Total outgoing connections limit reached"
-      return err("Total outgoing connections limit reached")
+      return err(ConnMgrOutgoingLimitCause)
 
   ok(ConnectionSlot(connManager: c, direction: Out))
 

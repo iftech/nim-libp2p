@@ -32,6 +32,19 @@ logScope:
 const
   QuicHolePunchPacketSize* = 64
   CodeOutOfRange = 0x1008'u32
+  QuicAddressFamilyCause = "client supports only IPv4/IPv6 address"
+  QuicCertCountCause = "certificate count is not one"
+  QuicCertGenerateCause = "cannot generate certificate"
+  QuicCertParseCause = "cannot parse certificate"
+  QuicCertPeerIdCause = "cannot derive peer ID from certificate"
+  QuicDialEndpointCause = "cannot create dial endpoint"
+  QuicInvalidPeerCertCause = "QuicMuxer.new called with invalid peer certificate"
+  QuicListenCause = "cannot listen on"
+  QuicListenerAddressCause = "cannot read listener address"
+  QuicLocalAddressCause = "cannot read local address"
+  QuicNilConnectionCause = "QuicMuxer.new called with nil connection"
+  QuicPublicKeyCause = "cannot obtain public key"
+  QuicTlsConfigCause = "invalid TLS config"
 
 type
   P2PConnection = connection.Connection
@@ -250,28 +263,28 @@ type QuicMuxer* = ref object of Muxer
 
 proc parseCertificate(certificatesDer: seq[seq[byte]]): LPResult[P2pCertificate] =
   if certificatesDer.len != 1:
-    return err($certificatesDer.len, "certificate count is not one")
+    return err($len(certificatesDer), QuicCertCountCause)
 
   let cert = parse(certificatesDer[0]).valueOr:
-    return err(error, "cannot parse certificate")
+    return err(error, QuicCertParseCause)
   ok(cert)
 
 proc certificatePeerId(certificatesDer: seq[seq[byte]]): LPResult[PeerId] =
   let cert = ?parseCertificate(certificatesDer)
   let peerId = PeerId.init(cert.publicKey()).valueOr:
-    return err(error, "cannot derive peer ID from certificate")
+    return err(error, QuicCertPeerIdCause)
   ok(peerId)
 
 proc tryNew*(
     _: type QuicMuxer, conn: P2PConnection, peerId: Opt[PeerId] = Opt.none(PeerId)
 ): LPResult[QuicMuxer] =
   if conn.isNil:
-    return err("QuicMuxer.new called with nil connection")
+    return err(QuicNilConnectionCause)
 
   let session = QuicSession(conn)
   session.peerId = peerId.valueOr:
     certificatePeerId(session.connection.certificates()).valueOr:
-      return err(error, "QuicMuxer.new called with invalid peer certificate")
+      return err(error, QuicInvalidPeerCertCause)
   ok(QuicMuxer(session: session, connection: conn))
 
 proc new*(
@@ -458,13 +471,13 @@ method handles*(transport: QuicTransport, address: MultiAddress): bool {.raises:
 
 proc makeConfig(self: QuicTransport): LPResult[TLSConfig] =
   let pubkey = self.privateKey.getPublicKey().valueOr:
-    return err(error, "cannot obtain public key")
+    return err(error, QuicPublicKeyCause)
 
   let cert =
     try:
       self.certGenerator(KeyPair(seckey: self.privateKey, pubkey: pubkey))
     except TLSCertificateError as e:
-      return err(e, "cannot generate certificate")
+      return err(e, QuicCertGenerateCause)
 
   let certVerifier = CustomCertificateVerifier.init(certificateVerifier)
   try:
@@ -477,7 +490,7 @@ proc makeConfig(self: QuicTransport): LPResult[TLSConfig] =
       )
     )
   except QuicConfigError as e:
-    err(e, "invalid TLS config")
+    err(e, QuicTlsConfigCause)
 
 proc toMultiAddress(ta: TransportAddress): MaResult[MultiAddress] =
   concat(?MultiAddress.init(ta, IPPROTO_UDP), ?MultiAddress.init("/quic-v1"))
@@ -493,16 +506,16 @@ proc listen(
       try:
         QuicEndpoint.new(tlsConfig, ta, engineConfig = self.engineConfig)
       except QuicError as e:
-        return err(e, fmt"cannot listen on {ta}")
+        return err(fmt"{ta}: {e.msg}", QuicListenCause)
       except TransportOsError as e:
-        return err(e, fmt"cannot listen on {ta}")
+        return err(fmt"{ta}: {e.msg}", QuicListenCause)
     self.listeners.add(endpoint)
 
     let local =
       try:
         endpoint.localAddress()
       except TransportOsError as e:
-        return err(e, "cannot read local address")
+        return err(e, QuicLocalAddressCause)
     listenMAs.add(?toMultiAddress(local))
 
   ok(listenMAs)
@@ -637,7 +650,7 @@ proc listenerEndpointFor(
       try:
         endpoint.localAddress()
       except TransportOsError as e:
-        return err(e, "cannot read listener address")
+        return err(e, QuicListenerAddressCause)
     if local.family == address.family:
       if matchedEndpoint.isSome():
         return ok(Opt.none(QuicEndpoint))
@@ -652,9 +665,9 @@ proc newDialEndpoint(
   try:
     ok(QuicEndpoint.new(tlsConfig, family, engineConfig = self.engineConfig))
   except QuicError as e:
-    err(e, "cannot create dial endpoint")
+    err(e, QuicDialEndpointCause)
   except TransportOsError as e:
-    err(e, "cannot create dial endpoint")
+    err(e, QuicDialEndpointCause)
 
 proc dialOnlyEndpointFor(
     self: QuicTransport, family: AddressFamily
@@ -671,7 +684,7 @@ proc dialOnlyEndpointFor(
       self.dialEndpoint6 = Opt.some(endpoint)
     ok(self.dialEndpoint6.get())
   else:
-    err("client supports only IPv4/IPv6 address")
+    err(QuicAddressFamilyCause)
 
 proc dialEndpointFor(
     self: QuicTransport, address: TransportAddress

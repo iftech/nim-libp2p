@@ -20,6 +20,8 @@
 import ../../[peerid, results]
 import ./[key_value, protobuf, types]
 
+const KadStatsUnsupportedCause = "stats is not supported by this store"
+
 type
   StoredValue* = object
     key*: RecordKey
@@ -110,4 +112,4 @@ method stats*(
     store: KadStore, now = UnixTimestamp.now()
 ): LPResult[KadStoreStats] {.base, gcsafe, raises: [].} =
   ## Live counts for the metrics. A store that does not override it answers ``err``, so the gauges keep their value.
-  err("stats is not supported by this store")
+  err(KadStatsUnsupportedCause)

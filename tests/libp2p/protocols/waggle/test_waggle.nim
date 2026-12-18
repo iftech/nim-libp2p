@@ -118,7 +118,7 @@ suite "Waggle direct streams":
     fourthPiece = 0b1000
     emptyTopic: seq[byte] = @[]
     otherTopic = @[byte 2]
-    liveMuxerRequired = "Waggle requires a live running muxer"
+    liveMuxerRequired = WaggleNoMuxerCause
 
   var
     waggle: Waggle
@@ -271,7 +271,7 @@ suite "Waggle direct streams":
       ObjectPieces(objectId: msg.objectId, pieces: Opt.some(newSeq[byte](17)))
     check:
       (await waggle.send(stream.peerId, topic, oversized)).isOfError(
-        "Waggle message exceeds maximum length"
+        WaggleMessageTooLongCause
       )
       stream.writes.empty()
       not stream.closed
@@ -402,7 +402,7 @@ suite "Waggle direct streams":
     waggle = Waggle.new(config = WaggleConfig(maxTopicSize: topic.len - 1))
     let stream = openStream()
     check:
-      (await receive(stream)).isOfError("Waggle topic exceeds maximum length")
+      (await receive(stream)).isOfError(WaggleTopicTooLongCause)
       stream.writes.empty()
       stream.wasResetLocally
 
@@ -435,7 +435,7 @@ suite "Waggle direct streams":
     discard await stream.writes.popFirst()
     let duplicate = openStream(stream.peerId)
     check:
-      (await receive(duplicate)).isOfError("Duplicate Waggle topic stream")
+      (await receive(duplicate)).isOfError(WaggleDuplicateStreamCause)
       duplicate.wasResetLocally
       duplicate.writes.empty()
       not stream.closed
@@ -456,7 +456,7 @@ suite "Waggle direct streams":
     discard await stream.writes.popFirst()
     let rejected = openStream()
     check:
-      (await receive(rejected)).isOfError("Waggle stream limit reached")
+      (await receive(rejected)).isOfError(WaggleStreamLimitCause)
       rejected.wasResetLocally
       not stream.closed
 
@@ -467,7 +467,7 @@ suite "Waggle direct streams":
     discard await stream.writes.popFirst()
     let rejected = openStream(stream.peerId)
     check:
-      (await receive(rejected, @[byte 4])).isOfError("Waggle stream limit reached")
+      (await receive(rejected, @[byte 4])).isOfError(WaggleStreamLimitCause)
       rejected.wasResetLocally
     let other = openStream()
     discard receive(other)
@@ -745,7 +745,7 @@ suite "Waggle direct streams":
       outbound.wasResetLocally
       waggle.subscribers(topic).len == 0
     let rejected = openStream()
-    check (await receive(rejected)).isOfError("Waggle has stopped")
+    check (await receive(rejected)).isOfError(WaggleStoppedCause)
     let rejectedInbound = openStream()
     await handle(rejectedInbound)
     check rejectedInbound.wasResetLocally
@@ -803,7 +803,7 @@ suite "Waggle direct streams":
     check waggle.subscribers(topic) == @[connection.peerId]
     check events.len == 1
     check events[0].kind == WaggleEventKind.InvalidData
-    check events[0].reason == "Duplicate Waggle topic stream"
+    check events[0].reason == WaggleDuplicateStreamCause
 
     let blocked = openStream(connection.peerId, wrapped = connection)
     let blockedHandling = handle(blocked)
@@ -1021,7 +1021,7 @@ suite "Waggle direct streams":
 
     check:
       # an update skips peers with unknown state
-      waggle.publish(topic, update).error == "Message not sent on any connection"
+      waggle.publish(topic, update).error == WaggleNotSentCause
       # the failed publish still cached update, so this publish is unchanged and seeds
       # peers with unknown state
       waggle.publish(topic, update).get() == 1
@@ -1038,7 +1038,7 @@ suite "Waggle direct streams":
     check:
       # no peer has subscribed to the node
       waggle.publish(topic, BitShard(id: objectId, have: firstPiece)).error ==
-        "No peers subscribed to the topic"
+        WaggleNoSubscribersCause
       # the refused publish caches no snapshot of the object
       not waggle.state.hasLocal(topic, objectId)
 
@@ -1046,7 +1046,7 @@ suite "Waggle direct streams":
     # a peer subscribes, so publish has someone to send the shard to
     discard await inboundSubscription()
     # the nil shard is refused before publish reads it
-    check waggle.publish(topic, nil).error == "Waggle is stopped or the shard is nil"
+    check waggle.publish(topic, nil).error == WaggleNoShardCause
 
   asyncTest "publish fails when the cached snapshot rejects the update's metadata":
     # a peer subscribes, so publish has someone to send the update to
@@ -1574,7 +1574,7 @@ suite "Waggle direct streams":
     discard registeredConnection()
     # a second connection is refused
     check waggle.addConnection(Muxer(connection: openStream())).error ==
-      "Waggle connection limit reached"
+      WaggleConnectionLimitCause
 
   asyncTest "addConnection and subscribe(topic) return errors after stop":
     await waggle.stop()
@@ -1582,7 +1582,7 @@ suite "Waggle direct streams":
       # a live connection is refused while Waggle is stopped
       waggle.addConnection(Muxer(connection: openStream())).error == liveMuxerRequired
       # a managed subscription is refused while Waggle is stopped
-      waggle.subscribe(topic).error == "Waggle has stopped"
+      waggle.subscribe(topic).error == WaggleStoppedCause
 
   asyncTest "a closed connection is unregistered with the peer views it carried":
     # the node registers a connection to the peer and subscribes to the peer on it

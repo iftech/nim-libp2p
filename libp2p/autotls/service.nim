@@ -48,6 +48,30 @@ const
 
   DefaultDomainSuffix* = "libp2p.direct"
 
+  AutotlsIssuanceNoErrorCause = "certificate issuance failed without an error"
+  AutotlsStoredUrlWithoutKeyCause =
+    "AutoTLS storage has an account URL without an account key"
+  AutotlsStoredInvalidAccountKeyCause =
+    "AutoTLS storage contains an invalid account key"
+  AutotlsStoredIncompleteCertCause =
+    "AutoTLS storage contains an incomplete certificate"
+  AutotlsStoredInvalidExpiryCause =
+    "AutoTLS storage contains a certificate with an invalid expiry"
+  AutotlsStoredKeyMismatchCause =
+    "AutoTLS storage contains a certificate and private key that do not match"
+  AutotlsStoredInvalidCertCause =
+    "AutoTLS storage contains an invalid certificate or private key"
+  AutotlsSerializeAccountKeyCause = "Unable to serialize AutoTLS account key"
+  AutotlsSerializeCertKeyCause = "Unable to serialize AutoTLS certificate key"
+  AutotlsTlsPrivateKeyCause = "Unable to get TLS private key"
+  AutotlsParseCertsCause = "Could not parse downloaded certificates"
+  AutotlsDnsRecordsNotSetCause = "DNS records not set"
+  AutotlsNoPeerInfoCause = "Cannot issue new certificate: localPeerInfo not set"
+  AutotlsPublicIpCause = "Unable to determine public IP address"
+  AutotlsNoDialableAddrCause =
+    "No dialable TCP address available before the address discovery deadline"
+  AutotlsCertKeyPairCause = "Unable to generate certificate key pair"
+
 type AutotlsCert* = ref object
   cert*: TLSCertificate
   privkey*: TLSPrivateKey
@@ -118,7 +142,7 @@ method getCertWhenReady*(
   self.cert.ifValue(cert):
     return ok(cert)
   let failure = self.certFailure.valueOr:
-    return err("certificate issuance failed without an error")
+    return err(AutotlsIssuanceNoErrorCause)
   err(failure)
 
 proc resetCertWait(self: AutotlsService) =
@@ -252,20 +276,20 @@ proc validate(state: AutotlsStoredState): LPResult[ValidatedAutotlsState] =
     accountKey: Opt.none(RsaPrivateKey), certificate: Opt.none(AutotlsCert)
   )
   if state.accountKey.len == 0 and state.accountKid.len > 0:
-    return err("AutoTLS storage has an account URL without an account key")
+    return err(AutotlsStoredUrlWithoutKeyCause)
   if state.accountKey.len > 0:
     let key = RsaPrivateKey.init(state.accountKey).valueOr:
-      return err("AutoTLS storage contains an invalid account key")
+      return err(AutotlsStoredInvalidAccountKeyCause)
     validated.accountKey = Opt.some(key)
     validated.accountKid = state.accountKid
 
   let hasCertificate = state.certificatePem.len > 0
   let hasCertificateKey = state.certificateKeyPem.len > 0
   if hasCertificate xor hasCertificateKey:
-    return err("AutoTLS storage contains an incomplete certificate")
+    return err(AutotlsStoredIncompleteCertCause)
   if hasCertificate:
     let expiry = validTo(state.certificatePem.toBytes, PEM).valueOr:
-      return err("AutoTLS storage contains a certificate with an invalid expiry")
+      return err(AutotlsStoredInvalidExpiryCause)
     if expiry.toUnix > now().toTime.toUnix:
       try:
         let certificate = TLSCertificate.init(state.certificatePem)
@@ -273,13 +297,11 @@ proc validate(state: AutotlsStoredState): LPResult[ValidatedAutotlsState] =
         if not matchesPrivateKey(
           state.certificatePem.toBytes, state.certificateKeyPem.toBytes
         ):
-          return err(
-            "AutoTLS storage contains a certificate and private key that do not match"
-          )
+          return err(AutotlsStoredKeyMismatchCause)
         validated.certificate =
           Opt.some(AutotlsCert.new(certificate, privateKey, expiry.utc))
       except TLSStreamProtocolError as e:
-        return err(e, "AutoTLS storage contains an invalid certificate or private key")
+        return err(e, AutotlsStoredInvalidCertCause)
     else:
       validated.certificateExpired = true
   ok(validated)
@@ -319,7 +341,7 @@ proc saveAccount(
   ## Update the identity without replacing any previously stored certificate.
   let storageKey = ?self.newStorageKey()
   let accountKey = self.acmeClient.key.getBytes().valueOr:
-    return err("Unable to serialize AutoTLS account key")
+    return err(AutotlsSerializeAccountKeyCause)
   let existing = ?(await self.storage.load(storageKey))
   var state = existing.valueOr(AutotlsStoredState())
   state.accountKey = accountKey
@@ -335,9 +357,9 @@ proc saveState(
   ## invalidate the usable in-memory certificate, but is reported to callers.
   let storageKey = ?self.newStorageKey()
   let accountKey = self.acmeClient.key.getBytes().valueOr:
-    return err("Unable to serialize AutoTLS account key")
+    return err(AutotlsSerializeAccountKeyCause)
   let certificateKey = certKeyPair.getBytes().valueOr:
-    return err("Unable to serialize AutoTLS certificate key")
+    return err(AutotlsSerializeCertKeyCause)
   let state = AutotlsStoredState(
     accountKey: accountKey,
     accountKid: self.acmeClient.kid,
@@ -350,7 +372,7 @@ proc newAutotlsCert(
     certificate: ACMECertificateResponse, certKeyPair: RsaPrivateKey
 ): Result[AutotlsCert, LPResultError] =
   let derPrivKey = certKeyPair.getBytes().valueOr:
-    return err(error, "Unable to get TLS private key")
+    return err(error, AutotlsTlsPrivateKeyCause)
 
   try:
     ok(
@@ -361,7 +383,7 @@ proc newAutotlsCert(
       )
     )
   except TLSStreamProtocolError as e:
-    err(e, "Could not parse downloaded certificates")
+    err(e, AutotlsParseCertsCause)
 
 proc publishChallenge(
     self: AutotlsService,
@@ -385,7 +407,7 @@ proc publishChallenge(
     except LPError as e:
       return err(e, $e.name)
   if not dnsSet:
-    return err("DNS records not set")
+    return err(AutotlsDnsRecordsNotSetCause)
   ok()
 
 proc requestCertificate(
@@ -544,7 +566,7 @@ proc issueCertificate(
   switch.checkIssuanceShutdown()
 
   if self.localPeerInfo.isNil():
-    return err("Cannot issue new certificate: localPeerInfo not set")
+    return err(AutotlsNoPeerInfoCause)
 
   if self.config.ipAddress.isNone():
     let ip = getPublicIPAddress().valueOr:
@@ -554,20 +576,19 @@ proc issueCertificate(
           err = ipLookupError,
           hint =
             "Set AutotlsConfig.ipAddress or ensure the node is reachable from the public internet"
-      return err(ipLookupError, "Unable to determine public IP address")
+      return err(ipLookupError, AutotlsPublicIpCause)
     self.config.ipAddress = Opt.some(ip)
 
   let addrs = await self.brokerAddrs(switch)
   switch.checkIssuanceShutdown()
   if addrs.len == 0:
-    return
-      err("No dialable TCP address available before the address discovery deadline")
+    return err(AutotlsNoDialableAddrCause)
 
   let peerLabel = ?encodePeerId(self.localPeerInfo.peerId)
   let baseDomain = api.Domain(peerLabel & "." & self.config.domainSuffix)
 
   let certKeyPair = RsaPrivateKey.random(self.rng).valueOr:
-    return err(error, "Unable to generate certificate key pair")
+    return err(error, AutotlsCertKeyPairCause)
 
   let certificate = ?(await self.requestCertificate(baseDomain, certKeyPair, addrs))
 
