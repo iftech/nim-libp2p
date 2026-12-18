@@ -159,6 +159,7 @@ proc rejectedIdentity(
     finally:
       await conn.close()
 
+  var outcome: RejectionOutcome
   let responder = acceptHandler()
   try:
     let
@@ -175,16 +176,17 @@ proc rejectedIdentity(
       let sconn = await clientNoise.secure(conn, Opt.some(expectedPeerId))
       await sconn.close()
     except NoiseHandshakeError as e:
-      result.error = e.msg
+      outcome.error = e.msg
     finally:
-      result.timeoutRestored = conn.timeout == timeoutBefore
+      outcome.timeoutRestored = conn.timeout == timeoutBefore
       await conn.close()
 
-    result.responderCompleted = await responder
+    outcome.responderCompleted = await responder
   finally:
     await responder.cancelAndWait()
     await serverTransport.stop()
     await clientTransport.stop()
+  return outcome
 
 proc responderError(messageA: seq[byte]): Future[string] {.async.} =
   ## Sends `messageA` to a NoiseHFS responder as the first handshake message
