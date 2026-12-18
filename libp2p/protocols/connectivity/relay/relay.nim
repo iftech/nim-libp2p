@@ -108,6 +108,8 @@ proc handleReserve(
     r: Relay, stream: Stream
 ) {.async: (raises: [CancelledError, LPStreamError]).} =
   if not r.started:
+    libp2p_relay_reservation_attempts.inc(labelValues = ["not_started"])
+    trace "reservation attempt while relay is stopped", pid = stream.peerId
     await sendHopStatus(stream, ReservationRefused)
     return
   if stream.isRelayed():
