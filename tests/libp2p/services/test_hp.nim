@@ -135,7 +135,7 @@ suite "Hole Punching":
         raise newException(DialFailedError, "unreachable")
 
     switch.connectStub = recordConnect
-    let hp = HPService.new(nil, nil)
+    let hp = HPService.new(nil, nil, ReachabilityObservers.new())
 
     for c in cases:
       checkpoint c.name

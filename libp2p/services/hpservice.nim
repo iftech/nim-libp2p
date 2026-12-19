@@ -23,15 +23,24 @@ type HPService* = ref object of Service
   newConnectedPeerHandler: PeerEventHandler
   onNewStatusHandler: ReachabilityHandler
   autoRelayService: AutoRelayService
-  autonatService: AutonatService
+  observers: ReachabilityObservers
+  subscribedObservers: ReachabilityObservers
+  ownedProbe: AutonatService
   dcutr: Dcutr
 
 proc new*(
     T: typedesc[HPService],
     autonatService: AutonatService,
     autoRelayService: AutoRelayService,
+    observers: ReachabilityObservers = nil,
 ): T =
-  return T(autonatService: autonatService, autoRelayService: autoRelayService)
+  doAssert (not autonatService.isNil() or not observers.isNil()),
+    "HPService needs either an owned AutoNAT probe or external observers"
+  ## If a probe is supplied, HP owns it and uses its observers. Otherwise, the
+  ## caller owns the probe lifecycle and supplies its observers.
+  T(
+    autoRelayService: autoRelayService, ownedProbe: autonatService, observers: observers
+  )
 
 func natAddrs(switch: Switch): seq[MultiAddress] =
   ## The addresses the peer should punch to, best proof first.
@@ -116,8 +125,9 @@ proc newConnectedPeerHandler(
     debug "Hole punching failed during dcutr", err = err.msg
 
 proc reachabilityObservers*(self: HPService): ReachabilityObservers =
-  ## The observers of the AutoNAT v1 service that drives hole punching.
-  self.autonatService.reachabilityObservers
+  if not self.ownedProbe.isNil():
+    return self.ownedProbe.reachabilityObservers
+  return self.observers
 
 proc configure(self: HPService, switch: Switch) {.raises: [LPError].} =
   self.newConnectedPeerHandler = proc(
@@ -130,50 +140,59 @@ proc configure(self: HPService, switch: Switch) {.raises: [LPError].} =
       confidence: Opt[float],
       dialBackAddr: Opt[MultiAddress],
   ) {.async: (raises: [CancelledError]).} =
-    if networkReachability == NetworkReachability.NotReachable and
-        not self.autoRelayService.isRunning():
+    for t in switch.transports:
+      t.networkReachability = networkReachability
+
+    if networkReachability == NetworkReachability.NotReachable:
       try:
         await self.autoRelayService.start(switch)
       except LPError as e:
         error "Unable to start auto-relay service", err = e.msg
-    elif networkReachability == NetworkReachability.Reachable and
-        self.autoRelayService.isRunning():
+    elif networkReachability == NetworkReachability.Reachable:
       await self.autoRelayService.stop(switch)
-
-    # We do it here instead of in the AutonatService because this is useful only when hole punching.
-    for t in switch.transports:
-      t.networkReachability = networkReachability
 
 method start*(
     self: HPService, switch: Switch
 ) {.async: (raises: [CancelledError, LPError]).} =
-  if self.dcutr.isNil:
-    let dcutr = Dcutr.new(switch)
-    await dcutr.start()
-    switch.tryMount(dcutr).onErrorRaise(LPError)
-    self.dcutr = dcutr
+  if not self.dcutr.isNil:
+    return
+  let dcutr = Dcutr.new(switch)
+  await dcutr.start()
+  switch.tryMount(dcutr).onErrorRaise(LPError)
+  self.dcutr = dcutr
 
   self.configure(switch)
   switch.connManager.addPeerEventHandler(
     self.newConnectedPeerHandler, PeerEventKind.Identified
   )
 
-  discard self.reachabilityObservers.add(self.onNewStatusHandler)
-  await self.autonatService.start(switch)
+  self.subscribedObservers = self.reachabilityObservers()
+  discard self.subscribedObservers.add(self.onNewStatusHandler)
+  await self.onNewStatusHandler(
+    self.subscribedObservers.lastReachability(), Opt.none(float), Opt.none(MultiAddress)
+  )
+  if not self.ownedProbe.isNil():
+    await self.ownedProbe.start(switch)
   info "Hole-punching service started"
 
 method stop*(self: HPService, switch: Switch) {.async: (raises: [CancelledError]).} =
+  if self.dcutr.isNil:
+    return
   info "Stopping hole-punching service"
 
   switch.connManager.removePeerEventHandler(
     self.newConnectedPeerHandler, PeerEventKind.Identified
   )
-  discard self.reachabilityObservers.remove(self.onNewStatusHandler)
-  await self.autonatService.stop(switch)
-  if self.autoRelayService.isRunning():
-    await self.autoRelayService.stop(switch)
+  discard self.subscribedObservers.remove(self.onNewStatusHandler)
+  self.subscribedObservers = nil
+  if not self.ownedProbe.isNil():
+    await self.ownedProbe.stop(switch)
+  await self.autoRelayService.stop(switch)
+  for t in switch.transports:
+    t.networkReachability = NetworkReachability.Unknown
 
-  if not self.dcutr.isNil:
-    await self.dcutr.stop()
-    discard switch.unmount(self.dcutr)
-    self.dcutr = nil
+  await self.dcutr.stop()
+  discard switch.unmount(self.dcutr)
+  self.dcutr = nil
+  self.newConnectedPeerHandler = nil
+  self.onNewStatusHandler = nil

@@ -47,7 +47,7 @@ jobs:
         run: python3 tools/check-nimble-lock.py
 
       - name: Run nim-lint checks
-        uses: iftech/nim-lint@v1
+        uses: vladopajic/nim-lint@action-remove-old-comments
         with:
           config: linter.nim
           semantic: true

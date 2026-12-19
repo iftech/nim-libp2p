@@ -326,9 +326,6 @@ suite "cbind config":
     const
       exclusiveMappings = "NAT port mapping modes are mutually exclusive"
       exclusiveReachability = "NAT reachability v1 and v2 are mutually exclusive"
-      exclusiveHolePunching =
-        "NAT hole punching and reachability are mutually exclusive; " &
-        "hole punching already runs AutoNAT v1"
     let cases = [
       accepts("defaults", Libp2pConfig()),
       rejects(
@@ -351,10 +348,9 @@ suite "cbind config":
         Libp2pConfig(natReachabilityV1: true, autonatV2: true),
         exclusiveReachability,
       ),
-      rejects(
+      accepts(
         "reachability and hole punching",
         Libp2pConfig(natReachabilityV2: true, natHolePunching: true),
-        exclusiveHolePunching,
       ),
       rejects(
         "reachability interval without reachability",
@@ -373,6 +369,28 @@ suite "cbind config":
         "natHolePunchingScheduleIntervalMs requires natHolePunching",
       ),
       rejects(
+        "hole punching interval with explicit reachability",
+        Libp2pConfig(
+          natHolePunching: true,
+          natHolePunchingScheduleIntervalMs: 1,
+          natReachabilityV1: true,
+        ),
+        "natHolePunchingScheduleIntervalMs cannot be used with explicit reachability; " &
+          "use natReachabilityScheduleIntervalMs instead",
+      ),
+      rejects(
+        "hole punching interval with autonatV2 alias",
+        Libp2pConfig(
+          natHolePunching: true, natHolePunchingScheduleIntervalMs: 1, autonatV2: true
+        ),
+        "natHolePunchingScheduleIntervalMs cannot be used with explicit reachability; " &
+          "use natReachabilityScheduleIntervalMs instead",
+      ),
+      accepts(
+        "implicit v1 hole punching interval",
+        Libp2pConfig(natHolePunching: true, natHolePunchingScheduleIntervalMs: 1),
+      ),
+      rejects(
         "bad explicit ip",
         Libp2pConfig(natExplicitIp: "nope"),
         "invalid natExplicitIp: " &
@@ -388,15 +406,13 @@ suite "cbind config":
         Libp2pConfig(natPortMappingAuto: true, natExplicitIp: "1.2.3.4"),
         exclusiveMappings,
       ),
-      rejects(
+      accepts(
         "reachability v1 and hole punching",
         Libp2pConfig(natReachabilityV1: true, natHolePunching: true),
-        exclusiveHolePunching,
       ),
-      rejects(
+      accepts(
         "autonatV2 alias and hole punching",
         Libp2pConfig(autonatV2: true, natHolePunching: true),
-        exclusiveHolePunching,
       ),
       accepts("auto port mapping", Libp2pConfig(natPortMappingAuto: true)),
       accepts("upnp port mapping", Libp2pConfig(natPortMappingUpnp: true)),

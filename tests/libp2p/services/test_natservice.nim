@@ -10,6 +10,7 @@ import ../../../libp2p/[builders, switch, multiaddress, multicodec, peerinfo, wi
 import ../../../libp2p/services/[natservice, hpservice, autorelayservice]
 import ../../../libp2p/services/nat/portmapper
 import ../../../libp2p/protocols/connectivity/dcutr/core
+import ../../../libp2p/protocols/connectivity/autonat/[client, service]
 import ../../../libp2p/protocols/connectivity/relay/[relay, client]
 import ../../../libp2p/muxers/[mplex/mplex, yamux/yamux]
 import ../../../libp2p/upgrademngrs/muxedupgrade
@@ -396,7 +397,7 @@ suite "NATService":
     let nat = findNatService(switch)
     check:
       nat.addReachabilityHandler(noopReachabilityHandler)
-      # HPService mounts DCUtR and drives AutoNAT v1, not v2.
+      # Standalone hole punching defaults to v1.
       dcutrMounted(switch)
       nat.autonatV2Service.isNone()
       nat.networkReachability == NetworkReachability.Unknown
@@ -406,13 +407,98 @@ suite "NATService":
     expectMsgContains LPError, "maxNumRelays must be >= 1":
       discard makeSwitch(cfg, @[TcpAutoAddress])
 
-  test "hole-punching paired with AutonatV2 reachability is rejected at build":
-    # The realistic path: two withNAT calls for the conflicting concerns.
-    expectMsgContains LPError, "holePunching and reachability are mutually exclusive":
-      discard standardBuilder(@[TcpAutoAddress])
-        .withNAT(holePunchingConfig())
-        .withNAT(autonatConfig(AutonatV2))
-        .build()
+  test "hole punching interval rejects explicit reachability in either builder order":
+    for version in [AutonatV1, AutonatV2]:
+      for hpFirst in [true, false]:
+        let
+          hp = holePunchingConfig(scheduleInterval = Opt.some(1.seconds))
+          reachability = autonatConfig(version)
+        expectMsgContains LPError, "holePunching scheduleInterval cannot be used":
+          discard standardBuilder(@[TcpAutoAddress])
+            .withNAT(if hpFirst: hp else: reachability)
+            .withNAT(if hpFirst: reachability else: hp)
+            .build()
+
+  asyncTest "hole punching follows v2 address verification in either builder order":
+    privateAccess(NATService)
+    privateAccess(HPService)
+    for hpFirst in [true, false]:
+      let
+        hp = holePunchingConfig()
+        v2 = autonatConfig(AutonatV2)
+        node = standardBuilder(@[TcpAutoAddress])
+          .withNAT(if hpFirst: hp else: v2)
+          .withNAT(if hpFirst: v2 else: hp)
+          .build()
+      await node.start()
+      defer:
+        await node.stop()
+      let
+        nat = findNatService(node)
+        relay = nat.holePunching.autoRelayService
+        address = node.peerAddrs[0]
+      check:
+        dcutrMounted(node)
+        nat.autonatV2Service.isSome()
+        nat.networkReachability == NetworkReachability.Unknown
+        not relay.isRunning()
+      for (state, expected, running) in [
+        (AddrState.Unreachable, NetworkReachability.NotReachable, true),
+        (AddrState.Unverified, NetworkReachability.Unknown, true),
+        (AddrState.Confirmed, NetworkReachability.Reachable, false),
+        (AddrState.Unreachable, NetworkReachability.NotReachable, true),
+      ]:
+        let
+          expectedReachability = expected
+          expectedRunning = running
+        check node.addressManager.update(address, state)
+        await node.refreshAddresses()
+        checkUntilTimeout:
+          nat.networkReachability == expectedReachability
+          relay.isRunning() == expectedRunning
+          node.transports.allIt(it.networkReachability == expectedReachability)
+
+  asyncTest "owned AutoNAT uses observers assigned after HP construction":
+    let
+      relayClient = RelayClient.new()
+      node = standardBuilder(@[TcpAutoAddress]).withCircuitRelay(relayClient).build()
+      probe = AutonatService.new(AutonatClient.new(), rng())
+      relay = AutoRelayService.new(1, relayClient, nil, rng())
+      hp = HPService.new(probe, relay)
+      original = probe.reachabilityObservers
+      shared = ReachabilityObservers.new()
+    probe.reachabilityObservers = shared
+    check hp.reachabilityObservers() == shared
+    await node.start()
+    defer:
+      await node.stop()
+    await hp.start(node)
+    await shared.notify(NetworkReachability.NotReachable, Opt.none(float))
+    check:
+      relay.isRunning()
+      shared.len == 1
+      original.len == 0
+
+    let replacement = ReachabilityObservers.new()
+    probe.reachabilityObservers = replacement
+    check hp.reachabilityObservers() == replacement
+    await hp.stop(node)
+    check:
+      shared.len == 0
+      replacement.len == 0
+      not relay.isRunning()
+
+  asyncTest "explicit v1 reachability composes with hole punching":
+    let node = standardBuilder(@[TcpAutoAddress])
+      .withNAT(autonatConfig(AutonatV1))
+      .withNAT(holePunchingConfig())
+      .build()
+    await node.start()
+    defer:
+      await node.stop()
+    check:
+      dcutrMounted(node)
+      findNatService(node).autonatV2Service.isNone()
 
   test "hole-punching with a relay server is rejected at build":
     expectMsgContains LPError, "holePunching needs a RelayClient":
@@ -485,7 +571,7 @@ suite "NATService":
     let nat = findNatService(switch)
     check:
       nat.relayClient == client
-      HPService(nat.reachability).autoRelayService.client == client
+      nat.holePunching.autoRelayService.client == client
 
   asyncTest "QUIC-only hole-punching nodes default to Mplex and Yamux for relay circuits":
     let reserved = newFuture[seq[MultiAddress]]()
