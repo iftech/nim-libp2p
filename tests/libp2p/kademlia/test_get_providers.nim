@@ -142,13 +142,20 @@ suite "KadDHT - Get Providers":
     # kads[1] is also a provider for the key
     kads[1].markProvided(key)
 
-    let providers = await kads[0].getProviders(key)
+    var received: seq[Provider]
+    let providers = await kads[0].getProviders(
+      key,
+      proc(newProviders: seq[Provider]) {.gcsafe, raises: [].} =
+        received.add(newProviders),
+    )
 
     # Both kads[0] (self) and kads[1] should be included
     check:
       providers.len() == 2
       providers.containsPeer(kads[0])
       providers.containsPeer(kads[1])
+      received.len() == providers.len()
+      received.toHashSet() == providers
 
   asyncTest "Get providers deduplicates provider entries from multiple nodes":
     # Topology: kads[0] <-> kads[1], kads[0] <-> kads[2], kads[3] provider
@@ -172,6 +179,42 @@ suite "KadDHT - Get Providers":
     check:
       providers.len() == 1
       providers.containsPeer(kads[3])
+
+  asyncTest "Get providers notifies each new provider once, in batches":
+    # Topology: kads[0] <-> kads[1], kads[0] <-> kads[2]
+    let kads = setupKadSwitches(6)
+    startAndDeferStop(kads)
+
+    await connect(kads[0], kads[1])
+    await connect(kads[0], kads[2])
+
+    let key = @[1.byte, 2, 3, 4, 5]
+    let shared = kads[3].toPeer()
+
+    # kads[1] and kads[2] both reply with kads[3], and each with one more provider
+    kads[1].seedProvider(key, shared)
+    kads[1].seedProvider(key, kads[4].toPeer())
+    kads[2].seedProvider(key, shared)
+    kads[2].seedProvider(key, kads[5].toPeer())
+
+    var received: seq[Provider]
+    var batchCount = 0
+    let providers = await kads[0].getProviders(
+      key,
+      proc(newProviders: seq[Provider]) {.gcsafe, raises: [].} =
+        batchCount.inc()
+        received.add(newProviders),
+    )
+
+    # Because kads[0] is connected to kads[1] and kads[2] we are
+    # sure that we will receive 2 batches.
+    # They reply with kads[3] + another provider, so each reply contains 2 providers.
+    # Because kads[3] is shared between kads[1] and kads[2], we should receive it once.
+    # So the total providers received should be 3.
+    check:
+      batchCount == 2
+      received.len() == 3
+      received.toHashSet() == providers
 
   asyncTest "Get providers filters out invalid provider IDs":
     let key = Key.fromBytes(@[1.byte, 2, 3, 4, 5])
