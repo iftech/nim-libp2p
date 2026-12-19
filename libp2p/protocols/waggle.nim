@@ -131,7 +131,7 @@ type
     links: seq[WaggleConnection]
     registeredMuxers: HashSet[Muxer]
     nextConnectionId: ConnectionId
-    topics: HashSet[TopicId]
+    topics: Table[TopicId, PiecesHandler] # nil selects managed reconciliation
     topicConfigs: Table[TopicId, TopicConfig]
     defaultTopicConfig: TopicConfig
     topicWhitelist: Opt[HashSet[TopicId]]
@@ -634,6 +634,7 @@ proc receiveTopic(
     p: Waggle, link: WaggleConnection, topicId: TopicId, onOpen: OpenHandler
 ): Future[Opt[ReceiverFailure]] {.async: (raises: [CancelledError]).} =
   var stream: Stream
+  let handler = p.topics.getOrDefault(topicId)
   var opening = true
   try:
     stream = await link.muxer.newStream()
@@ -642,7 +643,13 @@ proc receiveTopic(
     proc onPieces(
         peer: PeerId, topicId: TopicId, msg: ObjectPieces
     ) {.async: (raises: [CancelledError]).} =
-      p.processReceived(link, topicId, msg)
+      if p.stopping or link notin p.links or topicId notin p.topics or
+          p.topics.getOrDefault(topicId) != handler:
+        return
+      if handler != nil:
+        await handler(peer, topicId, msg)
+      else:
+        p.processReceived(link, topicId, msg)
 
     dec link.opening
     opening = false
@@ -724,7 +731,11 @@ proc beginReceiverOrNotify(p: Waggle, link: WaggleConnection, topicId: TopicId) 
   if admission.isErr:
     p.notify(WaggleEventKind.StreamFailed, link, topicId, reason = admission.error)
 
-proc subscribe*(p: Waggle, topicId: TopicId): Result[SubscriptionAttempt, string] =
+proc subscribe*(
+    p: Waggle, topicId: TopicId, handler: PiecesHandler = nil
+): Result[SubscriptionAttempt, string] =
+  ## A handler receives every frame in order per stream, bypassing reconciliation.
+  ## Unsubscribe before changing handlers or switching delivery modes.
   ## Register a topic and retry finished receivers on current connections.
   ## Validation errors leave registration unchanged. The topic remains registered
   ## when connections are blocked, and other or future connections are still attempted.
@@ -737,10 +748,12 @@ proc subscribe*(p: Waggle, topicId: TopicId): Result[SubscriptionAttempt, string
   if p.topicWhitelist.isSome and topicId notin p.topicWhitelist.get():
     return err("Topic is not allowed")
   let added = topicId notin p.topics
+  if not added and p.topics.getOrDefault(topicId) != handler:
+    return err("Waggle topic already subscribed with a different handler")
   if added and p.topics.len >= p.maxTopics:
     return err("Waggle topic subscription limit reached")
   ?p.state.reserveTopic(topicId)
-  p.topics.incl(topicId)
+  p.topics[topicId] = handler
   let links = p.links
   var attempt = SubscriptionAttempt(added: added)
   for link in links:
@@ -751,7 +764,7 @@ proc subscribe*(p: Waggle, topicId: TopicId): Result[SubscriptionAttempt, string
 proc unsubscribe*(p: Waggle, topicId: TopicId): Future[bool] {.async: (raises: []).} =
   if topicId notin p.topics:
     return false
-  p.topics.excl(topicId)
+  p.topics.del(topicId)
   p.state.removeTopic(topicId)
   p.topicConfigs.del(topicId)
   var readers: seq[Future[Opt[ReceiverFailure]]]
@@ -791,7 +804,7 @@ proc addConnection*(p: Waggle, muxer: Muxer): Result[bool, string] =
   let link = WaggleConnection(id: p.nextConnectionId, muxer: muxer)
   p.links.add(link)
   p.registeredMuxers.incl(muxer)
-  for topicId in toSeq(p.topics):
+  for topicId in toSeq(p.topics.keys):
     p.beginReceiverOrNotify(link, topicId)
   proc monitor() {.async: (raises: [CancelledError]).} =
     await muxer.connection.join()
@@ -842,6 +855,6 @@ method stop*(p: Waggle) {.async: (raises: []).} =
   let tasks = move p.tasks
   await tasks.cancelAndWait()
   p.state = WaggleState.new(p.maxCachedObjects, p.maxTopics, p.objectLifetime)
-  for topic in p.topics:
+  for topic in p.topics.keys:
     p.state.reserveTopic(topic).expect("registered topics fit within maxTopics")
   await procCall LPProtocol(p).stop()

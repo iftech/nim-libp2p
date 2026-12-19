@@ -16,7 +16,7 @@ import
     transports/tcptransport,
     upgrademngrs/upgrade,
   ]
-import ../../../tools/[unittest, crypto, multiaddress, bufferstream]
+import ../../../tools/[unittest, crypto, multiaddress, bufferstream, futures]
 
 const topic = @[byte 0, 255, 1]
 
@@ -627,6 +627,136 @@ suite "Waggle managed dissemination":
       ).get()
     checkUntilTimeout:
       a.events.countIt(it.kind == WaggleEventKind.Received) == 1
+
+  proc queueEvents(node: Node, kinds: set[WaggleEventKind]): AsyncQueue[WaggleEvent] =
+    let events = newAsyncQueue[WaggleEvent]()
+    node.onEvent = proc(event: WaggleEvent) {.gcsafe, raises: [].} =
+      if event.kind in kinds:
+        try:
+          events.addLastNoWait(event)
+        except AsyncQueueFullError:
+          raiseAssert "an unbounded queue is never full"
+
+    events
+
+  asyncTest "raw topic handlers receive every frame in order with per-stream backpressure":
+    let a = await newNode()
+    let b = await newNode()
+    let closed = a.queueEvents({WaggleEventKind.ReceiveStreamClosed})
+    let subscribed = b.queueEvents({WaggleEventKind.Subscribed})
+    let gate = newAsyncEvent()
+    let messages = newAsyncQueue[ObjectPieces]()
+    proc raw(
+        peer: PeerId, id: TopicId, msg: ObjectPieces
+    ) {.async: (raises: [CancelledError]).} =
+      doAssert peer == b.peer and id == topic
+      await messages.addLast(msg)
+      await gate.wait()
+
+    check a.protocol.subscribe(topic, raw).get().added
+    check not a.protocol.subscribe(topic, raw).get().added
+    check a.protocol.subscribe(topic).isErr
+    discard await connect(a, b)
+    discard await subscribed.popFirst()
+    check b.protocol.subscribers(topic) == @[a.peer]
+    let msg = ObjectPieces(objectId: @[byte 1])
+    for i in 0 ..< 2:
+      check (await b.protocol.send(a.peer, topic, msg)).get()
+    check (await messages.popFirst()) == msg
+    check messages.empty()
+    check a.events.mapIt(it.kind) == @[WaggleEventKind.ReceiveStreamOpened]
+    gate.fire()
+    check (await messages.popFirst()) == msg
+    check await a.protocol.unsubscribe(topic)
+    discard await closed.popFirst()
+    check messages.empty()
+    check a.events.mapIt(it.kind) ==
+      @[WaggleEventKind.ReceiveStreamOpened, WaggleEventKind.ReceiveStreamClosed]
+    check a.events[0].connectionId == a.events[1].connectionId
+    check a.protocol.subscribe(topic).get().added
+
+  asyncTest "a blocked raw stream isolates other topics and peers and cancels on unsubscribe":
+    let a = await newNode()
+    let b = await newNode()
+    let c = await newNode()
+    let bSubscribed = b.queueEvents({WaggleEventKind.Subscribed})
+    let cSubscribed = c.queueEvents({WaggleEventKind.Subscribed})
+    let other = @[byte 2]
+    let blocked = newAsyncEvent()
+    let delivered = newAsyncQueue[(PeerId, TopicId)]()
+    var cancelled = false
+    proc raw(
+        peer: PeerId, id: TopicId, msg: ObjectPieces
+    ) {.async: (raises: [CancelledError]).} =
+      if peer == b.peer and id == topic:
+        blocked.fire()
+        try:
+          await waitForCancellation()
+        finally:
+          cancelled = true
+      else:
+        await delivered.addLast((peer, id))
+
+    for id in [topic, other]:
+      check a.protocol.subscribe(id, raw).get().added
+    discard await connect(a, b)
+    discard await connect(a, c)
+    for i in 0 ..< 2:
+      discard await bSubscribed.popFirst()
+    while (await cSubscribed.popFirst()).topicId != topic:
+      discard
+    check:
+      b.protocol.subscribers(topic) == @[a.peer]
+      b.protocol.subscribers(other) == @[a.peer]
+      c.protocol.subscribers(topic) == @[a.peer]
+    let msg = ObjectPieces(objectId: @[byte 42])
+    check (await b.protocol.send(a.peer, topic, msg)).get()
+    await blocked.wait()
+    check (await b.protocol.send(a.peer, other, msg)).get()
+    check (await c.protocol.send(a.peer, topic, msg)).get()
+    let first = await delivered.popFirst()
+    let second = await delivered.popFirst()
+    let deliveries = [first, second]
+    check:
+      (b.peer, other) in deliveries
+      (c.peer, topic) in deliveries
+      not cancelled
+    check await a.protocol.unsubscribe(topic)
+    check cancelled
+    check (await b.protocol.send(a.peer, other, msg)).get()
+    check (await delivered.popFirst()) == (b.peer, other)
+    check delivered.empty()
+
+  asyncTest "raw handlers survive reconnect and restart":
+    let a = await newNode(managed = true)
+    let b = await newNode(managed = true)
+    let subscriptions =
+      b.queueEvents({WaggleEventKind.Subscribed, WaggleEventKind.Unsubscribed})
+    let ids = newAsyncQueue[ObjectId]()
+    proc raw(
+        peer: PeerId, id: TopicId, msg: ObjectPieces
+    ) {.async: (raises: [CancelledError]).} =
+      await ids.addLast(msg.objectId)
+
+    check a.protocol.subscribe(topic, raw).get().added
+    let (am, _) = await connect(a, b)
+    for i in 1 .. 3:
+      check (await subscriptions.popFirst()).kind == WaggleEventKind.Subscribed
+      check b.protocol.subscribers(topic) == @[a.peer]
+      let msg = ObjectPieces(objectId: @[byte i])
+      check (await b.protocol.send(a.peer, topic, msg)).get()
+      check (await ids.popFirst()) == msg.objectId
+      if i == 1:
+        await am.close()
+        check (await subscriptions.popFirst()).kind == WaggleEventKind.Unsubscribed
+        check b.protocol.subscribers(topic).len == 0
+        discard await connect(a, b)
+      elif i == 2:
+        await a.protocol.stop()
+        check (await subscriptions.popFirst()).kind == WaggleEventKind.Unsubscribed
+        check b.protocol.subscribers(topic).len == 0
+        await a.protocol.start()
+    check ids.empty()
 
   asyncTest "explicit subscribe reopens a receiver after remote stop":
     let a = await newNode(managed = true)
