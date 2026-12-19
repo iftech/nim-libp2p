@@ -38,13 +38,13 @@ impl Metadata for TestMetadata {
     }
 }
 
-struct TestShard {
+struct Message {
     id: Vec<u8>,
     metadata: Vec<u8>,
     pieces: Option<Vec<u8>>,
 }
 
-impl Shard for TestShard {
+impl Shard for Message {
     fn object_id(&self) -> Vec<u8> {
         self.id.clone()
     }
@@ -66,8 +66,8 @@ impl Shard for TestShard {
     }
 }
 
-fn fixture(index: u8, case: u8) -> TestShard {
-    TestShard {
+fn fixture(index: u8, case: u8) -> Message {
+    Message {
         id: vec![RUST, index, case],
         metadata: if case == 2 { vec![] } else { vec![0, 255, 1] },
         pieces: match case {
@@ -79,7 +79,7 @@ fn fixture(index: u8, case: u8) -> TestShard {
     }
 }
 
-async fn listen(address_file: &str, topics: &[u8]) -> anyhow::Result<libp2p::Swarm<Behaviour>> {
+async fn listen(address_file: &str, topics: &[u8]) -> anyhow::Result<Peer> {
     let mut swarm = libp2p::SwarmBuilder::with_new_identity()
         .with_tokio()
         .with_tcp(
@@ -107,7 +107,7 @@ async fn listen(address_file: &str, topics: &[u8]) -> anyhow::Result<libp2p::Swa
                     format!("{address}/p2p/{}", swarm.local_peer_id()),
                 )?;
                 fs::rename(&temporary, address_file)?;
-                return Ok(swarm);
+                return Ok(Peer { swarm });
             }
             SwarmEvent::ListenerError { error, .. } => bail!("listener error: {error}"),
             SwarmEvent::ListenerClosed {
@@ -120,22 +120,85 @@ async fn listen(address_file: &str, topics: &[u8]) -> anyhow::Result<libp2p::Swa
     }
 }
 
-async fn next_event(swarm: &mut libp2p::Swarm<Behaviour>) -> anyhow::Result<SwarmEvent<Event>> {
-    match swarm.select_next_some().await {
-        SwarmEvent::Behaviour(Event::InvalidData { reason, .. }) => bail!("invalid data: {reason}"),
-        SwarmEvent::Behaviour(Event::FullQueue(peer)) => bail!("send queue full for {peer}"),
-        event => Ok(event),
+struct Peer {
+    swarm: libp2p::Swarm<Behaviour>,
+}
+
+#[derive(Debug)]
+enum Update {
+    Subscribed {
+        peer_id: PeerId,
+        topic_id: Vec<u8>,
+    },
+    Unsubscribed {
+        peer_id: PeerId,
+        topic_id: Vec<u8>,
+    },
+    Received {
+        peer_id: PeerId,
+        topic_id: Vec<u8>,
+        received: waggle::handler::Received,
+    },
+    Disconnected {
+        peer_id: PeerId,
+        cause: String,
+    },
+}
+
+impl Peer {
+    fn broadcast(&mut self, topic_id: Vec<u8>, msg: impl Shard + 'static) -> anyhow::Result<()> {
+        self.swarm.behaviour_mut().publish(topic_id, msg)?;
+        Ok(())
+    }
+    fn reconcile(&mut self, have: u8) -> anyhow::Result<()> {
+        self.broadcast(topic(1), BitShard { id: vec![1], have })
+    }
+    async fn next(&mut self) -> anyhow::Result<Update> {
+        loop {
+            match self.swarm.select_next_some().await {
+                SwarmEvent::Behaviour(Event::InvalidData { reason, .. }) => {
+                    bail!("invalid data: {reason}")
+                }
+                SwarmEvent::Behaviour(Event::FullQueue(peer)) => {
+                    bail!("send queue full for {peer}")
+                }
+                SwarmEvent::Behaviour(Event::Subscribed { peer_id, topic_id }) => {
+                    return Ok(Update::Subscribed { peer_id, topic_id });
+                }
+                SwarmEvent::Behaviour(Event::Unsubscribed { peer_id, topic_id }) => {
+                    return Ok(Update::Unsubscribed { peer_id, topic_id });
+                }
+                SwarmEvent::Behaviour(Event::Received {
+                    peer_id,
+                    topic_id,
+                    received,
+                }) => {
+                    return Ok(Update::Received {
+                        peer_id,
+                        topic_id,
+                        received,
+                    });
+                }
+                SwarmEvent::ConnectionClosed { peer_id, cause, .. } => {
+                    return Ok(Update::Disconnected {
+                        peer_id,
+                        cause: format!("{cause:?}"),
+                    });
+                }
+                event => eprintln!("skipped swarm event: {event:?}"),
+            }
+        }
     }
 }
 
 async fn run(address_file: &str) -> anyhow::Result<()> {
-    let mut swarm = listen(address_file, &[0, 1]).await?;
+    let mut peer = listen(address_file, &[0, 1]).await?;
     let mut subscriptions = HashSet::new();
     let mut received = HashSet::new();
     let mut remote = None;
     loop {
-        match next_event(&mut swarm).await? {
-            SwarmEvent::Behaviour(Event::Subscribed { peer_id, topic_id }) => {
+        match peer.next().await? {
+            Update::Subscribed { peer_id, topic_id } => {
                 ensure!(
                     remote.is_none_or(|peer| peer == peer_id),
                     "unexpected subscriber"
@@ -148,16 +211,14 @@ async fn run(address_file: &str) -> anyhow::Result<()> {
                 );
                 ensure!(subscriptions.insert(index), "duplicate subscription");
                 for case in 0..3 {
-                    swarm
-                        .behaviour_mut()
-                        .publish(topic_id.clone(), fixture(index, case))?;
+                    peer.broadcast(topic_id.clone(), fixture(index, case))?;
                 }
             }
-            SwarmEvent::Behaviour(Event::Received {
+            Update::Received {
                 peer_id,
                 topic_id,
                 received: msg,
-            }) => {
+            } => {
                 ensure!(Some(peer_id) == remote, "unexpected sender");
                 if msg.object_id == [NIM, 255] {
                     ensure!(received.len() == 6, "ack before all Nim messages");
@@ -193,9 +254,9 @@ async fn run(address_file: &str) -> anyhow::Result<()> {
                 );
                 ensure!(received.insert((index, case)), "duplicate Nim message");
                 if received.len() == 6 {
-                    swarm.behaviour_mut().publish(
+                    peer.broadcast(
                         topic(0),
-                        TestShard {
+                        Message {
                             id: vec![RUST, 255],
                             metadata: vec![],
                             pieces: Some(vec![1]),
@@ -203,8 +264,8 @@ async fn run(address_file: &str) -> anyhow::Result<()> {
                     )?;
                 }
             }
-            SwarmEvent::ConnectionClosed { cause, .. } => {
-                bail!("connection closed before final ack: {cause:?}")
+            Update::Disconnected { cause, .. } => {
+                bail!("connection closed before final ack: {cause}")
             }
             event => eprintln!("unhandled wire event: {event:?}"),
         }
@@ -266,27 +327,25 @@ impl Shard for BitShard {
 }
 
 async fn reconcile(address_file: &str) -> anyhow::Result<()> {
-    let mut swarm = listen(address_file, &[1]).await?;
+    let mut peer = listen(address_file, &[1]).await?;
     let mut have = 2;
     let mut deliveries = 0;
     let mut remote = None;
     loop {
-        match next_event(&mut swarm).await? {
-            SwarmEvent::Behaviour(Event::Subscribed { peer_id, topic_id }) => {
+        match peer.next().await? {
+            Update::Subscribed { peer_id, topic_id } => {
                 ensure!(
                     remote.is_none() && topic_id == topic(1),
                     "unexpected subscription"
                 );
                 remote = Some(peer_id);
-                swarm
-                    .behaviour_mut()
-                    .publish(topic(1), BitShard { id: vec![1], have })?;
+                peer.reconcile(have)?;
             }
-            SwarmEvent::Behaviour(Event::Received {
+            Update::Received {
                 peer_id,
                 topic_id,
                 received: msg,
-            }) => {
+            } => {
                 ensure!(
                     remote == Some(peer_id) && topic_id == topic(1),
                     "unexpected sender or topic"
@@ -308,10 +367,8 @@ async fn reconcile(address_file: &str) -> anyhow::Result<()> {
                     deliveries += 1;
                     ensure!(deliveries == 1, "duplicate application delivery");
                     have |= body[0];
-                    swarm
-                        .behaviour_mut()
-                        .publish(topic(1), BitShard { id: vec![1], have })?;
-                    swarm.behaviour_mut().publish(
+                    peer.reconcile(have)?;
+                    peer.broadcast(
                         topic(1),
                         BitShard {
                             id: vec![RUST, 255],
@@ -320,14 +377,14 @@ async fn reconcile(address_file: &str) -> anyhow::Result<()> {
                     )?;
                 }
             }
-            SwarmEvent::ConnectionClosed { cause, .. } => bail!("early close: {cause:?}"),
+            Update::Disconnected { cause, .. } => bail!("early close: {cause}"),
             event => eprintln!("unhandled reconcile event: {event:?}"),
         }
     }
 }
 
 async fn topology(address_file: &str) -> anyhow::Result<()> {
-    let mut swarm = listen(address_file, &[0, 1]).await?;
+    let mut peer = listen(address_file, &[0, 1]).await?;
     let mut have = 2;
     let mut data_subscribers = HashSet::new();
     let mut control_subscribers = HashSet::new();
@@ -336,8 +393,8 @@ async fn topology(address_file: &str) -> anyhow::Result<()> {
     let mut acknowledgements = HashSet::new();
 
     loop {
-        match next_event(&mut swarm).await? {
-            SwarmEvent::Behaviour(Event::Subscribed { peer_id, topic_id }) => {
+        match peer.next().await? {
+            Update::Subscribed { peer_id, topic_id } => {
                 ensure!(topic_id == topic(0) || topic_id == topic(1), "wrong topic");
                 if topic_id == topic(0) {
                     control_subscribers.insert(peer_id);
@@ -348,12 +405,10 @@ async fn topology(address_file: &str) -> anyhow::Result<()> {
 
                 if !started && data_subscribers.len() == 2 && control_subscribers.len() == 2 {
                     started = true;
-                    swarm
-                        .behaviour_mut()
-                        .publish(topic(1), BitShard { id: vec![1], have })?;
-                    swarm.behaviour_mut().publish(
+                    peer.reconcile(have)?;
+                    peer.broadcast(
                         topic(0),
-                        TestShard {
+                        Message {
                             id: vec![RUST, 1],
                             metadata: vec![],
                             pieces: Some(vec![1]),
@@ -361,16 +416,16 @@ async fn topology(address_file: &str) -> anyhow::Result<()> {
                     )?;
                 }
             }
-            SwarmEvent::Behaviour(Event::Unsubscribed { peer_id, topic_id }) => {
+            Update::Unsubscribed { peer_id, topic_id } => {
                 if topic_id == topic(1) {
                     data_subscribers.remove(&peer_id);
                 }
             }
-            SwarmEvent::Behaviour(Event::Received {
+            Update::Received {
                 peer_id,
                 topic_id,
                 received: msg,
-            }) => {
+            } => {
                 if topic_id == topic(0) {
                     ensure!(
                         have == 7 && msg.pieces == Some(vec![7]),
@@ -385,9 +440,9 @@ async fn topology(address_file: &str) -> anyhow::Result<()> {
                     if msg.object_id.len() == 2 {
                         ensure!(ready.insert(peer_id), "duplicate ready");
                         if ready.len() == 2 {
-                            swarm.behaviour_mut().publish(
+                            peer.broadcast(
                                 topic(0),
-                                TestShard {
+                                Message {
                                     id: vec![RUST, 255],
                                     metadata: vec![],
                                     pieces: Some(vec![7]),
@@ -418,14 +473,11 @@ async fn topology(address_file: &str) -> anyhow::Result<()> {
                             "duplicate or invalid pieces"
                         );
                         have |= body[0];
-                        swarm
-                            .behaviour_mut()
-                            .publish(topic(1), BitShard { id: vec![1], have })?;
+                        peer.reconcile(have)?;
                     }
                 }
             }
-            SwarmEvent::ConnectionClosed { .. } => bail!("unexpected disconnect"),
-            event => eprintln!("unhandled topology event: {event:?}"),
+            Update::Disconnected { .. } => bail!("unexpected disconnect"),
         }
     }
 }
@@ -439,7 +491,7 @@ async fn lifecycle(address_file: &str) -> anyhow::Result<()> {
         Reconnected,
     }
 
-    let mut swarm = listen(address_file, &[0, 1]).await?;
+    let mut peer = listen(address_file, &[0, 1]).await?;
     let mut data_subscribers = HashSet::new();
     let mut phase = Phase::AwaitingSubscription;
     let mut unsubscribed = false;
@@ -447,8 +499,8 @@ async fn lifecycle(address_file: &str) -> anyhow::Result<()> {
     let mut identity = None;
 
     loop {
-        match next_event(&mut swarm).await? {
-            SwarmEvent::Behaviour(Event::Subscribed { peer_id, topic_id }) => {
+        match peer.next().await? {
+            Update::Subscribed { peer_id, topic_id } => {
                 ensure!(topic_id == topic(0) || topic_id == topic(1), "wrong topic");
                 if topic_id == topic(1) {
                     ensure!(data_subscribers.insert(peer_id), "duplicate subscription");
@@ -469,9 +521,9 @@ async fn lifecycle(address_file: &str) -> anyhow::Result<()> {
                         }
                         Phase::Reconnected => bail!("too many subscriptions"),
                     };
-                    swarm.behaviour_mut().publish(
+                    peer.broadcast(
                         topic(1),
-                        TestShard {
+                        Message {
                             id: vec![1],
                             metadata: vec![phase as u8],
                             pieces: Some(vec![phase as u8]),
@@ -479,16 +531,16 @@ async fn lifecycle(address_file: &str) -> anyhow::Result<()> {
                     )?;
                 }
             }
-            SwarmEvent::Behaviour(Event::Unsubscribed { peer_id, topic_id }) => {
+            Update::Unsubscribed { peer_id, topic_id } => {
                 if topic_id == topic(1) {
                     ensure!(Some(peer_id) == identity, "unexpected unsubscribe sender");
                     data_subscribers.remove(&peer_id);
                     if phase == Phase::Initial {
                         ensure!(!unsubscribed, "duplicate unsubscribe");
                         unsubscribed = true;
-                        swarm.behaviour_mut().publish(
+                        peer.broadcast(
                             topic(0),
-                            TestShard {
+                            Message {
                                 id: vec![RUST, 0],
                                 metadata: vec![],
                                 pieces: Some(vec![1]),
@@ -497,11 +549,11 @@ async fn lifecycle(address_file: &str) -> anyhow::Result<()> {
                     }
                 }
             }
-            SwarmEvent::Behaviour(Event::Received {
+            Update::Received {
                 peer_id,
                 topic_id,
                 received: msg,
-            }) => {
+            } => {
                 ensure!(Some(peer_id) == identity, "unexpected sender");
                 ensure!(topic_id == topic(0), "unexpected data");
                 if msg.object_id == [NIM, 0] {
@@ -511,9 +563,9 @@ async fn lifecycle(address_file: &str) -> anyhow::Result<()> {
                     );
                     // Probe only while the subscription closure is still unobserved.
                     if !unsubscribed {
-                        swarm.behaviour_mut().publish(
+                        peer.broadcast(
                             topic(1),
-                            TestShard {
+                            Message {
                                 id: vec![RUST, 0],
                                 metadata: vec![],
                                 pieces: Some(vec![]),
@@ -535,21 +587,20 @@ async fn lifecycle(address_file: &str) -> anyhow::Result<()> {
                 );
                 return Ok(());
             }
-            SwarmEvent::ConnectionClosed { peer_id, cause, .. } => {
+            Update::Disconnected { peer_id, cause, .. } => {
                 ensure!(
                     phase == Phase::Resubscribed && Some(peer_id) == identity && !closed,
-                    "unexpected disconnect: peer={peer_id}, identity={identity:?}, phase={phase:?}, closed={closed}, unsubscribed={unsubscribed}, cause={cause:?}"
+                    "unexpected disconnect: peer={peer_id}, identity={identity:?}, phase={phase:?}, closed={closed}, unsubscribed={unsubscribed}, cause={cause}"
                 );
                 closed = true;
                 data_subscribers.remove(&peer_id);
             }
-            _ => {}
         }
     }
 }
 
 async fn pressure(address_file: &str) -> anyhow::Result<()> {
-    let mut swarm = listen(address_file, &[0, 1]).await?;
+    let mut peer = listen(address_file, &[0, 1]).await?;
     let mut data_subscribers = HashSet::new();
     let mut control_subscribers = HashSet::new();
     let mut started = false;
@@ -557,8 +608,8 @@ async fn pressure(address_file: &str) -> anyhow::Result<()> {
     let mut remote = None;
 
     loop {
-        match next_event(&mut swarm).await? {
-            SwarmEvent::Behaviour(Event::Subscribed { peer_id, topic_id }) => {
+        match peer.next().await? {
+            Update::Subscribed { peer_id, topic_id } => {
                 ensure!(
                     remote.is_none_or(|peer| peer == peer_id),
                     "unexpected subscriber"
@@ -573,9 +624,9 @@ async fn pressure(address_file: &str) -> anyhow::Result<()> {
 
                 if !started && data_subscribers.len() == 1 && control_subscribers.len() == 1 {
                     started = true;
-                    swarm.behaviour_mut().publish(
+                    peer.broadcast(
                         topic(0),
-                        TestShard {
+                        Message {
                             id: vec![RUST, 0],
                             metadata: vec![],
                             pieces: Some(vec![0]),
@@ -583,16 +634,16 @@ async fn pressure(address_file: &str) -> anyhow::Result<()> {
                     )?;
                 }
             }
-            SwarmEvent::Behaviour(Event::Unsubscribed { peer_id, topic_id }) => {
+            Update::Unsubscribed { peer_id, topic_id } => {
                 if topic_id == topic(1) {
                     data_subscribers.remove(&peer_id);
                 }
             }
-            SwarmEvent::Behaviour(Event::Received {
+            Update::Received {
                 peer_id,
                 topic_id,
                 received: msg,
-            }) => {
+            } => {
                 ensure!(Some(peer_id) == remote, "unexpected sender");
                 if topic_id == topic(0) {
                     ensure!(
@@ -615,17 +666,16 @@ async fn pressure(address_file: &str) -> anyhow::Result<()> {
                     "invalid pressure payload or duplicate"
                 );
                 phase += 1;
-                swarm.behaviour_mut().publish(
+                peer.broadcast(
                     topic(0),
-                    TestShard {
+                    Message {
                         id: vec![RUST, phase],
                         metadata: vec![],
                         pieces: Some(vec![phase]),
                     },
                 )?;
             }
-            SwarmEvent::ConnectionClosed { .. } => bail!("unexpected disconnect"),
-            _ => {}
+            Update::Disconnected { .. } => bail!("unexpected disconnect"),
         }
     }
 }
