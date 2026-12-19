@@ -117,14 +117,14 @@ suite "Waggle managed dissemination":
       if node.onEvent != nil:
         node.onEvent(event)
       if node.integrate and event.kind == WaggleEventKind.Received and
-          event.message.pieces.isSome:
+          event.message.objectId.isSome and event.message.pieces.isSome:
         let pieces = event.message.pieces.get()
         doAssert pieces.len == 1 and pieces[0] <= 7
         let have = node.have or pieces[0]
         if have != node.have:
           node.have = have
           discard node.protocol.publish(
-            event.topicId, BitShard(id: event.message.objectId, have: have)
+            event.topicId, BitShard(id: event.message.objectId.get(), have: have)
           )
 
     if managed:
@@ -312,14 +312,14 @@ suite "Waggle managed dissemination":
     require rejected.len == 1
     check rejected[0].peerId == b.peer
     check rejected[0].topicId == topic
-    check rejected[0].message.objectId == shard.id
+    check rejected[0].message.objectId.get() == shard.id
     check rejected[0].reason == "Outgoing message exceeds maximum length"
     check a.events.allIt(it.kind != WaggleEventKind.InvalidData)
     check a.protocol.publish(topic, BitShard(id: @[byte 1], have: 1)).get() == 1
     checkUntilTimeout:
       b.events.anyIt(it.kind == WaggleEventKind.Received)
     check b.events.allIt(
-      it.kind != WaggleEventKind.Received or it.message.objectId != shard.id
+      it.kind != WaggleEventKind.Received or it.message.objectId.get() != shard.id
     )
 
   asyncTest "stopping in a failure callback skips remaining peer preparations":
@@ -373,7 +373,7 @@ suite "Waggle managed dissemination":
     check a.protocol.publish(topic, BitShard(id: @[byte 2], have: 1)).get() == 1
     checkUntilTimeout:
       b.events.anyIt(
-        it.kind == WaggleEventKind.Received and it.message.objectId == @[byte 2] and
+        it.kind == WaggleEventKind.Received and it.message.objectId.get() == @[byte 2] and
           it.message.pieces == Opt.some(@[byte 1]) and
           it.message.piecesMetadata == Opt.some(@[byte 1])
       )
@@ -526,7 +526,9 @@ suite "Waggle managed dissemination":
       await b.protocol.send(
         a.peer,
         topic,
-        ObjectPieces(objectId: @[byte 1], piecesMetadata: Opt.some(@[byte 255])),
+        ObjectPieces(
+          objectId: Opt.some(@[byte 1]), piecesMetadata: Opt.some(@[byte 255])
+        ),
       )
     ).get()
     checkUntilTimeout:
@@ -549,6 +551,32 @@ suite "Waggle managed dissemination":
     await stream.reset(WaggleUnsubscribe)
     let ended = await publisher.firstEvent(WaggleEventKind.Unsubscribed)
     check ended.closeReason == WaggleCloseReason.Unsubscribed
+
+  asyncTest "managed messages without object IDs reach the application without caching":
+    let a = await newNode()
+    let b = await newNode(integrate = true)
+    let (aPeer, bPeer) = (a.peer, b.peer)
+    let subscribed = newAsyncEvent()
+    a.onEvent = proc(event: WaggleEvent) {.gcsafe, raises: [].} =
+      if event.kind == WaggleEventKind.Subscribed and event.peerId == bPeer and
+          event.topicId == topic:
+        subscribed.fire()
+
+    require b.protocol.subscribe(topic).get().added
+    discard await connect(a, b)
+    await subscribed.wait()
+    for frame in [ObjectPieces(), ObjectPieces(pieces: Opt.some(@[byte 1]))]:
+      let msg = frame
+      let received = newAsyncEvent()
+      b.onEvent = proc(event: WaggleEvent) {.gcsafe, raises: [].} =
+        if event.kind == WaggleEventKind.Received and event.peerId == aPeer and
+            event.topicId == topic and event.message == msg:
+          received.fire()
+
+      require (await a.protocol.send(b.peer, topic, msg)).get()
+      await received.wait()
+    check b.have == 0
+    check not b.protocol.removeObject(topic, @[])
 
   asyncTest "topic whitelist and configuration limits apply locally and remotely":
     let a = await newNode()
@@ -622,7 +650,9 @@ suite "Waggle managed dissemination":
     for peer in b.protocol.subscribers(topic):
       check (
         await b.protocol.send(
-          peer, topic, ObjectPieces(objectId: @[byte 1], pieces: Opt.some(@[byte 1]))
+          peer,
+          topic,
+          ObjectPieces(objectId: Opt.some(@[byte 1]), pieces: Opt.some(@[byte 1])),
         )
       ).get()
     checkUntilTimeout:
@@ -659,7 +689,7 @@ suite "Waggle managed dissemination":
     discard await connect(a, b)
     discard await subscribed.popFirst()
     check b.protocol.subscribers(topic) == @[a.peer]
-    let msg = ObjectPieces(objectId: @[byte 1])
+    let msg = ObjectPieces(objectId: Opt.some(@[byte 1]))
     for i in 0 ..< 2:
       check (await b.protocol.send(a.peer, topic, msg)).get()
     check (await messages.popFirst()) == msg
@@ -709,7 +739,7 @@ suite "Waggle managed dissemination":
       b.protocol.subscribers(topic) == @[a.peer]
       b.protocol.subscribers(other) == @[a.peer]
       c.protocol.subscribers(topic) == @[a.peer]
-    let msg = ObjectPieces(objectId: @[byte 42])
+    let msg = ObjectPieces(objectId: Opt.some(@[byte 42]))
     check (await b.protocol.send(a.peer, topic, msg)).get()
     await blocked.wait()
     check (await b.protocol.send(a.peer, other, msg)).get()
@@ -736,16 +766,16 @@ suite "Waggle managed dissemination":
     proc raw(
         peer: PeerId, id: TopicId, msg: ObjectPieces
     ) {.async: (raises: [CancelledError]).} =
-      await ids.addLast(msg.objectId)
+      await ids.addLast(msg.objectId.get())
 
     check a.protocol.subscribe(topic, raw).get().added
     let (am, _) = await connect(a, b)
     for i in 1 .. 3:
       check (await subscriptions.popFirst()).kind == WaggleEventKind.Subscribed
       check b.protocol.subscribers(topic) == @[a.peer]
-      let msg = ObjectPieces(objectId: @[byte i])
+      let msg = ObjectPieces(objectId: Opt.some(@[byte i]))
       check (await b.protocol.send(a.peer, topic, msg)).get()
-      check (await ids.popFirst()) == msg.objectId
+      check (await ids.popFirst()) == msg.objectId.get()
       if i == 1:
         await am.close()
         check (await subscriptions.popFirst()).kind == WaggleEventKind.Unsubscribed

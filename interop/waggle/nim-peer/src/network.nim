@@ -15,6 +15,7 @@ proc networkInterop*(address, mode: string, initial: byte = 1) {.async.} =
   var have = initial
   var phase = 0.byte
   var unsubscribed = false
+  let rustUnsubscribed = Future[void].Raising([CancelledError]).init()
   let confirmed = Future[void].Raising([CancelledError]).init()
   let readinessReceived = Future[void].Raising([CancelledError]).init()
   let reconstructed = Future[void].Raising([CancelledError]).init()
@@ -30,6 +31,12 @@ proc networkInterop*(address, mode: string, initial: byte = 1) {.async.} =
       return
 
     doAssert event.kind notin {WaggleEventKind.InvalidData, WaggleEventKind.FullQueue}
+    if mode == LifecycleScenario and event.kind == WaggleEventKind.Unsubscribed and
+        event.topicId == dataTopic and phase == 1 and not rustUnsubscribed.finished:
+      doAssert event.peerId == peer
+      doAssert event.closeReason == WaggleCloseReason.Unsubscribed
+      doAssert event.resetCode == Opt.some(WaggleUnsubscribe)
+      rustUnsubscribed.complete()
     if event.kind == WaggleEventKind.Subscribed and event.peerId == peer:
       if event.topicId == dataTopic and not dataSubscribed.finished:
         dataSubscribed.complete()
@@ -41,8 +48,9 @@ proc networkInterop*(address, mode: string, initial: byte = 1) {.async.} =
     let msg = event.message
     if event.topicId == controlTopic:
       if mode == PressureScenario:
-        doAssert msg.objectId.len == 2 and msg.objectId[0] == RustObjectPrefix
-        let ack = msg.objectId[1]
+        doAssert msg.objectId.get().len == 2 and
+          msg.objectId.get()[0] == RustObjectPrefix
+        let ack = msg.objectId.get()[1]
         doAssert msg.pieces == Opt.some(@[ack])
 
         if ack == 0:
@@ -54,21 +62,22 @@ proc networkInterop*(address, mode: string, initial: byte = 1) {.async.} =
           phase = ack
         return
 
-      if msg.objectId == @[RustObjectPrefix, 1]:
+      if msg.objectId.get() == @[RustObjectPrefix, 1]:
         doAssert mode == TopologyScenario and msg.pieces == Opt.some(@[byte 1])
         readinessReceived.complete()
-      elif msg.objectId == @[RustObjectPrefix, 0]:
+      elif msg.objectId.get() == @[RustObjectPrefix, 0]:
         doAssert mode == LifecycleScenario and phase == 1
         doAssert msg.pieces == Opt.some(@[byte 1])
         unsubscribed = true
       else:
-        doAssert mode == TopologyScenario and msg.objectId == @[RustObjectPrefix, 255]
+        doAssert mode == TopologyScenario and
+          msg.objectId.get() == @[RustObjectPrefix, 255]
         doAssert have == 7 and msg.pieces == Opt.some(@[byte 7])
         doAssert not confirmed.finished
         confirmed.complete()
       return
 
-    doAssert event.topicId == dataTopic and msg.objectId == @[byte 1]
+    doAssert event.topicId == dataTopic and msg.objectId.get() == @[byte 1]
     if msg.pieces.isNone:
       return
 
@@ -134,7 +143,9 @@ proc networkInterop*(address, mode: string, initial: byte = 1) {.async.} =
           await waggle.send(
             peer,
             controlTopic,
-            ObjectPieces(objectId: @[NimObjectPrefix, 255], pieces: Opt.some(@[byte 2])),
+            ObjectPieces(
+              objectId: Opt.some(@[NimObjectPrefix, 255]), pieces: Opt.some(@[byte 2])
+            ),
           )
         ).get()
 
@@ -154,7 +165,8 @@ proc networkInterop*(address, mode: string, initial: byte = 1) {.async.} =
             peer,
             controlTopic,
             ObjectPieces(
-              objectId: @[NimObjectPrefix, initial], pieces: Opt.some(@[byte 7])
+              objectId: Opt.some(@[NimObjectPrefix, initial]),
+              pieces: Opt.some(@[byte 7]),
             ),
           )
         ).get()
@@ -167,7 +179,8 @@ proc networkInterop*(address, mode: string, initial: byte = 1) {.async.} =
             peer,
             controlTopic,
             ObjectPieces(
-              objectId: @[NimObjectPrefix, initial, 255], pieces: Opt.some(@[byte 7])
+              objectId: Opt.some(@[NimObjectPrefix, initial, 255]),
+              pieces: Opt.some(@[byte 7]),
             ),
           )
         ).get()
@@ -178,16 +191,26 @@ proc networkInterop*(address, mode: string, initial: byte = 1) {.async.} =
         while phase != 1:
           await sleepAsync(10.milliseconds)
 
-        doAssert await waggle.unsubscribe(dataTopic)
+        # Coordinate on the control stream so an idle data stream must close by itself.
+        for step in [0.byte, 1.byte]:
+          doAssert (
+            await waggle.send(
+              peer,
+              controlTopic,
+              ObjectPieces(
+                objectId: Opt.some(@[NimObjectPrefix, step]),
+                pieces: Opt.some(@[byte 1]),
+              ),
+            )
+          ).get()
+          if step == 0:
+            doAssert await rustUnsubscribed.withTimeout(EventTimeout),
+              "Timed out waiting for Rust to unsubscribe"
+            dataSubscribed = Future[void].Raising([CancelledError]).init()
 
-        # The pinned Rust writer observes an idle close only when it writes again.
-        doAssert (
-          await waggle.send(
-            peer,
-            controlTopic,
-            ObjectPieces(objectId: @[NimObjectPrefix, 0], pieces: Opt.some(@[byte 1])),
-          )
-        ).get()
+        doAssert await dataSubscribed.withTimeout(EventTimeout),
+          "Timed out waiting for Rust to resubscribe"
+        doAssert await waggle.unsubscribe(dataTopic)
 
         while not unsubscribed:
           await sleepAsync(10.milliseconds)
@@ -204,7 +227,9 @@ proc networkInterop*(address, mode: string, initial: byte = 1) {.async.} =
           await waggle.send(
             peer,
             controlTopic,
-            ObjectPieces(objectId: @[NimObjectPrefix, 255], pieces: Opt.some(@[byte 3])),
+            ObjectPieces(
+              objectId: Opt.some(@[NimObjectPrefix, 255]), pieces: Opt.some(@[byte 3])
+            ),
           )
         ).get()
 
