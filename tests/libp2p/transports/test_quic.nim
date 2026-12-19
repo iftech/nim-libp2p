@@ -288,7 +288,7 @@ suite "Quic transport":
       discard await client.dial("", server.addrs[0], Opt.some(wrongPeerId))
 
     # Ensure there was no connection accepted on the server side.
-    check not (await acceptFut.withTimeout(200.milliseconds)) #nolint
+    check await acceptFut.isBlockedAfter(200.milliseconds)
 
   asyncTest "should allow multiple local addresses":
     let server = await createQuicTransport(

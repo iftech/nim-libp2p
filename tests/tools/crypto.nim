@@ -21,7 +21,7 @@ template rng*(): Rng =
 
 proc random*(T: typedesc[PrivateKey], scheme: PKScheme): PrivateKey =
   ## A fresh private key of the requested scheme using the shared test rng.
-  PrivateKey.random(scheme, rng()).expect("the rng produces a valid private key") #nolint
+  PrivateKey.random(scheme, rng()).expect("the rng produces a valid private key")
 
 proc randomKeyScheme(): PKScheme =
   ## Select RSA every 100 calls and otherwise cycle through inexpensive schemes.

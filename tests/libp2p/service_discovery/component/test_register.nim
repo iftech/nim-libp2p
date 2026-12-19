@@ -324,9 +324,7 @@ suite "Service Discovery Component - Register":
     #   ~2s: retry with ticket → Confirmed (ticket cleared)
     #   ~4s: sleep advertExpiry done; re-register with no ticket
     # Task must still be running after the refresh.
-    check not (await fut.withTimeout(minTaskTime)) #nolint
-
-    await fut.cancelAndWait()
+    check await fut.isBlockedAfter(minTaskTime, cancel = true)
 
   asyncTest "a self-registration refresh is confirmed while the self-ad is cached":
     let disco = setupServiceDiscoveryNode(

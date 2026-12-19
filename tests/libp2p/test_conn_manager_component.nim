@@ -429,7 +429,9 @@ suite "Connection Manager Watermark/Scoring Component":
       node.connManager.availableSlots(Direction.In) == 0
 
     # with the cap full the semaphore rejects new connections
-    check not (await node.connManager.getIncomingSlot().withTimeout(100.millis)) #nolint
+    check await node.connManager.getIncomingSlot().isBlockedAfter(
+      100.millis, cancel = true
+    )
     check node.connManager.getOutgoingSlot().isErr()
 
   asyncTest "cap rejection retries watermark trimming after grace":
