@@ -8,6 +8,8 @@ import ./pubsubpeer, ../../peerid
 
 export tables, sets
 
+export PeerId, PubSubPeer
+
 type PeerTable* = Table[string, HashSet[PubSubPeer]] # topic string to peer map
 
 proc `$`*(table: PeerTable): string =

@@ -33,6 +33,8 @@ import
 import std/times
 export chronicles
 
+export Stream, Switch
+
 const
   RelayMsgSize* = 4096
   DefaultReservationTTL* = initDuration(hours = 1)

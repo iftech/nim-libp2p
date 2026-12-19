@@ -125,6 +125,8 @@ type
     pingpongExtension* {.fieldNumber: 3145728.}: Opt[PingPongExtensionRPC]
     preambleExtension* {.fieldNumber: 4194304.}: Opt[PreambleExtensionRPC]
 
+type PubSubMessage* = Message
+
 func shortLog[T](optVal: Opt[T]): string =
   if optVal.isSome:
     let value = optVal.get()

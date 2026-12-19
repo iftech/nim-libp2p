@@ -25,6 +25,8 @@ import ./cid
 
 export results, opt, shortlog, collections
 
+export Cid, PrivateKey, PublicKey, Rng
+
 const
   maxInlineKeyLength* = 42
   identityMultihashHeaderLength = 2

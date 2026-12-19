@@ -19,6 +19,8 @@ export lpresults
 
 export protocol, messages, shard, connection, chronicles
 
+export Muxer, Switch
+
 logScope:
   topics = "libp2p waggle"
 

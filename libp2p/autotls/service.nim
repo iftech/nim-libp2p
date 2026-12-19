@@ -31,6 +31,8 @@ import
   ../utils/future,
   ../wire
 
+export NameResolver, Rng, Switch
+
 logScope:
   topics = "libp2p auto-tls"
 

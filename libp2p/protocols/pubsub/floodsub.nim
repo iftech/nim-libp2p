@@ -20,6 +20,9 @@ import
   ../../local_peer_info,
   ../../utils/opt
 
+export
+  InitializationError, MessageId, Opt, PeerId, ProtoCodec, PublishParams, PubSubPeer
+
 ## Simple flood-based publishing.
 
 logScope:

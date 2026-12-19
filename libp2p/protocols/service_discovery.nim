@@ -14,6 +14,8 @@ import
 export chronicles, random_find, types, discoverer, advertiser, advertisement_cache
 export discovery_tracker
 
+export LPResult, MultiAddress, PeerId, ProtoCodec, Rng, ServiceInfo, Switch
+
 logScope:
   topics = "libp2p service-discovery"
 

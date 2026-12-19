@@ -37,6 +37,8 @@ export
   connmanager, upgrade, dialer, peerstore, address_manager, observedaddrmanager,
   local_peer_info
 
+export Transport
+
 logScope:
   topics = "libp2p switch"
 
