@@ -150,6 +150,19 @@ suite "Waggle managed dissemination":
       await node.protocol.start()
     return node
 
+  proc firstEvent(node: Node, kind: WaggleEventKind): Future[WaggleEvent] {.async.} =
+    for event in node.events:
+      if event.kind == kind:
+        return event
+    let received = newFuture[WaggleEvent]()
+    node.onEvent = proc(event: WaggleEvent) {.gcsafe, raises: [].} =
+      if event.kind == kind and not received.finished:
+        received.complete(event)
+    try:
+      return await received
+    finally:
+      node.onEvent = nil
+
   proc connect(a, b: Node): Future[(Muxer, Muxer)] {.async.} =
     let accepting = listener.accept()
     let outgoing = await dialer.dial(listener.addrs[0])
@@ -461,7 +474,11 @@ suite "Waggle managed dissemination":
     check await b.protocol.unsubscribe(topic)
     checkUntilTimeout:
       a.protocol.subscribers(topic).len == 0 and
-        a.events.anyIt(it.kind == WaggleEventKind.Unsubscribed)
+        a.events.anyIt(
+          it.kind == WaggleEventKind.Unsubscribed and
+            it.closeReason == WaggleCloseReason.Unsubscribed and
+            it.resetCode == Opt.some(WaggleUnsubscribe)
+        )
     check b.protocol.subscribe(topic).get().added
     checkUntilTimeout:
       a.protocol.subscribers(topic).len == 1
@@ -516,6 +533,23 @@ suite "Waggle managed dissemination":
       a.events.anyIt(it.kind == WaggleEventKind.InvalidData)
     check a.protocol.subscribers(topic).len == 1
 
+  asyncTest "a one-way Yamux subscriber can half-close, receive and then unsubscribe":
+    let publisher = await newNode()
+    let subscriber = await newNode()
+    let (_, muxer) = await connect(publisher, subscriber)
+    let stream = await muxer.newStream()
+    check await MultistreamSelect.new().select(stream, WaggleCodec)
+    await stream.writeLp(TopicSubscription(topicId: topic).encode())
+    await stream.closeWrite()
+    let subscribed = await publisher.firstEvent(WaggleEventKind.Subscribed)
+    check subscribed.topicId == topic
+    let msg = ObjectPieces(pieces: Opt.some(@[byte 1]))
+    check (await publisher.protocol.send(subscriber.peer, topic, msg)).get()
+    check ObjectPieces.decode(await stream.readLp(100)).get() == msg
+    await stream.reset(WaggleUnsubscribe)
+    let ended = await publisher.firstEvent(WaggleEventKind.Unsubscribed)
+    check ended.closeReason == WaggleCloseReason.Unsubscribed
+
   asyncTest "topic whitelist and configuration limits apply locally and remotely":
     let a = await newNode()
     let b = await newNode()
@@ -540,8 +574,11 @@ suite "Waggle managed dissemination":
     ).isErr
     discard b.protocol.subscribe(@[byte 2]).get()
     discard await connect(a, b)
-    checkUntilTimeout:
-      b.protocol.subscribers(topic).len == 1
+    let subscribed = await b.firstEvent(WaggleEventKind.Subscribed)
+    check subscribed.topicId == topic
+    let ended = await b.firstEvent(WaggleEventKind.ReceiveStreamClosed)
+    check ended.closeReason == WaggleCloseReason.NotInterested
+    check ended.resetCode == Opt.some(WaggleNotInterested)
     check a.protocol.subscribers(@[byte 2]).len == 0
 
   asyncTest "stopping Waggle preserves the shared connection":
