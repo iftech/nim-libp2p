@@ -200,6 +200,15 @@ whitelist rejects disallowed local and remote subscriptions.
 These limits bound entry and queue counts. Your application must also bound
 snapshot sizes and the work done by callbacks.
 
+## Applications that own their dissemination
+
+Managed publishing suits objects whose pieces merge as snapshots. An application
+with its own request and serve rules can instead queue messages itself with
+`enqueue(connectionId, topic, message)`, list reachable connections with
+`subscriberConnections(topic)`, and read a connection's backlog with
+`queued(connectionId)`. Such messages bypass the reconciliation state, so do not
+mix them with `publish` on the same topic. [WOOF](woof.md) is built this way.
+
 ## Using Waggle without a Switch
 
 For a manually upgraded transport stack, construct Waggle without `switch` and
