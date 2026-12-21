@@ -189,8 +189,13 @@ method stop*(self: HPService, switch: Switch) {.async: (raises: [CancelledError]
   if not self.ownedProbe.isNil():
     await self.ownedProbe.stop(switch)
   await self.autoRelayService.stop(switch)
+  let reachability =
+    if self.ownedProbe.isNil():
+      self.observers.lastReachability()
+    else:
+      NetworkReachability.Unknown
   for t in switch.transports:
-    t.networkReachability = NetworkReachability.Unknown
+    t.networkReachability = reachability
 
   await self.dcutr.stop()
   discard switch.unmount(self.dcutr)

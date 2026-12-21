@@ -56,6 +56,28 @@ suite "Hole Punching":
 
     check hpService.reachabilityObservers == autonatService.reachabilityObservers
 
+  asyncTest "stopping HPService preserves external reachability":
+    let
+      relayClient = RelayClient.new()
+      node = createSwitch(relayClient)
+      observers = ReachabilityObservers.new()
+      relay = AutoRelayService.new(1, relayClient, nil, rng())
+      hp = HPService.new(nil, relay, observers)
+
+    await node.start()
+    defer:
+      await node.stop()
+    for reachability in [
+      NetworkReachability.NotReachable, NetworkReachability.Reachable
+    ]:
+      await hp.start(node)
+      await observers.notify(reachability, Opt.none(float))
+      check node.transports.allIt(it.networkReachability == reachability)
+      await hp.stop(node)
+      check:
+        observers.len == 0
+        node.transports.allIt(it.networkReachability == reachability)
+
   asyncTest "tryStartingDirectConn filters and ranks the dials":
     type DirectCase = object
       name: string
