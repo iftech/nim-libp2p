@@ -403,12 +403,10 @@ suite "Waggle managed dissemination":
     let p =
       Waggle.new(config = WaggleConfig(maxTopics: 1, maxTopicSize: 3), rng = rng())
     let config = TopicConfig(publishFanout: 1, forwardFanout: 1, gossipFanout: 1)
-    check p.setTopicConfig(@[byte 1, 2, 3, 4], config).error ==
-      "Waggle topic exceeds maximum length"
+    check p.setTopicConfig(@[byte 1, 2, 3, 4], config).error == WaggleTopicTooLongCause
     check p.subscribe(topic).get().added
     check p.setTopicConfig(topic, config).isOk
-    check p.setTopicConfig(@[byte 2], config).error ==
-      "Waggle topic configuration limit reached"
+    check p.setTopicConfig(@[byte 2], config).error == WaggleTopicConfigLimitCause
     check await p.unsubscribe(topic)
     check p.subscribe(@[byte 2]).get().added
     check p.setTopicConfig(@[byte 2], config).isOk
@@ -424,7 +422,7 @@ suite "Waggle managed dissemination":
       waggle.setTopicConfig(topic, initialConfig).isOk
       # otherTopic holds no configuration, so the limit refuses it
       waggle.setTopicConfig(otherTopic, initialConfig).error ==
-        "Waggle topic configuration limit reached"
+        WaggleTopicConfigLimitCause
       # topic already holds a configuration, so replacing it adds no configuration and returns no error
       waggle.setTopicConfig(topic, updatedConfig).isOk
 
@@ -436,10 +434,10 @@ suite "Waggle managed dissemination":
       config = WaggleConfig(maxTopics: 1, maxTopicSize: topic.len), rng = rng()
     )
     check:
-      p.subscribe(oversizedTopic).error == "Waggle topic exceeds maximum length"
+      p.subscribe(oversizedTopic).error == WaggleTopicTooLongCause
       # the refused topic is not registered, so maxTopics still has room for topic
       p.subscribe(topic).get().added
-      p.subscribe(otherTopic).error == "Waggle topic subscription limit reached"
+      p.subscribe(otherTopic).error == WaggleSubscriptionLimitCause
       # topic is already registered, so the repeat subscribe adds nothing and returns no error
       not p.subscribe(topic).get().added
 
@@ -821,7 +819,7 @@ suite "Waggle managed dissemination":
         c.events.countIt(it.kind == WaggleEventKind.Subscribed) == 2
     check b.protocol.subscribers(topic) == @[a.peer]
     check c.protocol.subscribers(topic) == @[a.peer]
-    check not a.events.anyIt(it.reason == "Duplicate Waggle topic stream")
+    check not a.events.anyIt(it.reason == WaggleDuplicateStreamCause)
 
   asyncTest "failure callbacks can change topics while connections are registered":
     let a = await newNode(managed = true, maxStreamsPerPeer = 1)

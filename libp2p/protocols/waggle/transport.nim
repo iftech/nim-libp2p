@@ -12,6 +12,7 @@ import ./[messages, shard]
 const
   WaggleInvalidDataCause* = "Invalid Waggle data"
   WaggleWriteFailedCause* = "Waggle write failed"
+  WaggleMessageTooLongCause* = "Waggle message exceeds maximum length"
 
 type
   PiecesHandler* = proc(peer: PeerId, topicId: TopicId, msg: ObjectPieces) {.
@@ -42,7 +43,7 @@ proc send*(
   if target.isRetired():
     return ok(false)
   if msg.encodedSize() > target.maxMessageSize:
-    return err("Waggle message exceeds maximum length")
+    return err(WaggleMessageTooLongCause)
   target.lock.withLock:
     let stream = target.stream
     if stream == nil or stream.closed:

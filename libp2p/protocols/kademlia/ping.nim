@@ -9,15 +9,19 @@ import ./[protobuf, types, kademlia_metrics, rpc]
 logScope:
   topics = "libp2p kademlia"
 
+const
+  KadPingFailedCause = "ping failed"
+  KadPingReplyMismatchCause = "ping reply differs from the request"
+
 proc ping*(
     kad: KadDHT, peerId: PeerId, addrs: seq[MultiAddress]
 ): Future[LPResult[void]] {.async: (raises: [CancelledError]).} =
   let request = Message(msgType: Opt.some(MessageType.ping))
   let reply = (await kad.dispatchRpc(peerId, request, Opt.some(addrs))).valueOr:
-    return err(error, "ping failed")
+    return err(error, KadPingFailedCause)
 
   if reply != request:
-    return err("ping reply differs from the request")
+    return err(KadPingReplyMismatchCause)
 
   ok()
 

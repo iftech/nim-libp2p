@@ -6,6 +6,10 @@ import chronos
 
 import ../multiaddress, ../multicodec
 
+const
+  IpAddrNoSourceCause = "could not determine a source IP address"
+  IpAddrNoRoutableCause = "no globally routable source IP address found"
+
 logScope:
   topics = "libp2p ip-address"
 
@@ -58,8 +62,8 @@ proc getPublicIPAddress*(): Result[IpAddress, string] {.raises: [].} =
 
   let globalIp = address.valueOr:
     if candidates.len == 0:
-      return err(failures.join("; "), "could not determine a source IP address")
-    return err(failures.join("; "), "no globally routable source IP address found")
+      return err(failures.join("; "), IpAddrNoSourceCause)
+    return err(failures.join("; "), IpAddrNoRoutableCause)
   ok(globalIp)
 
 func ipAddrMatches*(lookup: MultiAddress, addrs: openArray[MultiAddress]): bool =

@@ -15,9 +15,9 @@ proc setTopicConfig*(
 ): Result[void, string] =
   ?config.validate()
   if topicId.len > p.maxTopicSize:
-    return err("Waggle topic exceeds maximum length")
+    return err(WaggleTopicTooLongCause)
   if not p.topicConfigs.hasKey(topicId) and p.topicConfigs.len >= p.maxTopics:
-    return err("Waggle topic configuration limit reached")
+    return err(WaggleTopicConfigLimitCause)
   p.topicConfigs[topicId] = config
   ok()
 
@@ -132,10 +132,10 @@ proc publish*(p: Waggle, topicId: TopicId, shard: WaggleShard): Result[int, stri
   ## Cache a current snapshot and queue initial publication or selective forwarding.
   ## Updated snapshots also advertise metadata to observers and discovery peers.
   if p.stopping or shard == nil:
-    return err("Waggle is stopped or the shard is nil")
+    return err(WaggleNoShardCause)
   let candidates = p.eligible(topicId)
   if candidates.len == 0:
-    return err("No peers subscribed to the topic")
+    return err(WaggleNoSubscribersCause)
   let objectId = shard.objectId()
   let existing = p.state.hasLocal(topicId, objectId)
   let changed = ?p.state.store(topicId, shard)
@@ -144,7 +144,7 @@ proc publish*(p: Waggle, topicId: TopicId, shard: WaggleShard): Result[int, stri
   if existing:
     sent += p.advertise(topicId, objectId)
   if sent == 0 and (changed or attempted):
-    err("Message not sent on any connection")
+    err(WaggleNotSentCause)
   else:
     ok(sent)
 

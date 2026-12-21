@@ -8,30 +8,40 @@ import ../../transports/tls/certificate_ffi
 import ../../crypto/rsa
 import ../../results
 
+const
+  AcmeMissingHeaderCause = "key not present in headers"
+  AcmeMissingStringFieldCause = "missing string field"
+  AcmeReadBodyCause = "Failed to read response body"
+  AcmeRsaKeyBytesCause = "Failed to get RSA private key bytes (DER)"
+  AcmeCertKeyConvertCause = "Failed to convert key pair to cert_key_t"
+  AcmeCsrCause = "Failed to create CSR"
+  AcmeJsonDecodeCause = "failed to decode"
+  AcmeInvalidEnumCause = "invalid enum value"
+
 func header*(
     table: HttpTable, key: string
 ): Result[string, LPResultError] {.raises: [].} =
   if not table.contains(key):
-    return err(key, "key not present in headers")
+    return err(key, AcmeMissingHeaderCause)
   ok(table.getString(key))
 
 func tryGetStr*(node: JsonNode, key: string): Result[string, LPResultError] =
   let field = node{key}
   if field.isNil() or field.kind != JString:
-    return err(key, "missing string field")
+    return err(key, AcmeMissingStringFieldCause)
   ok(field.getStr())
 
 proc tryTo*[T](node: JsonNode, _: typedesc[T]): Result[T, LPResultError] =
   try:
     ok(node.to(T))
   except CatchableError as e:
-    err(e, fmt"failed to decode {$T}")
+    err(fmt"{$T}: {e.msg}", AcmeJsonDecodeCause)
 
 func tryParseEnum*[T: enum](s: string): Result[T, LPResultError] =
   for v in T:
     if $v == s:
       return ok(v)
-  err(s, fmt"invalid {$T}")
+  err(fmt"{$T}: {s}", AcmeInvalidEnumCause)
 
 proc base64UrlEncode*(data: seq[byte]): string =
   ## Encodes data using base64url (RFC 4648 §5) — no padding, URL-safe
@@ -62,19 +72,19 @@ proc getResponseBody*(
   except CancelledError as e:
     raise e
   except CatchableError as e:
-    err(e, "Failed to read response body")
+    err(e, AcmeReadBodyCause)
 
 proc createCSR*(
     domain: string, certKeyPair: RsaPrivateKey
 ): Result[string, LPResultError] =
   let rawSeckey = certKeyPair.getBytes().valueOr:
-    return err(error, "Failed to get RSA private key bytes (DER)")
+    return err(error, AcmeRsaKeyBytesCause)
   let certKey = cert_new_key_t(rawSeckey).valueOr:
-    return err(error, "Failed to convert key pair to cert_key_t")
+    return err(error, AcmeCertKeyConvertCause)
   defer:
     cert_free_key(certKey)
 
   let derCSR = cert_signing_req(domain, certKey).valueOr:
-    return err(error, "Failed to create CSR")
+    return err(error, AcmeCsrCause)
 
   ok(base64UrlEncode(derCSR))
