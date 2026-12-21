@@ -26,43 +26,42 @@ suite "Waggle wire messages":
     check msg.encode() == @[byte 0x0A, 3, 0, 255, 1]
     check TopicSubscription.decode(msg.encode()).get() == msg
 
-  test "pieces use fields 2, 3 and 4":
+  test "pieces use fields 1, 2 and 3":
     let msg = ObjectPieces(
-      objectId: @[byte 1],
+      objectId: Opt.some(@[byte 1]),
       piecesMetadata: Opt.some(@[byte 2]),
       pieces: Opt.some(@[byte 3]),
     )
-    check msg.encode() == @[byte 0x12, 1, 1, 0x1A, 1, 2, 0x22, 1, 3]
+    check msg.encode() == @[byte 0x0A, 1, 1, 0x12, 1, 2, 0x1A, 1, 3]
     check msg.encodedSize() == msg.encode().len
     check ObjectPieces.decode(msg.encode()).get() == msg
 
   test "absent fields differ from present empty fields":
-    let absent = ObjectPieces(objectId: @[])
+    let absent = ObjectPieces()
     let present = ObjectPieces(
-      objectId: @[],
+      objectId: Opt.some(newSeq[byte]()),
       piecesMetadata: Opt.some(newSeq[byte]()),
       pieces: Opt.some(newSeq[byte]()),
     )
-    check absent.encode() == @[byte 0x12, 0]
-    check present.encode() == @[byte 0x12, 0, 0x1A, 0, 0x22, 0]
+    check absent.encode().len == 0
+    check present.encode() == @[byte 0x0A, 0, 0x12, 0, 0x1A, 0]
     check ObjectPieces.decode(absent.encode()).get() == absent
     check ObjectPieces.decode(present.encode()).get() == present
 
-  test "missing required fields and truncated fields are rejected":
-    check TopicSubscription.decode(@[]).isErr
+  test "default topics and payload-only frames are valid but truncation is rejected":
+    check TopicSubscription.decode(@[]).get().topicId.len == 0
     check TopicSubscription.decode(@[byte 0x0A, 2, 1]).isErr
-    check ObjectPieces.decode(@[byte 0x1A, 0]).isErr
-    check ObjectPieces.decode(@[byte 0x12, 1, 1, 0x22, 2, 1]).isErr
+    check ObjectPieces.decode(@[byte 0x1A, 0]).get().pieces == Opt.some(newSeq[byte]())
+    check ObjectPieces.decode(@[byte 0x0A, 1, 1, 0x1A, 2, 1]).isErr
 
   test "unknown fields are ignored":
-    let msg = ObjectPieces(objectId: @[byte 1])
+    let msg = ObjectPieces(objectId: Opt.some(@[byte 1]))
     check ObjectPieces.decode(msg.encode() & @[byte 0x50, 1]).get() == msg
 
 type TestStream = ref object of TestBufferStream
   readRequests: AsyncQueue[int]
   writes: AsyncQueue[seq[byte]]
   readFailure: ref LPStreamError
-  joinStarted: AsyncEvent
   wrapped: Stream
 
 type FailingMuxer = ref object of Muxer
@@ -96,12 +95,6 @@ method readOnce(
   if s.readFailure != nil:
     raise s.readFailure
   return count
-
-method join(
-    s: TestStream
-): Future[void] {.async: (raises: [CancelledError], raw: true).} =
-  s.joinStarted.fire()
-  procCall LPStream(s).join()
 
 method getWrapped(s: TestStream): Connection =
   s.wrapped
@@ -144,7 +137,6 @@ suite "Waggle direct streams":
     stream.wrapped = wrapped
     stream.readRequests = newAsyncQueue[int]()
     stream.writes = writes
-    stream.joinStarted = newAsyncEvent()
     streams.add(stream)
     stream
 
@@ -247,7 +239,7 @@ suite "Waggle direct streams":
     let pending = openStream()
     discard handle(pending)
     discard await pending.readRequests.popFirst()
-    let msg = ObjectPieces(objectId: @[byte 42])
+    let msg = ObjectPieces(objectId: Opt.some(@[byte 42]))
 
     check:
       waggle.subscribers(topic) == @[stream.peerId]
@@ -266,7 +258,8 @@ suite "Waggle direct streams":
       not (await waggle.send(stream.peerId, topic, msg)).get()
 
   asyncTest "send accepts the size limit and rejects a larger message without writing":
-    let msg = ObjectPieces(objectId: @[byte 42], pieces: Opt.some(newSeq[byte](16)))
+    let msg =
+      ObjectPieces(objectId: Opt.some(@[byte 42]), pieces: Opt.some(newSeq[byte](16)))
     waggle = Waggle.new(config = WaggleConfig(maxMessageSize: msg.encodedSize()))
     let stream = openStream()
     discard handle(stream)
@@ -299,10 +292,12 @@ suite "Waggle direct streams":
 
     var sends: seq[Future[LPResult[bool]]]
     for i in 0 ..< messageCount:
-      sends.add(waggle.send(stream.peerId, topic, ObjectPieces(objectId: @[byte i])))
+      sends.add(
+        waggle.send(stream.peerId, topic, ObjectPieces(objectId: Opt.some(@[byte i])))
+      )
     for i in 0 ..< messageCount:
       check (await started.popFirst()) ==
-        frame(ObjectPieces(objectId: @[byte i]).encode())
+        frame(ObjectPieces(objectId: Opt.some(@[byte i])).encode())
       check started.empty()
       await release.addLast(true)
     for sending in sends:
@@ -317,9 +312,10 @@ suite "Waggle direct streams":
     ) {.async: (raises: [CancelledError, LPStreamError]).} =
       raise newException(LPStreamError, "write failed")
 
-    check (await waggle.send(stream.peerId, topic, ObjectPieces())).isOfError(
-      "write failed"
-    )
+    let written = await waggle.send(stream.peerId, topic, ObjectPieces())
+    check:
+      written.isOfError(WaggleWriteFailedCause)
+      written.isOfError("write failed")
     await handling
     check:
       stream.wasResetLocally
@@ -375,8 +371,10 @@ suite "Waggle direct streams":
     let
       stream = openStream()
       received = newAsyncQueue[ObjectPieces]()
-      metadata = ObjectPieces(objectId: @[byte 42], piecesMetadata: Opt.some(@[byte 1]))
-      piece = ObjectPieces(objectId: @[byte 42], pieces: Opt.some(@[byte 2]))
+      metadata = ObjectPieces(
+        objectId: Opt.some(@[byte 42]), piecesMetadata: Opt.some(@[byte 1])
+      )
+      piece = ObjectPieces(objectId: Opt.some(@[byte 42]), pieces: Opt.some(@[byte 2]))
     proc onPieces(
         peer: PeerId, t: seq[byte], msg: ObjectPieces
     ) {.async: (raises: [CancelledError]).} =
@@ -408,16 +406,28 @@ suite "Waggle direct streams":
       stream.writes.empty()
       stream.wasResetLocally
 
-  asyncTest "subscribe rejects an oversized encoded handshake before writing":
-    waggle = Waggle.new(
-      config =
-        WaggleConfig(maxMessageSize: TopicSubscription(topicId: topic).encode().len - 1)
-    )
+  asyncTest "the subscription limit is independent of the object frame limit":
+    waggle = Waggle.new(config = WaggleConfig(maxMessageSize: 1))
     let stream = openStream()
-    check:
-      (await receive(stream)).isOfError("Waggle subscription exceeds maximum length")
-      stream.writes.empty()
-      stream.wasResetLocally
+    let maximum = newSeq[byte](1024)
+    let receiving = receive(stream, maximum)
+    check (await stream.writes.popFirst()) ==
+      frame(TopicSubscription(topicId: maximum).encode())
+    await receiving.cancelAndWait()
+    check stream.localResetCode == Opt.some(WaggleUnsubscribe)
+    check waggle.subscribe(newSeq[byte](1025)).isErr
+    check WaggleConfig(maxTopicSize: 1025).validate().isErr
+
+  asyncTest "a maximum-size inbound subscription fits the handshake limit":
+    let events = queueEvents(WaggleConfig(maxMessageSize: 1))
+    let connection = registeredConnection()
+    let stream = openStream(connection.peerId, connection)
+    let maximum = newSeq[byte](MaxWaggleTopicSize)
+    discard handle(stream)
+    await stream.pushData(frame(TopicSubscription(topicId: maximum).encode()))
+    let event = await events.popFirst()
+    check event.kind == WaggleEventKind.Subscribed
+    check event.topicId == maximum
 
   asyncTest "subscribe rejects duplicate topics and releases them after cancellation":
     let stream = openStream()
@@ -468,7 +478,7 @@ suite "Waggle direct streams":
     waggle = Waggle.new(config = WaggleConfig(maxMessageSize: 16))
     let peer = PeerId.random()
     for data in [
-      frame(@[byte 0x1A, 0]), newSeqWith(10, byte 0x80), frame(newSeq[byte](17))
+      frame(@[byte 0x1A, 1]), newSeqWith(10, byte 0x80), frame(newSeq[byte](17))
     ]:
       let stream = openStream(peer)
       let receiving = receive(stream)
@@ -527,7 +537,7 @@ suite "Waggle direct streams":
     let connection = registeredConnection()
     let peer = connection.peerId
     for data in [
-      frame(@[]),
+      frame(@[byte 0x0A, 1]),
       newSeqWith(10, byte 0x80),
       frame(newSeq[byte](17)),
       frame(TopicSubscription(topicId: @[byte 1, 2, 3, 4]).encode()),
@@ -574,31 +584,114 @@ suite "Waggle direct streams":
       not stream.closed
       waggle.subscribers(topic).len == 0
 
-  asyncTest "remote write-side closure preserves delivery until disconnect":
-    waggle = Waggle.new(config = WaggleConfig(maxStreams: 1))
+  asyncTest "subscriber FIN preserves delivery until reset":
     let stream = openStream()
     let handling = handle(stream)
     await handshake(stream)
-
-    # Remote EOF ends reads while leaving the local write side available.
     stream.readFailure = newLPStreamRemoteClosedError()
     await stream.pushEof()
-    await stream.joinStarted.wait()
-    check:
-      not handling.finished()
-      not stream.closed
-      waggle.subscribers(topic) == @[stream.peerId]
-
-    let msg = ObjectPieces(objectId: @[byte 42], pieces: Opt.some(@[byte 1]))
+    check await handling.isBlockedAfter(10.milliseconds)
+    let msg = ObjectPieces()
     check (await waggle.send(stream.peerId, topic, msg)).get()
-    check (await stream.writes.popFirst()) == frame(msg.encode())
-    await stream.close()
+    check (await stream.writes.popFirst()) == @[byte 0]
+    await stream.reset()
     await handling
     check waggle.subscribers(topic).len == 0
 
-    let replacement = openStream(stream.peerId)
-    discard handle(replacement)
-    await handshake(replacement)
+  asyncTest "an unregistered stream cannot replace a managed subscription":
+    let connection = registeredConnection()
+    let original = await inboundSubscription(connection)
+    original.stream.muxerStreamId = Opt.some(1'u64)
+    let duplicate = openStream(connection.peerId)
+    duplicate.muxerStreamId = Opt.some(3'u64)
+    let handling = handle(duplicate)
+    await duplicate.pushData(frame(TopicSubscription(topicId: topic).encode()))
+    await handling
+    check duplicate.wasResetLocally
+    check waggle.target(original.link, topic).get() == original
+    check not original.stream.closed
+
+  asyncTest "unsubscribe and replacement free queue capacity before notifying":
+    for replace in [false, true]:
+      let msg = ObjectPieces(pieces: Opt.some(@[byte 1]))
+      let config = WaggleConfig(maxQueued: 1, maxQueuedBytes: msg.encodedSize())
+      var observed: Opt[QueueCapacity]
+      proc onEvent(event: WaggleEvent) {.gcsafe, raises: [].} =
+        if event.kind == WaggleEventKind.Unsubscribed and event.topicId == topic:
+          observed = waggle.capacity(event.connectionId, otherTopic)
+
+      waggle = Waggle.new(config = config, onEvent = onEvent)
+      let connection = registeredConnection()
+      let other = await inboundSubscription(connection, otherTopic)
+      let stream = openStream(connection.peerId, connection)
+      stream.muxerStreamId = Opt.some(1'u64)
+      let handling = handle(stream)
+      await handshake(stream)
+      let session = waggle.target(other.link, topic).get()
+      let started = newAsyncEvent()
+      stream.writeHandler = proc(
+          data: sink seq[byte]
+      ) {.async: (raises: [CancelledError, LPStreamError]).} =
+        started.fire()
+        await waitForCancellation()
+
+      check waggle.enqueue(session, msg)
+      await started.wait()
+      check waggle.enqueue(session, msg)
+      if replace:
+        let newer = openStream(connection.peerId, connection)
+        newer.muxerStreamId = Opt.some(3'u64)
+        discard handle(newer)
+        await newer.pushData(frame(TopicSubscription(topicId: topic).encode()))
+      else:
+        await stream.reset()
+      await handling
+      check observed.get().slots == config.maxQueued
+      check observed.get().bytes == config.maxQueuedBytes
+      check other.link.queued == 0
+      check other.link.queuedBytes == 0
+      await waggle.stop()
+
+  asyncTest "the highest stream ID wins even when handshakes finish out of order":
+    let events = queueEvents()
+    let connection = registeredConnection()
+    let first = openStream(connection.peerId, connection)
+    let delayed = openStream(connection.peerId, connection)
+    let newest = openStream(connection.peerId, connection)
+    first.muxerStreamId = Opt.some(1'u64)
+    delayed.muxerStreamId = Opt.some(3'u64)
+    newest.muxerStreamId = Opt.some(5'u64)
+    let oldTask = handle(first)
+    await handshake(first)
+    let old = (await events.popFirst()).sender
+    let started = newAsyncEvent()
+    first.writeHandler = proc(
+        data: sink seq[byte]
+    ) {.async: (raises: [CancelledError, LPStreamError]).} =
+      started.fire()
+      await waitForCancellation()
+    check waggle.publish(topic, BitShard(id: objectId, have: firstPiece)).get() == 1
+    await started.wait()
+    let waiting = old.send(ObjectPieces())
+    let delayedTask = handle(delayed)
+    discard handle(newest)
+    let data = frame(TopicSubscription(topicId: topic).encode())
+    await newest.pushData(data)
+    let replaced = await events.popFirst()
+    check replaced.kind == WaggleEventKind.Unsubscribed
+    check replaced.closeReason == WaggleCloseReason.Replaced
+    let current = (await events.popFirst()).sender
+    await delayed.pushData(data)
+    await delayedTask
+    await oldTask
+    check not (await waiting).get()
+    check:
+      first.localResetCode == Opt.some(0'u32)
+      delayed.localResetCode == Opt.some(0'u32)
+      events.empty()
+      not (await old.send(ObjectPieces())).get()
+      (await current.send(ObjectPieces())).get()
+      (await newest.writes.popFirst()) == @[byte 0]
 
   asyncTest "handler cleans up EOF before and during the handshake":
     waggle = Waggle.new(config = WaggleConfig(maxStreams: 1))
@@ -717,7 +810,8 @@ suite "Waggle direct streams":
     await blocked.pushData(frame(TopicSubscription(topicId: @[byte 2]).encode()))
     await blockedHandling
     check waggle.subscribers(@[byte 2]).len == 0
-    check events[^1].reason == "Topic is not allowed"
+    check blocked.localResetCode == Opt.some(WaggleNotInterested)
+    check events.len == 1
 
     let truncated = openStream(connection.peerId, wrapped = connection)
     let truncatedHandling = handle(truncated)
@@ -725,7 +819,7 @@ suite "Waggle direct streams":
     await truncated.pushEof()
     await truncatedHandling
     check:
-      events.countIt(it.kind == WaggleEventKind.InvalidData) == 2
+      events.countIt(it.kind == WaggleEventKind.InvalidData) == 1
       events[^1].kind == WaggleEventKind.StreamFailed
     await first.reset()
     await firstHandling
@@ -828,7 +922,9 @@ suite "Waggle direct streams":
         topic,
         session.link.id,
         session.stream.peerId,
-        ObjectPieces(objectId: objectId, piecesMetadata: Opt.some(@[byte firstPiece])),
+        ObjectPieces(
+          objectId: Opt.some(objectId), piecesMetadata: Opt.some(@[byte firstPiece])
+        ),
       )
       check action.get().reply.isNone
 
@@ -839,14 +935,18 @@ suite "Waggle direct streams":
       known.mapIt(toSeq(it.queue)).concat() ==
         @[
           ObjectPieces(
-            objectId: objectId,
+            objectId: Opt.some(objectId),
             piecesMetadata: Opt.some(@[byte allPieces]),
             pieces: Opt.some(@[byte secondPiece]),
           )
         ]
       # the unknown peer gets our metadata through discovery
       toSeq(unknown.queue) ==
-        @[ObjectPieces(objectId: objectId, piecesMetadata: Opt.some(@[byte allPieces]))]
+        @[
+          ObjectPieces(
+            objectId: Opt.some(objectId), piecesMetadata: Opt.some(@[byte allPieces])
+          )
+        ]
 
   asyncTest "gossipFanout limits discovery after an update":
     var config = WaggleConfig().defaultTopicConfig
@@ -863,7 +963,11 @@ suite "Waggle direct streams":
       waggle.publish(topic, BitShard(id: objectId, have: allPieces)).get() == 1
       # one peer is sent our metadata and the other gets nothing
       unknown.mapIt(it.queue.toSeq()).concat() ==
-        @[ObjectPieces(objectId: objectId, piecesMetadata: Opt.some(@[byte allPieces]))]
+        @[
+          ObjectPieces(
+            objectId: Opt.some(objectId), piecesMetadata: Opt.some(@[byte allPieces])
+          )
+        ]
 
   asyncTest "forwardFanout counts only the forwards that carry pieces":
     var config = WaggleConfig().defaultTopicConfig
@@ -880,7 +984,9 @@ suite "Waggle direct streams":
         topic,
         session.link.id,
         session.stream.peerId,
-        ObjectPieces(objectId: objectId, piecesMetadata: Opt.some(@[byte pieces])),
+        ObjectPieces(
+          objectId: Opt.some(objectId), piecesMetadata: Opt.some(@[byte pieces])
+        ),
       ).isOk
 
     check:
@@ -888,12 +994,16 @@ suite "Waggle direct streams":
       waggle.publish(topic, BitShard(id: objectId, have: allPieces)).get() == 2
       # withAllPieces holds both pieces already, so it is sent only the node's metadata
       withAllPieces.queue.toSeq() ==
-        @[ObjectPieces(objectId: objectId, piecesMetadata: Opt.some(@[byte allPieces]))]
+        @[
+          ObjectPieces(
+            objectId: Opt.some(objectId), piecesMetadata: Opt.some(@[byte allPieces])
+          )
+        ]
       # withFirstPiece is sent the second piece, the one payload forwardFanout allows
       withFirstPiece.queue.toSeq() ==
         @[
           ObjectPieces(
-            objectId: objectId,
+            objectId: Opt.some(objectId),
             piecesMetadata: Opt.some(@[byte allPieces]),
             pieces: Opt.some(@[byte secondPiece]),
           )
@@ -918,7 +1028,7 @@ suite "Waggle direct streams":
       subscription.queue.toSeq() ==
         @[
           ObjectPieces(
-            objectId: objectId,
+            objectId: Opt.some(objectId),
             piecesMetadata: Opt.some(@[byte allPieces]),
             pieces: Opt.some(@[byte allPieces]),
           )
@@ -967,6 +1077,113 @@ suite "Waggle direct streams":
       # the snapshot is gone once the configured lifetime has passed
       not waggle.state.hasLocal(topic, objectId, Moment.now() + objectLifetime)
 
+  asyncTest "clean EOF ends the local receive stream without a failure":
+    let events = queueEvents()
+    let stream = await outboundSubscription()
+    let opened = await events.popFirst()
+    stream.readFailure = newLPStreamRemoteClosedError()
+    await stream.pushEof()
+    let closed = await events.popFirst()
+    check:
+      opened.kind == WaggleEventKind.ReceiveStreamOpened
+      closed.kind == WaggleEventKind.ReceiveStreamClosed
+      closed.connectionId == opened.connectionId
+      closed.topicId == topic
+      closed.peerId == stream.peerId
+      events.len == 0
+      topic notin waggle.links[0].readers
+
+  asyncTest "a clean close callback can immediately renew its receiver":
+    let connection = openStream()
+    let first = openStream(connection.peerId, wrapped = connection)
+    let replacement = openStream(connection.peerId, wrapped = connection)
+    let muxer = TestStreamMuxer(connection: connection, stream: first)
+    var openings = 0
+    waggle = Waggle.new(
+      onEvent = proc(event: WaggleEvent) {.gcsafe, raises: [].} =
+        if event.kind == WaggleEventKind.ReceiveStreamOpened:
+          inc openings
+        elif event.kind == WaggleEventKind.ReceiveStreamClosed and openings == 1:
+          doAssert not waggle.subscribe(topic).get().added
+    )
+    check waggle.addConnection(muxer).get()
+    check waggle.subscribe(topic).get().added
+    for stream in [first, replacement]:
+      for _ in 0 ..< 2:
+        await stream.pushData(await stream.writes.popFirst())
+      check (await stream.writes.popFirst()) ==
+        frame(TopicSubscription(topicId: topic).encode())
+      if stream == first:
+        muxer.stream = replacement
+        first.readFailure = newLPStreamRemoteClosedError()
+        await first.pushEof()
+    check openings == 2
+
+  asyncTest "event senders target exactly one subscription and expire on renewal":
+    let events = queueEvents()
+    let first = registeredConnection()
+    let second = registeredConnection(first.peerId)
+    let original = await inboundSubscription(first)
+    let old = (await events.popFirst()).sender
+    let parallel = await inboundSubscription(second)
+    let current = (await events.popFirst()).sender
+    let msg = ObjectPieces(objectId: Opt.some(@[byte 9]))
+    check (await current.send(msg)).get()
+    check (await TestStream(parallel.stream).writes.popFirst()) == frame(msg.encode())
+    check TestStream(original.stream).writes.empty()
+    await original.stream.reset()
+    check (await events.popFirst()).kind == WaggleEventKind.Unsubscribed
+    let replacement = await inboundSubscription(first)
+    let fresh = (await events.popFirst()).sender
+    check not (await old.send(msg)).get()
+    check TestStream(replacement.stream).writes.empty()
+    check (await fresh.send(msg)).get()
+    check (await TestStream(replacement.stream).writes.popFirst()) == frame(
+      msg.encode()
+    )
+
+  asyncTest "lowering topic limits below queued usage leaves zero capacity":
+    let connection = registeredConnection()
+    let session = await inboundSubscription(connection)
+    let msg = ObjectPieces(objectId: Opt.some(@[byte 1]))
+    check waggle.enqueue(session, msg)
+    check waggle.enqueue(session, msg)
+
+    var config = WaggleConfig().defaultTopicConfig
+    config.maxQueued = 1
+    config.maxQueuedBytes = msg.encodedSize()
+    check waggle.setTopicConfig(topic, config).isOk
+    check waggle.capacity(session.link.id, topic).get() == QueueCapacity()
+    check not waggle.enqueue(session, msg)
+    await waggle.stop()
+
+  asyncTest "topic limits preserve room for another subscriber stream":
+    for byBytes in [false, true]:
+      let msg = ObjectPieces(objectId: Opt.some(@[byte 1]))
+      waggle = Waggle.new(
+        config = WaggleConfig(maxQueued: 2, maxQueuedBytes: 2 * msg.encodedSize())
+      )
+      var config = WaggleConfig().defaultTopicConfig
+      if byBytes:
+        config.maxQueuedBytes = msg.encodedSize()
+      else:
+        config.maxQueued = 1
+      check waggle.setTopicConfig(topic, config).isOk
+      let connection = registeredConnection()
+      let hot = await inboundSubscription(connection)
+      let other = await inboundSubscription(connection, otherTopic)
+      let id = hot.link.id
+      check waggle.capacity(id, topic).isSome
+      check waggle.enqueue(hot, msg)
+      let remaining = waggle.capacity(id, topic).get()
+      check (if byBytes: remaining.bytes == 0 else: remaining.slots == 0)
+      check not waggle.enqueue(hot, msg)
+      check waggle.enqueue(other, msg)
+      check not waggle.enqueue(other, msg)
+      discard await TestStream(hot.stream).writes.popFirst()
+      check waggle.enqueue(hot, msg)
+      await waggle.stop()
+
   asyncTest "a message handled after unsubscribe is dropped":
     let events = recordEvents()
     let stream = await outboundSubscription()
@@ -975,13 +1192,15 @@ suite "Waggle direct streams":
     # cannot interrupt, so the receiver handles this message after the topic is gone
     await stream.pushData(
       frame(
-        ObjectPieces(objectId: objectId, piecesMetadata: Opt.some(@[byte firstPiece])).encode()
+        ObjectPieces(
+          objectId: Opt.some(objectId), piecesMetadata: Opt.some(@[byte firstPiece])
+        ).encode()
       )
     )
     check:
       await waggle.unsubscribe(topic)
-      # the message raises no event
-      events[].len == 0
+      events[].mapIt(it.kind) ==
+        @[WaggleEventKind.ReceiveStreamOpened, WaggleEventKind.ReceiveStreamClosed]
       # the message creates no state for the unsubscribed topic
       not waggle.state.topics.hasKey(topic)
 
@@ -1048,7 +1267,11 @@ suite "Waggle direct streams":
     discard await stream.writes.popFirst()
 
     check:
-      not (await waggle.send(stream.peerId, topic, ObjectPieces(objectId: objectId))).get()
+      not (
+        await waggle.send(
+          stream.peerId, topic, ObjectPieces(objectId: Opt.some(objectId))
+        )
+      ).get()
       # the node writes nothing after its TopicSubscription
       stream.writes.empty()
 
@@ -1061,7 +1284,9 @@ suite "Waggle direct streams":
     check:
       # the peer has subscribed to no topic yet, the empty topic included
       not (
-        await waggle.send(pending.peerId, emptyTopic, ObjectPieces(objectId: objectId))
+        await waggle.send(
+          pending.peerId, emptyTopic, ObjectPieces(objectId: Opt.some(objectId))
+        )
       ).get()
       pending.writes.empty()
 
@@ -1073,9 +1298,13 @@ suite "Waggle direct streams":
     let second = openStream(peer, wrapped = registeredConnection(peer))
     discard handle(first)
     discard handle(second)
+    var sender: PieceSender
     for stream in [first, second]:
       await stream.pushData(frame(TopicSubscription(topicId: topic).encode()))
-      check (await events.popFirst()).kind == WaggleEventKind.Subscribed
+      let event = await events.popFirst()
+      check event.kind == WaggleEventKind.Subscribed
+      if stream == first:
+        sender = event.sender
 
     let
       started = newAsyncEvent()
@@ -1088,16 +1317,19 @@ suite "Waggle direct streams":
       await release.wait()
       raise newException(LPStreamError, "write failed")
 
-    let msg = ObjectPieces(objectId: objectId)
+    let msg = ObjectPieces(objectId: Opt.some(objectId))
     # send picks the first connection's subscription, admitted first
     let active = waggle.send(peer, topic, msg)
     await started.wait()
-    # the queued send waits for the first connection's write lock
+    # Both calls wait on the same lock. Only the peer-based send can reselect.
+    let scoped = sender.send(msg)
+    check not scoped.finished
     let queued = waggle.send(peer, topic, msg)
     release.fire()
 
     check:
       (await active).isOfError("write failed")
+      not (await scoped).get()
       (await queued).get()
       waggle.subscribers(topic) == @[peer]
     require second.writes.len == 1
@@ -1108,7 +1340,7 @@ suite "Waggle direct streams":
       stream = openStream()
       received = newAsyncQueue[ObjectPieces]()
       release = newAsyncEvent()
-      messages = (1 .. 2).mapIt(ObjectPieces(objectId: @[byte it]))
+      messages = (1 .. 2).mapIt(ObjectPieces(objectId: Opt.some(@[byte it])))
     proc onPieces(
         peer: PeerId, t: seq[byte], msg: ObjectPieces
     ) {.async: (raises: [CancelledError]).} =
@@ -1177,7 +1409,7 @@ suite "Waggle direct streams":
       # the first connection's topics share its limit
       first.queue.empty()
       # the second connection's limit is its own
-      second.queue.toSeq().mapIt(it.objectId) == @[shards[1].id]
+      second.queue.toSeq().mapIt(it.objectId.get()) == @[shards[1].id]
 
   asyncTest "recursive failure events are dropped per connection and topic":
     let
@@ -1262,9 +1494,9 @@ suite "Waggle direct streams":
     check:
       # the writer reports the write's error
       events[].filterIt(it.kind == WaggleEventKind.StreamFailed).mapIt(it.reason) ==
-        @[writeFailure.msg]
+        @[WaggleWriteFailedCause & ": " & writeFailure.msg]
       # the writer stopped at the failure, so shards[1] stays in the queue unwritten
-      session.queue.toSeq().mapIt(it.objectId) == @[shards[1].id]
+      session.queue.toSeq().mapIt(it.objectId.get()) == @[shards[1].id]
       # the ended subscription gives back shards[1]'s place in the queue limits
       waggle.links[0].queued == 0
       waggle.links[0].queuedBytes == 0
@@ -1362,7 +1594,9 @@ suite "Waggle direct streams":
         topic,
         link.id,
         stream.peerId,
-        ObjectPieces(objectId: objectId, piecesMetadata: Opt.some(@[byte firstPiece])),
+        ObjectPieces(
+          objectId: Opt.some(objectId), piecesMetadata: Opt.some(@[byte firstPiece])
+        ),
       ).isOk
       waggle.state.trackedObjects(topic, link.id) == 1
 

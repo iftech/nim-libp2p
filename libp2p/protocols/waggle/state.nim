@@ -206,7 +206,7 @@ proc prepare*(
     return ok(Opt.none(Transmission))
   let view = state.view(cache, connectionId, objectId, now)
   let action = ?shard.actionFromMetadata(peer, connectionId, view.peerBytes())
-  var tx = Transmission(view: view, message: ObjectPieces(objectId: objectId))
+  var tx = Transmission(view: view, message: ObjectPieces(objectId: Opt.some(objectId)))
   if action.send.isSome and not metadataOnly:
     let sending = action.send.get()
     if sending.peerMetadata == nil:
@@ -244,8 +244,10 @@ proc received*(
     msg: ObjectPieces,
     now = Moment.now(),
 ): Result[ReceiveAction, string] =
+  let id = msg.objectId.valueOr:
+    return ok(ReceiveAction(active: true, emit: true))
   let cache = ?state.topicState(topic, now)
-  let view = state.view(cache, connectionId, msg.objectId, now)
+  let view = state.view(cache, connectionId, id, now)
   var changed = false
   if msg.piecesMetadata.isSome:
     let data = msg.piecesMetadata.get()
@@ -259,7 +261,7 @@ proc received*(
   view.expires = now + state.lifetime
   if not changed and msg.pieces.isNone:
     return ok(ReceiveAction())
-  let shard = state.local(cache, msg.objectId).valueOr:
+  let shard = state.local(cache, id).valueOr:
     return ok(ReceiveAction(active: true, emit: true))
   let action = ?shard.actionFromMetadata(peer, connectionId, view.peerBytes())
   var outcome = ReceiveAction(active: true, emit: action.need)

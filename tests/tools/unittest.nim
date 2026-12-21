@@ -79,22 +79,26 @@ template asyncTest*(name: string, timeout: untyped, body: untyped): untyped =
         body
     )()
     try:
-      waitFor testFut.wait(timeout) #nolint
+      waitFor testFut.wait(timeout)
     except AsyncTimeoutError as exc:
       checkpoint "[TEST TIMEOUT] Test body exceeded its configured timeout of " &
         $timeout & "."
       try:
-        waitFor testFut.cancelAndWait().wait(asyncTestCleanupTimeout) #nolint
+        waitFor testFut.cancelAndWait().wait(asyncTestCleanupTimeout)
       except AsyncTimeoutError:
         checkpoint "[TIMEOUT] Timed out waiting for the test body to cancel."
       raise exc
 
 proc isBlockedAfter*[T](
-    fut: Future[T], timeout: Duration
+    fut: Future[T], timeout: Duration, cancel = false
 ): Future[bool] {.async: (raises: [CancelledError]).} =
-  ## Observe a future without cancelling it; the caller owns its cleanup.
+  ## Report whether `fut` is still pending after `timeout`.
+  ## With `cancel`, also cancel `fut`; otherwise the caller owns its cleanup.
   await sleepAsync(timeout) #nolint
-  return not fut.finished()
+  let blocked = not fut.finished()
+  if cancel:
+    await fut.cancelAndWait()
+  return blocked
 
 template isErrOf*(res: untyped, T: typedesc): bool =
   res.isErr() and res.error of T
