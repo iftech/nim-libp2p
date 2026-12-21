@@ -5,7 +5,7 @@
 
 {.push raises: [].}
 
-import std/sequtils
+import std/[importutils, sequtils]
 import chronos
 import ../../../libp2p/[builders, switch, wire, services/autorelayservice]
 import ../../../libp2p/services/hpservice {.all.}
@@ -36,6 +36,11 @@ proc stopHpSwitch(switch: Switch, service: HPService) {.async.} =
     await service.stop(switch)
   finally:
     await switch.stop()
+
+proc simulateObserverCleanup(service: HPService) =
+  privateAccess(HPService)
+  discard service.subscribedObservers.remove(service.onNewStatusHandler)
+  service.subscribedObservers = nil
 
 suite "Hole Punching":
   teardown:
@@ -183,6 +188,10 @@ suite "Hole Punching":
       peerSwitch.start(),
     )
     if restart:
+      await hpservice.stop(privatePeerSwitch)
+      await hpservice.start(privatePeerSwitch)
+      # Simulate a stop cancelled after the observer was unsubscribed.
+      simulateObserverCleanup(hpservice)
       await hpservice.stop(privatePeerSwitch)
       await hpservice.start(privatePeerSwitch)
 

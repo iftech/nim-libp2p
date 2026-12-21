@@ -183,8 +183,9 @@ method stop*(self: HPService, switch: Switch) {.async: (raises: [CancelledError]
   switch.connManager.removePeerEventHandler(
     self.newConnectedPeerHandler, PeerEventKind.Identified
   )
-  discard self.subscribedObservers.remove(self.onNewStatusHandler)
-  self.subscribedObservers = nil
+  if not self.subscribedObservers.isNil():
+    discard self.subscribedObservers.remove(self.onNewStatusHandler)
+    self.subscribedObservers = nil
   if not self.ownedProbe.isNil():
     await self.ownedProbe.stop(switch)
   await self.autoRelayService.stop(switch)
