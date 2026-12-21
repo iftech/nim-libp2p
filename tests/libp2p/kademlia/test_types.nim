@@ -4,6 +4,7 @@
 {.used.}
 
 import std/strformat
+import chronos
 import ../../../libp2p/[cid, protocols/kademlia, peerid]
 import ./utils
 import ../../tools/[unittest, crypto]
@@ -157,3 +158,12 @@ suite "KadDHT Types":
         block:
           discard ProvidedKey.init(provided.toKey())
       )
+
+  test "KadDHTConfig republishes provided keys before the provider records expire":
+    check KadDHTConfig.new().republishProvidedKeysInterval == 22.hours
+
+    expect AssertionDefect:
+      let cfg = KadDHTConfig.new(
+        republishProvidedKeysInterval = DefaultProviderExpirationInterval
+      )
+      checkpoint $cfg.republishProvidedKeysInterval

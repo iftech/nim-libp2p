@@ -138,7 +138,9 @@ suite "KadDHT - Add Provider":
       kads[0].providerExpiry(storedKey2, providerId) > originalExpiresAt2
 
   asyncTest "Start/stop providing":
-    let kads = setupKadSwitches(2, republishProvidedKeysInterval = 2.secs)
+    let kads = setupKadSwitches(
+      2, republishProvidedKeysInterval = TestProviderExpirationInterval div 2
+    )
     startAndDeferStop(kads)
 
     await connect(kads[0], kads[1])
@@ -222,9 +224,15 @@ suite "KadDHT - Add Provider":
       kads[1].providerCount() == 0
 
   asyncTest "Provider limits":
-    var senderConfig = testKadConfig(republishProvidedKeysInterval = chronos.hours(1))
+    var senderConfig = testKadConfig(
+      republishProvidedKeysInterval = chronos.hours(1),
+      providerExpirationInterval = DefaultProviderExpirationInterval,
+    )
     senderConfig.storeLimits.maxProvided = Opt.some(2)
-    var receiverConfig = testKadConfig(republishProvidedKeysInterval = chronos.hours(1))
+    var receiverConfig = testKadConfig(
+      republishProvidedKeysInterval = chronos.hours(1),
+      providerExpirationInterval = DefaultProviderExpirationInterval,
+    )
     receiverConfig.storeLimits.maxProviders = Opt.some(1)
     let kads = @[setupKad(senderConfig), setupKad(receiverConfig)]
     startAndDeferStop(kads)

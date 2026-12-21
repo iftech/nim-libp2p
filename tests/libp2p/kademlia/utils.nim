@@ -100,6 +100,8 @@ proc makeKeys*(T: typedesc[Key], count: int): seq[Key] =
     keys.add(MultiHash.digest("sha2-256", @[i.byte]).get().toKey())
   keys
 
+const TestProviderExpirationInterval* = 1.seconds ## provider TTL of the test configs
+
 proc testKadConfig*(
     validator: EntryValidator = PermissiveValidator(),
     selector: EntrySelector = CandSelector(),
@@ -110,7 +112,7 @@ proc testKadConfig*(
     timeout = 1.seconds,
     retries: int = DefaultRetries,
     providerRejection: bool = false,
-    providerExpirationInterval: Duration = 1.seconds,
+    providerExpirationInterval: Duration = TestProviderExpirationInterval,
     providerAddrTTL: Duration = DefaultProviderAddrTTL,
     recordExpirationInterval: Duration = DefaultRecordExpirationInterval,
     republishRegionBits: Opt[int] = Opt.none(int),
@@ -181,6 +183,7 @@ proc setupKadSwitches*(
     replication: int = DefaultReplication,
     beta: int = DefaultBeta,
     recordExpirationInterval: Duration = DefaultRecordExpirationInterval,
+    providerExpirationInterval: Duration = TestProviderExpirationInterval,
 ): seq[KadDHT] =
   var kads: seq[KadDHT]
   for i in 0 ..< count:
@@ -191,6 +194,7 @@ proc setupKadSwitches*(
       replication = replication,
       beta = beta,
       recordExpirationInterval = recordExpirationInterval,
+      providerExpirationInterval = providerExpirationInterval,
     )
     kads.add(setupKad(config, bootstrapNodes))
   kads
