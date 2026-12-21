@@ -91,6 +91,8 @@ const
   NatRelayClientNotMountedCause =
     "NATService: holePunching needs a RelayClient mounted on the switch"
   NatMountAutonatV2Cause = "NATService failed to mount AutonatV2Client"
+  NatHolePunchingScheduleIntervalCause =
+    "NATService: holePunching scheduleInterval cannot be used with explicit reachability"
   NatHolePunchingReachabilityCause =
     "NATService: holePunching and reachability are mutually exclusive; " &
     "holePunching already runs AutoNAT v1."
@@ -446,8 +448,8 @@ proc validateNATConfig*(
   config.holePunching.ifValue(hp):
     if hp.scheduleInterval.isSome() and config.reachability.isSome():
       return err(
-        "NATService: holePunching scheduleInterval cannot be used with explicit " &
-          "reachability; configure the reachability scheduleInterval instead"
+        "configure the reachability scheduleInterval instead",
+        NatHolePunchingScheduleIntervalCause,
       )
     if hp.maxNumRelays < 1:
       return err(NatMaxNumRelaysCause)
