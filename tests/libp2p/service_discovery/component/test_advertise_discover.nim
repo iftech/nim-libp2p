@@ -17,6 +17,7 @@ import
     protocols/service_discovery/service_discovery_metrics,
     protocols/service_discovery/types,
     switch,
+    utils/future,
   ]
 import ../../../../libp2p/protocols/kademlia/protobuf as kad_protobuf
 import
@@ -30,9 +31,8 @@ proc nextServiceTableCreated(disco: ServiceDiscovery): Future[void] =
   let createdFut = newFuture[void]("nextServiceTableCreated")
   let onServiceTableCreated = disco.rtManager.onServiceTableCreated
   disco.rtManager.onServiceTableCreated = proc(serviceId: ServiceId) =
-    disco.rtManager.onServiceTableCreated = onServiceTableCreated
     onServiceTableCreated(serviceId)
-    createdFut.complete()
+    createdFut.completeOnce()
   createdFut
 
 suite "Service Discovery Component - Advertise Discover":
