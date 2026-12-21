@@ -49,6 +49,15 @@ proc getCachedAd*(
     return peers[].getOpt(advertiser)
   Opt.none(CachedAd)
 
+proc cachedIps*(
+    c: AdvertisementCache, serviceId: ServiceId, advertiser: PeerId
+): seq[IpAddress] =
+  ## IPs of the cached ad, if any, without copying the ad itself.
+  c.byService.withValue(serviceId, peers):
+    peers[].withValue(advertiser, cachedAd):
+      return cachedAd[].ips
+  @[]
+
 proc remove(c: AdvertisementCache, serviceId: ServiceId, advertiser: PeerId) =
   c.byService.withValue(serviceId, peers):
     peers[].withValue(advertiser, cachedAd):

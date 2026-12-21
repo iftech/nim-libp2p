@@ -2,6 +2,7 @@
 # Copyright (c) Status Research & Development GmbH
 
 import std/net
+import ./ipaddr
 
 type
   IpTreeNode* = ref object
@@ -20,34 +21,18 @@ proc ipBytes(ip: IpAddress): seq[uint8] {.raises: [].} =
   of IpAddressFamily.IPv4:
     @(ip.address_v4)
   of IpAddressFamily.IPv6:
-    @(ip.address_v6[0 .. 7])
-
-const V4MappedPrefix = [0'u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff]
+    ip.ipv6Prefix(64)
 
 func canonicalIp*(ip: IpAddress): IpAddress {.raises: [].} =
-  ## Converts an IPv4-mapped IPv6 address (`::ffff:a.b.c.d`) to plain IPv4 and
-  ## masks other IPv6 addresses to their /64 prefix; IPv4 is returned unchanged.
-  ## Dual-stack sockets report IPv4 peers in this form, so without this one host
-  ## could appear as two IPs and dodge the IP-similarity score.
-  case ip.family
-  of IpAddressFamily.IPv4:
+  ## One key per network: IPv4-mapped IPv6 becomes IPv4, other IPv6 its /64.
+  ## Dual-stack sockets report IPv4 peers as ``::ffff:a.b.c.d``, so without this
+  ## one host could appear as two IPs and dodge the IP-similarity score.
+  if ip.family == IpAddressFamily.IPv4:
     ip
-  of IpAddressFamily.IPv6:
-    var isMapped = true
-    for i, b in V4MappedPrefix:
-      if ip.address_v6[i] != b:
-        isMapped = false
-        break
-    if isMapped:
-      return IpAddress(
-        family: IpAddressFamily.IPv4,
-        address_v4:
-          [ip.address_v6[12], ip.address_v6[13], ip.address_v6[14], ip.address_v6[15]],
-      )
-    var masked = ip.address_v6
-    for i in 8 .. 15:
-      masked[i] = 0'u8
-    IpAddress(family: IpAddressFamily.IPv6, address_v6: masked)
+  elif ip.isIPv4Mapped():
+    ip.mappedIPv4()
+  else:
+    ip.maskIPv6(64)
 
 proc treeRoot(ipTree: IpTree, ip: IpAddress): IpTreeNode =
   case ip.family

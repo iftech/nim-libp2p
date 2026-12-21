@@ -164,12 +164,11 @@ proc waitingTime*(
     w.ips.add(IpWait(key: ipKey, wait: ipWait))
     return w
 
-  let replaced = registrar.ads.getCachedAd(serviceId, advertiser)
+  let replacedIps = registrar.ads.cachedIps(serviceId, advertiser)
   for ip in advertiserIps:
     var n = registrar.ads.ipTree.countIp(ip)
-    replaced.ifValue(cached):
-      if ip in cached.ips:
-        dec n
+    if ip in replacedIps:
+      dec n
     let score =
       if n >= discoConfig.ipFree:
         1.0

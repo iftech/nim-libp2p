@@ -21,6 +21,35 @@ proc isIPv4*(ip: IpAddress): bool =
 proc isIPv6*(ip: IpAddress): bool =
   ip.family == IpAddressFamily.IPv6
 
+func isIPv4Mapped*(ip: IpAddress): bool =
+  ## ``::ffff:a.b.c.d`` (RFC 4291 2.5.5.2): an IPv4 address carried in IPv6.
+  ip.family == IpAddressFamily.IPv6 and
+    ip.address_v6.toOpenArray(0, 9) == [0'u8, 0, 0, 0, 0, 0, 0, 0, 0, 0] and
+    ip.address_v6[10] == 0xff'u8 and ip.address_v6[11] == 0xff'u8
+
+func mappedIPv4*(ip: IpAddress): IpAddress =
+  ## The IPv4 address inside ``::ffff:a.b.c.d``.
+  doAssert ip.isIPv4Mapped()
+  let a = ip.address_v6
+  IpAddress(family: IpAddressFamily.IPv4, address_v4: [a[12], a[13], a[14], a[15]])
+
+func ipv6Prefix*(ip: IpAddress, bits: static int): seq[byte] =
+  ## The leading ``bits`` of an IPv6 address, e.g. its /64 network or /56 site.
+  static:
+    doAssert bits in 8 .. 128 and bits mod 8 == 0, "prefix must be whole bytes"
+  doAssert ip.family == IpAddressFamily.IPv6
+  @(ip.address_v6.toOpenArray(0, bits div 8 - 1))
+
+func maskIPv6*(ip: IpAddress, bits: static int): IpAddress =
+  ## ``ip`` with everything past its leading ``bits`` zeroed, e.g. its /64 network.
+  static:
+    doAssert bits in 0 .. 128 and bits mod 8 == 0, "prefix must be whole bytes"
+  doAssert ip.family == IpAddressFamily.IPv6
+  var a = ip.address_v6
+  for i in bits div 8 ..< a.len:
+    a[i] = 0
+  IpAddress(family: IpAddressFamily.IPv6, address_v6: a)
+
 proc isGlobalIP*(ip: IpAddress): bool {.raises: [].} =
   ## Globally routable address of either family, so an IPv6 ULA is not global.
   initTAddress(ip, Port(0)).isGlobal()
