@@ -660,6 +660,22 @@ suite "NATService":
     await switch.stop()
     check nat.networkReachability() == NetworkReachability.Unknown
 
+  asyncTest "stopping hole punching resets transport reachability":
+    privateAccess(NATService)
+    for version in [AutonatV1, AutonatV2]:
+      let node = standardBuilder(@[TcpAutoAddress])
+        .withNAT(holePunchingConfig())
+        .withNAT(autonatConfig(version))
+        .build()
+      await node.start()
+      let nat = findNatService(node)
+      await nat.observers.notify(NetworkReachability.NotReachable, Opt.some(1.0))
+      check node.transports.len > 0
+      check node.transports.allIt(it.networkReachability == NetworkReachability.NotReachable)
+      await node.stop()
+      check nat.networkReachability() == NetworkReachability.Unknown
+      check node.transports.allIt(it.networkReachability == NetworkReachability.Unknown)
+
   asyncTest "autonat v2 survives stop/start cycle":
     let switch = makeSwitch(autonatConfig(AutonatV2), @[TcpAutoAddress])
     await switch.start()

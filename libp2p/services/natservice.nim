@@ -615,6 +615,8 @@ proc stopReachability(
     await self.reachability.stop(switch)
   if not self.holePunching.isNil():
     await self.holePunching.stop(switch)
+    for transport in switch.transports:
+      transport.networkReachability = NetworkReachability.Unknown
 
 method stop*(self: NATService, switch: Switch) {.async: (raises: [CancelledError]).} =
   info "Stopping NATService"
