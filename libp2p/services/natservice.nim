@@ -448,7 +448,8 @@ proc validateNATConfig*(
   config.holePunching.ifValue(hp):
     if hp.scheduleInterval.isSome() and config.reachability.isSome():
       return err(
-        "configure the reachability scheduleInterval instead",
+        "configure reachability scheduleInterval for AutoNAT v1 or " &
+          "v2ServiceConfig scheduleInterval for AutoNAT v2 instead",
         NatHolePunchingScheduleIntervalCause,
       )
     if hp.maxNumRelays < 1:
