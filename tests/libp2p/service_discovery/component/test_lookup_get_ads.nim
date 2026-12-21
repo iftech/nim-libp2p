@@ -64,6 +64,28 @@ suite "Service Discovery Component - Lookup Get Ads":
     check found.get().len == 1
     check found.containsPeer(advertiserNode)
 
+  asyncTest "a stopped registrar returns no ads when targeted by lookup":
+    let registrarNode = setupServiceDiscoveryNode()
+    let discovererNode = setupServiceDiscoveryNode()
+    startAndDeferStop(@[registrarNode, discovererNode])
+    await connect(registrarNode, discovererNode)
+
+    let serviceName = "stopped-service"
+    let serviceId = serviceName.hashServiceId()
+    # The registrar caches an ad for the lookup to find.
+    registrarNode.registrar.seedAd(serviceId, makeAdvertisement(serviceName))
+
+    # A started registrar answers the lookup with its cached ad.
+    check (await discovererNode.lookup(serviceId)).get().len == 1
+
+    # Discovery stops on the registrar while its switch keeps running.
+    await registrarNode.stop()
+
+    let found = await discovererNode.lookup(serviceId)
+    check:
+      # The stopped registrar refuses the GET_ADS.
+      found.get().len == 0
+
   asyncTest "lookup queries closer peers learned during the same lookup":
     let conf = ServiceDiscoveryConfig.new(safetyParam = 0.0)
     # The relay sits in bucket 0 and the holder in bucket 1, so the discoverer's
