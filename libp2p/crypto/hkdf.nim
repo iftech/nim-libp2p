@@ -7,6 +7,8 @@
 
 import nimcrypto/[hash, hmac, sha2, utils]
 
+export sha256
+
 type HkdfResult*[len: static int] = array[len, byte]
 
 func extract[T: sha256](salt, ikm: openArray[byte]): MDigest[T.bits] =

@@ -27,6 +27,8 @@ export results
 # This is workaround for Nim `import` bug.
 export sha, sha2, keccak, blake2, hash, utils, vbuffer
 
+export MultiBase, MultiCodec
+
 const
   MaxHashSize* = 128
   ErrIncorrectName = "Incorrect hash name"

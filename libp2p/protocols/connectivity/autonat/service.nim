@@ -15,6 +15,8 @@ import ../../../crypto/crypto
 
 export reachabilityobservers
 
+export AutonatClient, Opt, Rng, Switch
+
 logScope:
   topics = "libp2p autonat"
 

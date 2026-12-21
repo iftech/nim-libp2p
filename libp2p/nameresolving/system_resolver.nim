@@ -13,6 +13,8 @@ import ../crypto/rng
 import ../results
 import ../utils/blockingpool
 
+export NameResolver, Rng
+
 logScope:
   topics = "libp2p systemresolver"
 

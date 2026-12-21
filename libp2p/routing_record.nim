@@ -21,6 +21,8 @@ type
     seqNo* {.fieldNumber: 2, pint.}: uint64
     addresses* {.fieldNumber: 3.}: seq[AddressInfo]
 
+type RoutingPeerRecord* = PeerRecord
+
 proc getIPs*(addrsInfos: seq[AddressInfo]): seq[IpAddress] =
   addrsInfos.mapIt(it.address).getIPs()
 

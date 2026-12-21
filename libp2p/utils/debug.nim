@@ -25,12 +25,11 @@ import
   protobuf_serialization,
   protobuf_serialization/pkg/results,
   protobuf_serialization/std/enums,
-  stream/connection,
-  protocols/secure/secure,
-  multiaddress,
-  peerid,
-  varint,
-  muxers/mplex/coder
+  ../protocols/secure/secure,
+  ../multiaddress,
+  ../peerid,
+  ../varint,
+  ../muxers/mplex/coder
 
 from times import
   getTime, toUnix, fromUnix, nanosecond, format, Time, NanosecondRange, initTime

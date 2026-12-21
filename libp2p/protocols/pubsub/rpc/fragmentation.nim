@@ -4,6 +4,8 @@
 {.push raises: [].}
 
 import chronicles, protobuf_serialization, protobuf_serialization/codec
+import protobuf_serialization/pkg/results
+import ../../../peerid
 import ./messages
 
 logScope:

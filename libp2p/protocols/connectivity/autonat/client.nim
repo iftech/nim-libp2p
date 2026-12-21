@@ -8,6 +8,8 @@ import chronos, chronicles
 import ../../../switch, ../../../multiaddress, ../../../peerid
 import types
 
+export LPError, MultiAddress, PeerId, Result, Switch
+
 logScope:
   topics = "libp2p autonat"
 

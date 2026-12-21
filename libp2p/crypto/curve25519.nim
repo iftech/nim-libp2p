@@ -17,6 +17,8 @@ from stew/assign2 import assign
 import rng
 export results
 
+export Rng
+
 const Curve25519KeySize* = 32
 
 type
