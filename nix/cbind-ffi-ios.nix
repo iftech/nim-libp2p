@@ -185,12 +185,12 @@ EOF
 
     echo "== Generating C bindings =="
     nim c $commonArgs --app:lib -d:ffiGenBindings -d:targetLang=c \
-      -d:ffiOutputDir=cbind/c_bindings -d:ffiSrcPath=libp2p.nim \
+      -d:ffiOutputDir=c_bindings -d:ffiSrcPath=libp2p.nim \
       -o:/dev/null cbind/libp2p.nim
 
     echo "== Generating CDDL schema =="
     nim c $commonArgs --app:lib -d:ffiGenBindings -d:targetLang=cddl \
-      -d:ffiOutputDir=cbind/cddl_bindings -d:ffiSrcPath=libp2p.nim \
+      -d:ffiOutputDir=cddl_bindings -d:ffiSrcPath=libp2p.nim \
       -o:/dev/null cbind/libp2p.nim
 
     mkdir -p cbind/c_bindings/tinycbor

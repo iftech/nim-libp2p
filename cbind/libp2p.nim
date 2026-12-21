@@ -260,9 +260,13 @@ const PubsubDropDepth = EventQueueCapacity * 3 div 4
 var droppingEvents {.threadvar.}: bool
 
 proc admitEvent(event: string, limit = EventQueueCapacity): bool =
-  # A full queue marks the library stuck for good; only this thread enqueues.
+  # Only this thread enqueues, so the queue cannot grow between check and send.
   let q = ffiCurrentEventQueue
-  if not q.isNil() and q[].eventQueueLen() < limit:
+  var queued = limit
+  if not q.isNil():
+    withLock q[].lock:
+      queued = q[].count
+  if queued < limit:
     droppingEvents = false
     return true
 

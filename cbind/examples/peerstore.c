@@ -22,9 +22,9 @@ static void on_peers(int ec, const PeersResponse *reply, const char *em,
   if (reply) {
     w->n = reply->peerIds.len < MAX_PEERS ? reply->peerIds.len : MAX_PEERS;
     for (size_t i = 0; i < w->n; i++)
-      if (reply->peerIds.data[i].data)
+      if (reply->peerIds.data[i])
         snprintf(w->peerIds[i], sizeof(w->peerIds[i]), "%s",
-                 reply->peerIds.data[i].data);
+                 reply->peerIds.data[i]);
   }
   if (em)
     snprintf(w->err, sizeof(w->err), "%s", em);
@@ -71,7 +71,7 @@ static void on_entry(int ec, const PeerStoreEntryResponse *reply,
 }
 
 static LibP2PCtx *createNode(const char *addr, const char *label) {
-  NimFfiStr slot = nimffi_str(addr);
+  const char *slot = addr;
   Libp2pConfig cfg;
   memset(&cfg, 0, sizeof(cfg));
   cfg.addrs.data = &slot;
@@ -104,12 +104,11 @@ int main(void) {
   printf("Peer to store: %s\n", oi.peerId);
 
   // add_peer: merge the peer's addresses and a protocol into the store.
-  NimFfiStr addrs[MAX_ADDRS];
+  const char *addrs[MAX_ADDRS];
   for (size_t i = 0; i < oi.naddrs; i++)
-    addrs[i] = nimffi_str(oi.addrs[i]);
-  NimFfiStr proto = nimffi_str(Proto);
-  AddPeerRequest addReq = {
-      nimffi_str(oi.peerId), {addrs, oi.naddrs}, {&proto, 1}};
+    addrs[i] = oi.addrs[i];
+  const char *proto = Proto;
+  AddPeerRequest addReq = {oi.peerId, {addrs, oi.naddrs}, {&proto, 1}};
   if (!AWAIT_BOOL(bw,
                   libp2p_ctx_peerstore_add_peer(local, &addReq, on_bool, &bw),
                   "add_peer"))
@@ -121,8 +120,7 @@ int main(void) {
     goto cleanup;
   EntryWaiter entry;
   memset(&entry, 0, sizeof(entry));
-  libp2p_ctx_peerstore_get_peer_info(local, nimffi_str(oi.peerId), on_entry,
-                                     &entry);
+  libp2p_ctx_peerstore_get_peer_info(local, oi.peerId, on_entry, &entry);
   wait_done(&entry.done);
   if (entry.err_code != 0) {
     fprintf(stderr, "get_peer_info: %s\n",
@@ -137,10 +135,9 @@ int main(void) {
   }
 
   // delete_peer: the store no longer holds it.
-  if (!AWAIT_BOOL(bw,
-                  libp2p_ctx_peerstore_delete_peer(local, nimffi_str(oi.peerId),
-                                                   on_bool, &bw),
-                  "delete_peer"))
+  if (!AWAIT_BOOL(
+          bw, libp2p_ctx_peerstore_delete_peer(local, oi.peerId, on_bool, &bw),
+          "delete_peer"))
     goto cleanup;
   if (!get_peers(local, &peers))
     goto cleanup;

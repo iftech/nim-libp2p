@@ -211,7 +211,7 @@ static bool readOnReleasedStreamFails(LibP2PCtx *client, LibP2PCtx *server,
 }
 
 static LibP2PCtx *createNode(const char *label) {
-  NimFfiStr addrSlot = nimffi_str("/ip4/127.0.0.1/tcp/0");
+  const char *addrSlot = "/ip4/127.0.0.1/tcp/0";
   Libp2pConfig cfg;
   memset(&cfg, 0, sizeof(cfg));
   cfg.addrs.data = &addrSlot;
@@ -230,8 +230,7 @@ int main(void) {
 
   BoolWaiter bw;
   if (!AWAIT_BOOL(bw,
-                  libp2p_ctx_mount_protocol(server, nimffi_str(SilentProto),
-                                            on_bool, &bw),
+                  libp2p_ctx_mount_protocol(server, SilentProto, on_bool, &bw),
                   "mount_protocol") ||
       !AWAIT_BOOL(bw, libp2p_ctx_start(server, on_bool, &bw), "start server")) {
     libp2p_ctx_destroy(server);
@@ -254,14 +253,11 @@ int main(void) {
   if (!AWAIT_BOOL(bw, libp2p_ctx_start(client, on_bool, &bw), "start client"))
     goto cleanup;
 
-  NimFfiStr dialAddrs[MAX_ADDRS];
+  const char *dialAddrs[MAX_ADDRS];
   for (size_t i = 0; i < pw.naddrs; i++)
-    dialAddrs[i] = nimffi_str(pw.addrs[i]);
-  DialRequest dialReq = {nimffi_str(pw.peerId),
-                         nimffi_str(SilentProto),
-                         {dialAddrs, pw.naddrs},
-                         false,
-                         0};
+    dialAddrs[i] = pw.addrs[i];
+  DialRequest dialReq = {
+      pw.peerId, SilentProto, {dialAddrs, pw.naddrs}, false, 0};
   if (readTimesOut(client, server, &dialReq) &&
       secondReadRejected(client, server, &dialReq) &&
       readAcceptedAfterSuccess(client, server, &dialReq) &&
