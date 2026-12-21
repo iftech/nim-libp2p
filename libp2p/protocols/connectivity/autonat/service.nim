@@ -89,7 +89,7 @@ proc doesPeerHaveIncomingConn(switch: Switch, peerId: PeerId): bool =
 
 proc handleAnswer(
     self: AutonatService, ans: NetworkReachability
-): Future[bool] {.async: (raises: [CancelledError]).} =
+): Future[bool] {.raises: [CancelledError].} =
   if ans == Unknown:
     return
 

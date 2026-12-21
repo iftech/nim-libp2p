@@ -21,7 +21,7 @@ func extract[T: sha256](salt, ikm: openArray[byte]): MDigest[T.bits] =
 func hkdf*[T: sha256, len: static int](
     _: type[T],
     salt, ikm, info: openArray[byte],
-    outputs: var openArray[HkdfResult[len]],
+    outputs: var openArray[array[len, byte]],
 ) =
   ## `outputs` is one continuous OKM stream: `outputs[1]` continues `outputs[0]`.
   const hashLen = T.bits div 8

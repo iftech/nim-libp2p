@@ -54,16 +54,3 @@ else:
     muxer, mplex, transport, tcptransport, noise, errors, cid, multihash, multicodec,
     logging, builders, pubsub, quictransport
   export protocodec
-
-  converter toProtoCodec*(s: string): ProtoCodec {.deprecated: "use ProtoCodec(s)".} =
-    ## Compatibility for downstream code that passes string literals as codecs.
-    ProtoCodec(s)
-
-  converter toProtoCodecs*(
-      s: seq[string]
-  ): seq[ProtoCodec] {.deprecated: "use seq[ProtoCodec]".} =
-    ## Compatibility for downstream code that builds codec lists from strings.
-    var codecs = newSeqOfCap[ProtoCodec](len(s))
-    for codec in s:
-      codecs.add(ProtoCodec(codec))
-    codecs

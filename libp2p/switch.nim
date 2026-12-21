@@ -30,12 +30,13 @@ import
   dialer,
   address_manager,
   observedaddrmanager,
+  protocodec,
   utils/future,
   crypto/rng
 
 export
   connmanager, upgrade, dialer, peerstore, address_manager, observedaddrmanager,
-  local_peer_info
+  local_peer_info, protocodec
 
 logScope:
   topics = "libp2p switch"
