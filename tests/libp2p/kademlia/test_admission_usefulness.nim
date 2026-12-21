@@ -6,7 +6,7 @@
 import chronos, results, sequtils, tables
 import ../../../libp2p/[protocols/kademlia, switch, builders]
 import ../../../libp2p/utils/future
-import ../../tools/[lifecycle, unittest, multiaddress, metrics_utils]
+import ../../tools/[lifecycle, unittest, multiaddress, metrics_utils, switch_builder]
 import ./utils.nim
 
 const TestBucket = 0
@@ -16,7 +16,8 @@ proc fillBucket(kad: KadDHT, idx: int, count: int, spendRotation = true) =
   let rt = kad.rtable
   while idx >= rt.buckets.len or rt.buckets[idx].peers.len < count:
     let filler = rt.randomKeyInBucket(idx, rng()).expect("bucket is reachable")
-    doAssert rt.insert(filler)
+    let inserted = rt.insert(filler)
+    doAssert inserted
   if spendRotation:
     rt.buckets[idx].lastRotation = Opt.some(Moment.now())
 
@@ -42,6 +43,25 @@ proc candidatesInBucket(kad: KadDHT, idx: int, count: int): seq[PeerInfo] =
     )
   )
 
+proc setupKadPair(replication = 1, beta = 1): seq[KadDHT] =
+  ## Two KadDHT nodes whose keys fall in each other's ``TestBucket``,
+  ## so ``fillBucketFor`` always targets a reachable bucket.
+  let a = setupKad(testKadConfig(replication = replication, beta = beta))
+  var bKey: PrivateKey
+  for _ in 0 ..< 10_000:
+    let candidate = PrivateKey.random()
+    let pid = PeerId.init(candidate).tryGet()
+    if a.rtable.bucketIndex(pid.toKey()) == TestBucket:
+      bKey = candidate
+      break
+  doAssert a.rtable.bucketIndex(PeerId.init(bKey).tryGet().toKey()) == TestBucket
+  let bSwitch = makeStandardSwitchBuilder(TcpAutoAddress).withPrivateKey(bKey).build()
+  let b = KadDHT.new(
+    bSwitch, @[], testKadConfig(replication = replication, beta = beta), rng(), true
+  )
+  b.switch.mount(b)
+  @[a, b]
+
 proc cancelProbes(kad: KadDHT) {.async: (raises: []).} =
   let probes = move kad.admissionProbes
   await noCancel probes.values.toSeq().cancelAndWait()
@@ -51,7 +71,7 @@ suite "KadDHT - Admission usefulness":
     checkTrackers()
 
   asyncTest "two peers whose buckets for each other are full do not probe each other":
-    let kads = setupKadSwitches(2, replication = 1, beta = 1)
+    let kads = setupKadPair(replication = 1, beta = 1)
     startAndDeferStop(kads)
     let (a, b) = (kads[0], kads[1])
 
@@ -173,7 +193,7 @@ suite "KadDHT - Admission usefulness":
     await kad.cancelProbes()
 
   asyncTest "an inbound requester with no seat in the table gets no probe back":
-    let kads = setupKadSwitches(2, replication = 1, beta = 1)
+    let kads = setupKadPair(replication = 1, beta = 1)
     startAndDeferStop(kads)
     let (a, b) = (kads[0], kads[1])
 
@@ -185,11 +205,11 @@ suite "KadDHT - Admission usefulness":
     let before = metricValue(kad_messages_sent, [$MessageType.findNode])
     let notUsefulBefore = metricValue(kad_admission_probes_not_useful)
     discard await a.dispatchFindNode(b.switch.peerId, b.switch.peerId.toKey())
-    # B replies before it admits the requester, so let that land.
-    await sleepAsync(500.milliseconds)
+    # B replies before it admits the requester; wait for that admission to land.
+    checkUntilTimeout:
+      metricValue(kad_admission_probes_not_useful) == notUsefulBefore + 1
 
     check:
       b.admissionProbes.len == 0
       not b.rtable.contains(a.switch.peerId.toKey())
-      metricValue(kad_admission_probes_not_useful) == notUsefulBefore + 1
       metricValue(kad_messages_sent, [$MessageType.findNode]) - before == 1.0

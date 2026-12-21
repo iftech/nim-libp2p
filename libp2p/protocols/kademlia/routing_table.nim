@@ -186,7 +186,9 @@ proc rotationVictim(rtable: RoutingTable, bucket: Bucket): int =
     Bucket(peers: byAge[byAge.len div 2 .. ^1]).oldestPeer(rtable.registry)
   bucket.peers.find(victim)
 
-proc usefulNewPeer*(rtable: RoutingTable, nodeId: Key, now = Moment.now()): bool =
+proc usefulNewPeer*(
+    rtable: RoutingTable, nodeId: Key, now = Moment.now()
+): bool {.raises: [].} =
   ## Whether ``insert(probed = true)`` could add ``nodeId`` at ``now``.
   if rtable.detached or nodeId == rtable.selfId or nodeId == rtable.localNodeId:
     return false
@@ -196,11 +198,12 @@ proc usefulNewPeer*(rtable: RoutingTable, nodeId: Key, now = Moment.now()): bool
   let bucket = rtable.buckets[idx]
   if peerIndexInBucket(bucket, nodeId).isSome():
     return false
-  bucket.peers.len < rtable.config.replication or
-    rtable.replaceableCandidate(bucket, rtable.config.usefulnessGracePeriod, now).isSome() or
-    bucket.canRotate(now)
+  bucket.peers.len < rtable.config.replication or bucket.canRotate(now) or
+    rtable.replaceableCandidate(bucket, rtable.config.usefulnessGracePeriod, now).isSome()
 
-proc usefulNewPeer*(rtable: RoutingTable, peerId: PeerId, now = Moment.now()): bool =
+proc usefulNewPeer*(
+    rtable: RoutingTable, peerId: PeerId, now = Moment.now()
+): bool {.raises: [].} =
   rtable.usefulNewPeer(peerId.toKey(), now)
 
 proc tryReplacePeer(
