@@ -651,7 +651,7 @@ suite "Key interface test suite":
       info = fromHex("0xf0f1f2f3f4f5f6f7f8f9")
       truth =
         "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865"
-    var output: array[1, array[42, byte]]
+    var output: array[1, HkdfResult[42]]
 
     sha256.hkdf(salt, ikm, info, output)
     check output[0].toHex(true) == truth
@@ -663,7 +663,7 @@ suite "Key interface test suite":
       info = fromHex("")
       truth =
         "8da4e775a563c18f715f802a063c5a31b8a11f5c5ee1879ec3454e5f3c738d2d9d201395faa4b61a96c8"
-    var output: array[1, array[42, byte]]
+    var output: array[1, HkdfResult[42]]
 
     sha256.hkdf(salt, ikm, info, output)
     check output[0].toHex(true) == truth
@@ -677,7 +677,7 @@ suite "Key interface test suite":
         "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf" &
         "34007208d5b887185865b4b0a85a993b89b9b65683d60f0106d28fff039d0b6f" &
         "3408900c0f2a9d4463de83622056be50a881bebf2b983ab43e069912f0a57582"
-    var output: array[3, array[32, byte]]
+    var output: array[3, HkdfResult[32]]
 
     sha256.hkdf(salt, ikm, info, output)
     check output[0].toHex(true) & output[1].toHex(true) & output[2].toHex(true) == truth

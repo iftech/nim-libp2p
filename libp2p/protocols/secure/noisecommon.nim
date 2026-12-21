@@ -193,7 +193,7 @@ proc init*(_: type[SymmetricState], protocolName: string): SymmetricState =
   SymmetricState(h: h, ck: h.data.intoChaChaPolyKey, cs: CipherState(k: EmptyKey))
 
 proc mixKey*(ss: var SymmetricState, ikm: ChaChaPolyKey) =
-  var temp_keys: array[2, ChaChaPolyKey]
+  var temp_keys: array[2, HkdfResult[len(ChaChaPolyKey)]]
   sha256.hkdf(ss.ck, ikm, [], temp_keys)
   ss.ck = temp_keys[0]
   ss.cs = CipherState(k: temp_keys[1])
@@ -219,7 +219,7 @@ proc mixHash*(ss: var SymmetricState, data: openArray[byte]) =
 
 # We might use this for other handshake patterns/tokens
 proc mixKeyAndHash(ss: var SymmetricState, ikm: openArray[byte]) {.used.} =
-  var temp_keys: array[3, ChaChaPolyKey]
+  var temp_keys: array[3, HkdfResult[len(ChaChaPolyKey)]]
   sha256.hkdf(ss.ck, ikm, [], temp_keys)
   ss.ck = temp_keys[0]
   ss.mixHash(temp_keys[1])
@@ -252,7 +252,7 @@ proc decryptAndHash*(
   decrypted
 
 proc split(ss: var SymmetricState): tuple[cs1, cs2: CipherState] =
-  var temp_keys: array[2, ChaChaPolyKey]
+  var temp_keys: array[2, HkdfResult[len(ChaChaPolyKey)]]
   sha256.hkdf(ss.ck, [], [], temp_keys)
   return (CipherState(k: temp_keys[0]), CipherState(k: temp_keys[1]))
 
