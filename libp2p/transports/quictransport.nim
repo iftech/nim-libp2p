@@ -29,7 +29,9 @@ export transport
 logScope:
   topics = "libp2p quic"
 
-const QuicHolePunchPacketSize* = 64
+const
+  QuicHolePunchPacketSize* = 64
+  CodeOutOfRange = 0x1008'u32
 
 type
   P2PConnection = connection.Connection
@@ -71,6 +73,7 @@ proc new(
   let quicstream = QuicStream(
     session: session,
     stream: stream,
+    muxerStreamId: Opt.some(stream.id),
     timeout: timeout,
     observedAddr: oaddr,
     localAddr: laddr,
@@ -152,8 +155,30 @@ method closeWrite*(stream: QuicStream) {.async: (raises: []).} =
   except CancelledError, StreamError:
     discard
 
+method join*(stream: QuicStream) {.async: (raises: [CancelledError]).} =
+  # After FIN, a peer can still stop our writes while no I/O is pending.
+  let local = stream.closeEvent.wait()
+  let native = stream.stream.closed.wait()
+  try:
+    await (local or native)
+    if not stream.isClosed:
+      await stream.close()
+  finally:
+    await local.cancelAndWait()
+    await native.cancelAndWait()
+
+method remoteResetCode*(stream: QuicStream): Opt[uint32] =
+  let native = stream.stream
+  let code =
+    if native.readResetCode.isSome: native.readResetCode else: native.writeResetCode
+  if code.isNone:
+    return Opt.none(uint32)
+  if code.get() > uint32.high.uint64:
+    return Opt.some(CodeOutOfRange)
+  Opt.some(code.get().uint32)
+
 method resetImpl*(stream: QuicStream) {.async: (raises: []).} =
-  stream.stream.reset()
+  stream.stream.reset(stream.localResetCode.get(0'u32))
   stream.isEof = true
   stream.session.streams.excl(stream)
   await procCall P2PConnection(stream).closeImpl()

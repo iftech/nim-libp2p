@@ -7,6 +7,12 @@ publish = false
 [dependencies]
 anyhow = "1"
 futures = "0.3"
-libp2p = { version = "=0.56.0", features = ["noise", "yamux", "tcp", "tokio"] }
+libp2p = { git = "https://github.com/dknopik/rust-libp2p", rev = "f2cdd3990bb8cf2bec90f0145fb639768e9514ef", features = ["ed25519", "noise", "yamux", "tcp", "tokio", "quic"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
-waggle = { git = "https://github.com/sigp/waggle", rev = "4a42568b77e703e15c954160d229af4bce98a6eb" }
+waggle = { git = "https://github.com/sigp/waggle-rs", rev = "eefbdbd5441dd5dc34c67b70c0fc5fa8534be321" }
+
+[patch.crates-io]
+# Stream resets with an error code are not part of a `yamux` release yet. `rust-libp2p` patches
+# this in its own workspace, which does not carry over to the crates that depend on it.
+# TODO: Remove this once `libp2p-yamux` depends on a published `yamux`.
+yamux = { git = "https://github.com/libp2p/rust-yamux", rev = "057584bf6d5a538331ac53824e2ed94060b4c3b4" }

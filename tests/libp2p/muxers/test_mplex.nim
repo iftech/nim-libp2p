@@ -1097,14 +1097,14 @@ suite "Mplex":
       await mplexDialFut
       await acceptFut
 
-    asyncTest "Connection.reset aborts the dialer stream":
+    asyncTest "coded reset falls back to an ordinary Mplex reset":
       let transport1 = TcpTransport.new(upgrade = Upgrade())
 
       proc acceptHandler() {.async.} =
         let conn = await transport1.accept()
         let mplexListen = Mplex.new(conn)
         mplexListen.streamHandler = proc(stream: MuxedStream) {.async: (raises: []).} =
-          await stream.reset()
+          await stream.reset(0x8ef53bcf'u32)
 
         await mplexListen.handle()
         await mplexListen.close()
@@ -1121,6 +1121,8 @@ suite "Mplex":
 
       expect LPStreamResetError:
         discard await stream.readLp(1024)
+      check stream.remoteResetCode.isNone
+      check stream.muxerStreamId.isSome
       expect LPStreamResetError:
         await stream.writeLp("HELLO")
 

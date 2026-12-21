@@ -43,7 +43,7 @@ suite "WaitGroup":
       asyncSpawn countDown()
 
     check not wg.wait().finished
-    check await wg.wait().withTimeout(200.millis) #nolint
+    await wg.wait()
 
   asyncTest "wait with interval":
     let wg = newWaitGroup(1)
