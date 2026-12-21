@@ -258,7 +258,6 @@ suite "Advertiser - addProvidedService":
     check disco.advertiser.running.len() == 3
 
   asyncTest "a remote registration task keeps running after Confirmed":
-    # The default advertExpiry outlasts the test.
     let disco = setupServiceDiscoveryNode()
     # Use a FaultStream to answer the REGISTER with Confirmed instead of a registrar node.
     let stream = FaultStream.new(
@@ -279,7 +278,7 @@ suite "Advertiser - addProvidedService":
     # One registrar, so addProvidedService starts one remote task.
     let registrarPeerId = PeerId.random()
     check disco.rtable.insert(registrarPeerId)
-    # Without an address the REGISTER fails before the dial.
+    # The advertiser sends REGISTER only to a peer with an address in the peerStore.
     disco.switch.peerStore[AddressBook][registrarPeerId] =
       @[makeMultiAddress("127.0.0.1")]
 
@@ -289,7 +288,7 @@ suite "Advertiser - addProvidedService":
     let task = disco.advertiser.running.toSeq()[0]
     check:
       stream.reads > 0
-      # The remote task keeps running after Confirmed.
+      # After Confirmed the task sleeps for advertExpiry, 900 s by default, before it ends.
       not task.fut.finished()
 
 suite "Advertiser - caller-supplied advertisement":
@@ -638,7 +637,7 @@ suite "Advertiser - maintainRegistrations":
           register: Opt.some(
             RegisterMessage(
               status: Opt.some(RegistrationStatus.Wait),
-              # The ticket's Wait outlasts the test.
+              # The ticket tells the task to wait 3000 s before it sends REGISTER again.
               ticket: Opt.some(makeTicket()),
             )
           ),
@@ -656,13 +655,13 @@ suite "Advertiser - maintainRegistrations":
     # One registrar, so addProvidedService starts one remote task.
     let registrarPeerId = PeerId.random()
     check disco.rtable.insert(registrarPeerId)
-    # Without an address the REGISTER fails before the dial.
+    # The advertiser sends REGISTER only to a peer with an address in the peerStore.
     disco.switch.peerStore[AddressBook][registrarPeerId] =
       @[makeMultiAddress("127.0.0.1")]
 
     # The stream never suspends, so the task reads Wait inside addProvidedService.
     check disco.addProvidedService(service).isOk()
-    let waitingTask = toSeq(disco.advertiser.running)[0]
+    let waitingTask = disco.advertiser.running.toSeq()[0]
     # The remote task read the registrar's Wait reply.
     check stream.reads > 0
 
@@ -677,7 +676,7 @@ suite "Advertiser - maintainRegistrations":
 
     check:
       # The task told to Wait keeps the bucket's only registration slot.
-      toSeq(disco.advertiser.running) == @[waitingTask]
+      disco.advertiser.running.toSeq() == @[waitingTask]
       not waitingTask.fut.finished()
 
 suite "Advertiser - removeProvidedService":
