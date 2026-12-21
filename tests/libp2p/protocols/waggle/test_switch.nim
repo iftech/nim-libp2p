@@ -275,8 +275,7 @@ suite "Waggle switch integration":
     # a first publish, then an unchanged republish, which retries rejected transmissions
     for _ in 0 ..< 2:
       check:
-        nodes[0].waggle.publish(topic, snapshot).error ==
-          "Message not sent on any connection"
+        nodes[0].waggle.publish(topic, snapshot).error == WaggleNotSentCause
         # publish emits its events before it returns
         nodes[0].events.len == 1
       let rejected = nodes[0].events.popFirstNoWait()
@@ -398,7 +397,7 @@ suite "Waggle switch integration":
     check:
       refused.peerId == nodes[1].switch.peerId
       refused.topicId.len == 0
-      refused.reason == "Waggle stream limit reached"
+      refused.reason == WaggleStreamLimitCause
     discard await nodes[1].waitForEvent(WaggleEventKind.StreamFailed)
     check nodes[0].events.len == 0
 
@@ -418,6 +417,6 @@ suite "Waggle switch integration":
     check:
       refused.peerId == nodes[2].switch.peerId
       refused.topicId.len == 0
-      refused.reason == "Waggle stream limit reached"
+      refused.reason == WaggleStreamLimitCause
     discard await nodes[2].waitForEvent(WaggleEventKind.StreamFailed)
     check nodes[0].events.len == 0

@@ -160,24 +160,36 @@ proc updateLowerBounds*(
 
 const OversizedAdvertisementCause* = "oversized"
 
+const
+  RegMissingAdvertisementCause* = "advertisement not set"
+    ## Error cause of `isValidAdvertisement`.
+  RegUndecodableCause* = "cannot decode" ## Error cause of `isValidAdvertisement`.
+  RegOversizedServiceDataCause* = "oversized service data"
+    ## Error cause of `isValidAdvertisement`.
+  RegServiceMismatchCause* = "message & advertisement service mismatch"
+    ## Error cause of `isValidAdvertisement`.
+  RegTicketMismatchCause = "message & ticket advertisement mismatch"
+  RegTicketInvalidCause = "ticket fails verification"
+  RegTicketExpiredCause = "ticket outside valid time window"
+
 proc isValidAdvertisement*(
     regMsg: RegisterMessage, serviceId: ServiceId
 ): LPResult[Advertisement] =
   let advertisment = regMsg.advertisement.valueOr:
-    return err("advertisement not set")
+    return err(RegMissingAdvertisementCause)
 
   if advertisment.len > MaxXPRSize:
     return err(OversizedAdvertisementCause)
 
   let ad = Advertisement.decode(advertisment).valueOr:
-    return err(error, "cannot decode")
+    return err(error, RegUndecodableCause)
 
   for svc in ad.data.services:
     if not svc.isValid():
-      return err("oversized service data")
+      return err(RegOversizedServiceDataCause)
 
   if not ad.advertisesService(serviceId):
-    return err("message & advertisement service mismatch")
+    return err(RegServiceMismatchCause)
 
   return ok(ad)
 
@@ -198,19 +210,19 @@ proc isValidTicket(
     return ok(Opt.none(Ticket))
 
   if ticket.advertisement.get(@[]) != regMsg.advertisement.get(@[]):
-    return err("message & ticket advertisement mismatch")
+    return err(RegTicketMismatchCause)
 
   let registrarPubKey = disco.switch.localPeerInfo.publicKey
 
   if not ticket.verify(registrarPubKey):
-    return err("ticket fails verification")
+    return err(RegTicketInvalidCause)
 
   let
     windowStart = ticket.tMod.get() + ticket.tWaitFor.get().seconds
     windowEnd = windowStart + disco.discoConfig.registrationWindow.seconds
 
   if now notin windowStart .. windowEnd:
-    return err("ticket outside valid time window")
+    return err(RegTicketExpiredCause)
 
   return ok(Opt.some(ticket))
 

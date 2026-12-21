@@ -9,6 +9,13 @@ import multiaddress, multicodec, errors, utils/macroutils
 
 export multiaddress, chronos
 
+const
+  WireUnixAddressCause = "Incorrect Unix domain address"
+  WireIpv4AddressCause = "Incorrect IPv4 address"
+  WirePortCause = "Incorrect port number"
+  WireIpv6AddressCause = "Incorrect IPv6 address"
+  WireNotWireAddressCause = "MultiAddress must be wire address (tcp, udp or unix)"
+
 when defined(windows): import winlean else: import posix
 
 const
@@ -28,32 +35,32 @@ proc initTAddress*(ma: MultiAddress): MaResult[TransportAddress] =
     if code == multiCodec("unix"):
       var res = TransportAddress(family: AddressFamily.Unix)
       if (?(?ma[0]).protoArgument(res.address_un)) == 0:
-        err("Incorrect Unix domain address")
+        err(WireUnixAddressCause)
       else:
         res.port = Port(1)
         ok(res)
     elif code == multiCodec("ip4"):
       var res = TransportAddress(family: AddressFamily.IPv4)
       if (?(?ma[0]).protoArgument(res.address_v4)) == 0:
-        err("Incorrect IPv4 address")
+        err(WireIpv4AddressCause)
       else:
         if (?(?ma[1]).protoArgument(pbuf)) == 0:
-          err("Incorrect port number")
+          err(WirePortCause)
         else:
           res.port = Port(fromBytesBE(uint16, pbuf))
           ok(res)
     else:
       var res = TransportAddress(family: AddressFamily.IPv6)
       if (?(?ma[0]).protoArgument(res.address_v6)) == 0:
-        err("Incorrect IPv6 address")
+        err(WireIpv6AddressCause)
       else:
         if (?(?ma[1]).protoArgument(pbuf)) == 0:
-          err("Incorrect port number")
+          err(WirePortCause)
         else:
           res.port = Port(fromBytesBE(uint16, pbuf))
           ok(res)
   else:
-    err($ma, "MultiAddress must be wire address (tcp, udp or unix)")
+    err($ma, WireNotWireAddressCause)
 
 proc connect*(
     ma: MultiAddress,

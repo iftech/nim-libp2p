@@ -80,6 +80,21 @@ const
   DefaultDiscoveryTimeout* = 10.seconds
   DefaultMappingTimeout* = 10.seconds
 
+  NatDiscoveryTimeoutCause =
+    "NATService: discoveryTimeout must be > 0; use natConfig/upnpConfig/natPmpConfig"
+  NatMappingTimeoutCause =
+    "NATService: mappingTimeout must be > 0; use natConfig/upnpConfig/natPmpConfig"
+  NatMaxNumRelaysCause =
+    "NATService: holePunching maxNumRelays must be >= 1; use holePunchingConfig"
+  NatRelayServerCause =
+    "NATService: holePunching needs a RelayClient; withCircuitRelay got a Relay server"
+  NatRelayClientNotMountedCause =
+    "NATService: holePunching needs a RelayClient mounted on the switch"
+  NatMountAutonatV2Cause = "NATService failed to mount AutonatV2Client"
+  NatHolePunchingReachabilityCause =
+    "NATService: holePunching and reachability are mutually exclusive; " &
+    "holePunching already runs AutoNAT v1."
+
 func toProtocolFilter(mode: PortMappingMode): ProtocolFilter =
   case mode
   of Upnp: ProtocolFilter.UPnP
@@ -413,13 +428,9 @@ proc setupMappings*(
 proc validatePortMapperConfig(cfg: PortMappingConfig): Result[void, string] =
   # libplum refreshes mappings itself; only the discovery/mapping waits need checking.
   if cfg.discoveryTimeout <= 0.seconds:
-    return err(
-      "NATService: discoveryTimeout must be > 0; use natConfig/upnpConfig/natPmpConfig"
-    )
+    return err(NatDiscoveryTimeoutCause)
   if cfg.mappingTimeout <= 0.seconds:
-    return err(
-      "NATService: mappingTimeout must be > 0; use natConfig/upnpConfig/natPmpConfig"
-    )
+    return err(NatMappingTimeoutCause)
   ok()
 
 proc validateNATConfig*(
@@ -431,28 +442,21 @@ proc validateNATConfig*(
       ?validatePortMapperConfig(pm)
 
   if config.holePunching.isSome() and config.reachability.isSome():
-    return err(
-      "NATService: holePunching and reachability are mutually exclusive; " &
-        "holePunching already runs AutoNAT v1."
-    )
+    return err(NatHolePunchingReachabilityCause)
 
   config.holePunching.ifValue(hp):
     if hp.maxNumRelays < 1:
-      return err(
-        "NATService: holePunching maxNumRelays must be >= 1; use holePunchingConfig"
-      )
+      return err(NatMaxNumRelaysCause)
     circuitRelay.ifValue(relay):
       if not (relay of RelayClient):
-        return err(
-          "NATService: holePunching needs a RelayClient; withCircuitRelay got a Relay server"
-        )
+        return err(NatRelayServerCause)
   ok()
 
 proc setupHolePunching(
     self: NATService, switch: Switch, hp: HolePunchingConfig
 ): Result[void, string] =
   if self.relayClient.isNil() or self.relayClient.switch != switch:
-    return err("NATService: holePunching needs a RelayClient mounted on the switch")
+    return err(NatRelayClientNotMountedCause)
 
   let
     autonatService = AutonatService.new(
@@ -484,7 +488,7 @@ proc setupAutonatV2(
       AutonatV2Service.new(client = autonatV2Client, config = serviceConfig)
   autonatV2Client.setup(switch)
   switch.tryMount(autonatV2Client).isOkOr:
-    return err(error, "NATService failed to mount AutonatV2Client")
+    return err(error, NatMountAutonatV2Cause)
   autonatV2Service.reachabilityObservers = self.observers
   self.reachability = autonatV2Service
   ok()
