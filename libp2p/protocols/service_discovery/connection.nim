@@ -47,12 +47,6 @@ proc evictOnReset(disco: ServiceDiscovery, peerId: PeerId, e: ref CatchableError
   if tables > 0:
     trace "Evicted peer that reset a discovery request", peerId, tables, err = e.msg
 
-proc retireStream(stream: Stream) {.async: (raises: []), gcsafe.} =
-  ## Mplex frees a half-closed channel only after it reads the remote's EOF.
-  let finished = await noCancel stream.closeWithEOF().withTimeout(StreamRetireTimeout)
-  if not finished or not stream.atEof():
-    await stream.reset()
-
 proc send*(
     disco: ServiceDiscovery, peerId: PeerId, addrs: seq[MultiAddress], msg: Message
 ): Future[LPResult[Message]] {.async: (raises: [CancelledError]), gcsafe.} =
@@ -76,11 +70,9 @@ proc send*(
 
   var replyRead = false
   defer:
-    # Closing only half-closes the channel: an abandoned RPC leaves its unread
-    # reply in the read buffer, which blocks the muxer for every other channel
-    # on that connection. Only a reset drops it.
+    # An abandoned RPC has an unread reply, so it needs a reset: see `retire`.
     if replyRead:
-      disco.cleanups.trackFut(retireStream(stream))
+      disco.cleanups.trackFut(stream.retire(StreamRetireTimeout))
     else:
       await noCancel stream.reset()
 
