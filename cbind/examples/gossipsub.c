@@ -40,7 +40,7 @@ static void onPubsubMessage(const PubsubMessageEvent *evt, void *ud) {
 }
 
 static LibP2PCtx *gossipsubNode(const char *listenAddr, const char *label) {
-  NimFfiStr addrSlot = nimffi_str(listenAddr);
+  const char *addrSlot = listenAddr;
   Libp2pConfig cfg;
   memset(&cfg, 0, sizeof(cfg));
   cfg.gossipsub.mount = true;
@@ -77,10 +77,9 @@ int main(void) {
   // Both peers subscribe so a GossipSub mesh can form between them.
   LibP2PCtx *nodes[2] = {subscriber, publisher};
   for (int i = 0; i < 2; i++) {
-    if (!AWAIT_BOOL(bw,
-                    libp2p_ctx_gossipsub_subscribe(nodes[i], nimffi_str(Topic),
-                                                   on_bool, &bw),
-                    "subscribe") ||
+    if (!AWAIT_BOOL(
+            bw, libp2p_ctx_gossipsub_subscribe(nodes[i], Topic, on_bool, &bw),
+            "subscribe") ||
         !AWAIT_BOOL(bw, libp2p_ctx_start(nodes[i], on_bool, &bw), "start"))
       goto cleanup;
   }
@@ -90,10 +89,10 @@ int main(void) {
     goto cleanup;
   printf("Subscriber: %s\n", pw.peerId);
 
-  NimFfiStr connAddrs[MAX_ADDRS];
+  const char *connAddrs[MAX_ADDRS];
   for (size_t i = 0; i < pw.naddrs; i++)
-    connAddrs[i] = nimffi_str(pw.addrs[i]);
-  ConnectRequest connReq = {nimffi_str(pw.peerId), {connAddrs, pw.naddrs}, 0};
+    connAddrs[i] = pw.addrs[i];
+  ConnectRequest connReq = {pw.peerId, {connAddrs, pw.naddrs}, 0};
   if (!AWAIT_BOOL(bw, libp2p_ctx_connect(publisher, &connReq, on_bool, &bw),
                   "connect"))
     goto cleanup;
@@ -105,7 +104,7 @@ int main(void) {
   const char *message = "hello gossipsub";
   printf("Publishing: %s\n", message);
   NimFfiBytes payload = {(uint8_t *)message, strlen(message)};
-  PublishRequest pubReq = {nimffi_str(Topic), payload};
+  PublishRequest pubReq = {Topic, payload};
   PublishWaiter pubw;
   memset(&pubw, 0, sizeof(pubw));
   libp2p_ctx_gossipsub_publish(publisher, &pubReq, on_publish, &pubw);

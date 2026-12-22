@@ -13,15 +13,13 @@ typedef struct {
   size_t len;
 } MetricsWaiter;
 
-static void on_metrics(int ec, const NimFfiStr *reply, const char *em,
+static void on_metrics(int ec, const char *const *reply, const char *em,
                        void *ud) {
   MetricsWaiter *w = (MetricsWaiter *)ud;
   w->err_code = ec;
-  if (reply && reply->data) {
-    w->len =
-        reply->len < sizeof(w->json) - 1 ? reply->len : sizeof(w->json) - 1;
-    memcpy(w->json, reply->data, w->len);
-    w->json[w->len] = '\0';
+  if (reply && *reply) {
+    snprintf(w->json, sizeof(w->json), "%s", *reply);
+    w->len = strlen(w->json);
   }
   if (em)
     snprintf(w->err, sizeof(w->err), "%s", em);
@@ -29,7 +27,7 @@ static void on_metrics(int ec, const NimFfiStr *reply, const char *em,
 }
 
 int main(void) {
-  NimFfiStr addr = nimffi_str("/ip4/127.0.0.1/tcp/5041");
+  const char *addr = "/ip4/127.0.0.1/tcp/5041";
   Libp2pConfig cfg;
   memset(&cfg, 0, sizeof(cfg));
   cfg.addrs.data = &addr;

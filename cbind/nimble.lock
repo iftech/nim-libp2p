@@ -24,8 +24,8 @@
       }
     },
     "bearssl": {
-      "version": "0.2.11",
-      "vcsRevision": "7c307026d4d86dc560880c6fa716f5e626ff7fc2",
+      "version": "0.2.14",
+      "vcsRevision": "2aee5932fa1138969056b5bf6fad2f34941f249e",
       "url": "https://github.com/status-im/nim-bearssl",
       "downloadMethod": "git",
       "dependencies": [
@@ -33,7 +33,7 @@
         "unittest2"
       ],
       "checksums": {
-        "sha1": "352e6d47bd46300a50b8911d8989b3b429fe3038"
+        "sha1": "f290ba0d2d0d59555bcb57c19d1d503750f82634"
       }
     },
     "results": {
@@ -78,35 +78,35 @@
       }
     },
     "httputils": {
-      "version": "0.4.3",
-      "vcsRevision": "a9ca86095e262251d8ebafa1c6504fd476c41e43",
+      "version": "0.5.1",
+      "vcsRevision": "7d771ca337bd3bf563f6834569d2a06085ac21f1",
       "url": "https://github.com/status-im/nim-http-utils",
       "downloadMethod": "git",
       "dependencies": [
         "nim",
-        "stew",
         "results",
+        "stew",
         "unittest2"
       ],
       "checksums": {
-        "sha1": "dcdd6633bc35695c2b1ac0f0bd1c5ff4e3623cb5"
+        "sha1": "40d99784345633f5c29df4db9a12cca8a9e6d564"
       }
     },
     "chronos": {
-      "version": "4.4.0",
-      "vcsRevision": "55adad164db35f7f6973177c5b5ff48fcd6b6450",
+      "version": "4.6.0",
+      "vcsRevision": "4df99a511ad12ee90fe758004c22d9e6fac83e60",
       "url": "https://github.com/status-im/nim-chronos",
       "downloadMethod": "git",
       "dependencies": [
         "nim",
-        "results",
-        "stew",
         "bearssl",
         "httputils",
+        "results",
+        "stew",
         "unittest2"
       ],
       "checksums": {
-        "sha1": "6efa1e58ff3feda34da356169219b527aa58bc31"
+        "sha1": "9399c2664ead862fefef8b75a6956e5f5f68d5ab"
       }
     },
     "faststreams": {
@@ -199,18 +199,17 @@
     },
     "ffi": {
       "version": "0.3.0",
-      "vcsRevision": "b6c17dc822960b626d76d814de90208c0a40a44e",
+      "vcsRevision": "7377fa8328ffb3452fb7014db23521dd1a0d593a",
       "url": "https://github.com/logos-messaging/nim-ffi",
       "downloadMethod": "git",
       "dependencies": [
         "nim",
         "chronos",
         "chronicles",
-        "taskpools",
         "cbor_serialization"
       ],
       "checksums": {
-        "sha1": "74e796df3ef39d828e014df701127edfbee459e0"
+        "sha1": "15454695de8f0acff396d9854ee2d9f4a47a8009"
       }
     }
   },
