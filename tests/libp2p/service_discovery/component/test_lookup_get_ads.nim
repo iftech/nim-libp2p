@@ -140,6 +140,41 @@ suite "Service Discovery Component - Lookup Get Ads":
       ads[0] in found.get()
       ads[1] in found.get()
 
+  asyncTest "two seqNos of one advertiser each consume the lookup quota":
+    # TODO: iftech/nim-libp2p#3483
+    const fLookup = 2
+    let conf = ServiceDiscoveryConfig.new(fLookup = fLookup)
+    let discovererNode = setupServiceDiscoveryNode(discoConfig = conf)
+
+    let (queriedFirst, queriedSecond, serviceName) =
+      setupRegistrarsInDistinctBuckets(conf)
+    let serviceId = serviceName.hashServiceId()
+
+    startAndDeferStop(@[discovererNode, queriedFirst, queriedSecond])
+    await connect(discovererNode, queriedFirst)
+    await connect(discovererNode, queriedSecond)
+
+    let advertiserKey = PrivateKey.random()
+    let olderAd = makeAdvertisement(serviceName, privateKey = advertiserKey, seqNo = 1)
+    let newerAd = makeAdvertisement(serviceName, privateKey = advertiserKey, seqNo = 2)
+    let otherAd = makeAdvertisement(serviceName)
+
+    # The lookup reads discovererNode's own registrar before walking the buckets.
+    discovererNode.registrar.seedAd(serviceId, olderAd)
+    # The advertiser registered its newer seqNo with queriedFirst.
+    queriedFirst.registrar.seedAd(serviceId, newerAd)
+    # A second advertiser is reachable in the next bucket.
+    queriedSecond.registrar.seedAd(serviceId, otherAd)
+
+    let found = await discovererNode.lookup(serviceId)
+    check:
+      # The advertiser's two seqNos fill the lookup quota.
+      found.get().len == fLookup
+      olderAd in found.get()
+      newerAd in found.get()
+      # The quota is full before the lookup reaches queriedSecond.
+      otherAd notin found.get()
+
   asyncTest "GET_ADS respects F_return limit":
     let conf = ServiceDiscoveryConfig.new(safetyParam = 0.0, fReturn = 2)
     let registrarNode = setupServiceDiscoveryNode(discoConfig = conf)
