@@ -544,7 +544,7 @@ proc finishUpgrade(
     if not finished:
       await muxed.close()
 
-  (await self.connManager.storeMuxer(muxed)).isOkOr:
+  (await self.connManager.storeMuxer(muxed, dialed = true)).isOkOr:
     return err(error, DialerStoreMuxerCause)
 
   try:
