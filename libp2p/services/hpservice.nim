@@ -151,6 +151,8 @@ proc configure(self: HPService, switch: Switch) {.raises: [LPError].} =
     elif networkReachability == NetworkReachability.Reachable:
       await self.autoRelayService.stop(switch)
 
+proc shutdown(self: HPService, switch: Switch) {.async: (raises: [CancelledError]).}
+
 method start*(
     self: HPService, switch: Switch
 ) {.async: (raises: [CancelledError, LPError]).} =
@@ -161,21 +163,30 @@ method start*(
   switch.tryMount(dcutr).onErrorRaise(LPError)
   self.dcutr = dcutr
 
-  self.configure(switch)
-  switch.connManager.addPeerEventHandler(
-    self.newConnectedPeerHandler, PeerEventKind.Identified
-  )
+  try:
+    self.configure(switch)
+    switch.connManager.addPeerEventHandler(
+      self.newConnectedPeerHandler, PeerEventKind.Identified
+    )
 
-  self.subscribedObservers = self.reachabilityObservers()
-  discard self.subscribedObservers.add(self.onNewStatusHandler)
-  await self.onNewStatusHandler(
-    self.subscribedObservers.lastReachability(), Opt.none(float), Opt.none(MultiAddress)
-  )
-  if not self.ownedProbe.isNil():
-    await self.ownedProbe.start(switch)
+    self.subscribedObservers = self.reachabilityObservers()
+    discard self.subscribedObservers.add(self.onNewStatusHandler)
+    await self.onNewStatusHandler(
+      self.subscribedObservers.lastReachability(),
+      Opt.none(float),
+      Opt.none(MultiAddress),
+    )
+    if not self.ownedProbe.isNil():
+      await self.ownedProbe.start(switch)
+  except CancelledError as e:
+    await noCancel self.shutdown(switch)
+    raise e
+  except LPError as e:
+    await noCancel self.shutdown(switch)
+    raise e
   info "Hole-punching service started"
 
-method stop*(self: HPService, switch: Switch) {.async: (raises: [CancelledError]).} =
+proc shutdown(self: HPService, switch: Switch) {.async: (raises: [CancelledError]).} =
   if self.dcutr.isNil:
     return
   info "Stopping hole-punching service"
@@ -202,3 +213,6 @@ method stop*(self: HPService, switch: Switch) {.async: (raises: [CancelledError]
   self.dcutr = nil
   self.newConnectedPeerHandler = nil
   self.onNewStatusHandler = nil
+
+method stop*(self: HPService, switch: Switch) {.async: (raises: [CancelledError]).} =
+  await noCancel self.shutdown(switch)

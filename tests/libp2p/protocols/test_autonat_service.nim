@@ -84,6 +84,31 @@ suite "Autonat Service":
   teardown:
     checkTrackers()
 
+  asyncTest "stopping an inactive probe is a no-op and it can restart":
+    let
+      service = AutonatService.new(AutonatClient.new(), rng())
+      node = createSwitch()
+    await node.start()
+    defer:
+      await node.stop()
+
+    service.networkReachability = NetworkReachability.Reachable
+    let revision = node.addressManager.revision
+    await service.stop(node)
+    check:
+      service.networkReachability == NetworkReachability.Reachable
+      node.addressManager.revision == revision
+
+    await service.start(node)
+    await service.stop(node)
+    check service.networkReachability == NetworkReachability.Unknown
+    service.networkReachability = NetworkReachability.Reachable
+    await service.stop(node)
+    check service.networkReachability == NetworkReachability.Reachable
+    await service.start(node)
+    await service.stop(node)
+    check service.networkReachability == NetworkReachability.Unknown
+
   asyncTest "Unknown probe answers do not invalidate addresses":
     privateAccess(AutonatService)
     let client = AutonatClientStub.new(expectedDials = 1)

@@ -45,6 +45,7 @@ type
     dialTimeout: Duration
     enableAddressMapper: bool
     configured: bool
+    running: bool
 
   StatusAndConfidenceHandler* = proc(
     networkReachability: NetworkReachability, confidence: Opt[float]
@@ -255,9 +256,12 @@ proc configure(self: AutonatService, switch: Switch) =
 method start*(
     self: AutonatService, switch: Switch
 ) {.async: (raises: [CancelledError, LPError]).} =
+  if self.running:
+    return
   if not self.configured:
     self.configure(switch)
     self.configured = true
+  self.running = true
   if not self.newConnectedPeerHandler.isNil:
     switch.connManager.addPeerEventHandler(
       self.newConnectedPeerHandler, PeerEventKind.Joined
@@ -273,9 +277,11 @@ method start*(
 
   info "AutoNAT service started"
 
-method stop*(
+proc shutdown(
     self: AutonatService, switch: Switch
 ) {.async: (raises: [CancelledError]).} =
+  if not self.running:
+    return
   info "Stopping AutonatService"
   if not isNil(self.newConnectedPeerHandler):
     switch.connManager.removePeerEventHandler(
@@ -294,6 +300,12 @@ method stop*(
   self.reachabilityObservers.reset()
   switch.addressManager.invalidate()
   await switch.refreshAddresses()
+  self.running = false
+
+method stop*(
+    self: AutonatService, switch: Switch
+) {.async: (raises: [CancelledError]).} =
+  await noCancel self.shutdown(switch)
 
 proc statusAndConfidenceHandler*(
     self: AutonatService, handler: StatusAndConfidenceHandler

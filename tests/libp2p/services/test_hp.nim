@@ -42,9 +42,48 @@ proc simulateObserverCleanup(service: HPService) =
   discard service.subscribedObservers.remove(service.onNewStatusHandler)
   service.subscribedObservers = nil
 
+type FailingProbe = ref object of AutonatService
+  fail: bool
+  starts, stops: int
+
+method start(
+    self: FailingProbe, switch: Switch
+) {.async: (raises: [CancelledError, LPError]).} =
+  inc self.starts
+  if self.fail:
+    raise newException(LPError, "probe failed")
+
+method stop(self: FailingProbe, switch: Switch) {.async: (raises: [CancelledError]).} =
+  inc self.stops
+
 suite "Hole Punching":
   teardown:
     checkTrackers()
+
+  asyncTest "failed probe start rolls back and can be retried":
+    let
+      relayClient = RelayClient.new()
+      node = createSwitch(relayClient)
+      relay = AutoRelayService.new(1, relayClient, nil, rng())
+      probe =
+        FailingProbe(fail: true, reachabilityObservers: ReachabilityObservers.new())
+      hp = HPService.new(probe, relay)
+
+    await node.start()
+    defer:
+      await node.stop()
+    expect LPError:
+      await hp.start(node)
+    check:
+      probe.stops == 1
+      probe.reachabilityObservers.len == 0
+    probe.fail = false
+    await hp.start(node)
+    check:
+      probe.starts == 2
+      probe.reachabilityObservers.len == 1
+    await hp.stop(node)
+    check probe.stops == 2
 
   test "HPService shares the observers of its AutonatService":
     # HPService produces no reachability of its own, so it hands out the
