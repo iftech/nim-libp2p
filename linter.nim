@@ -16,7 +16,7 @@ runLint:
     ["**/nimbledeps/**/*", "**/nimcache*/**", "./build/**/*", "./nim_runtime/**/*"]
 
   step "License headers":
-    ignoredPatterns = ["./examples/**/*"]
+    ignoredPatterns = ["./examples/**/*", "./tools/linters/tests/fixtures/**/*"]
     check header:
       severity = error
       settings:
