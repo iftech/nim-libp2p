@@ -671,7 +671,9 @@ suite "NATService":
       let nat = findNatService(node)
       await nat.observers.notify(NetworkReachability.NotReachable, Opt.some(1.0))
       check node.transports.len > 0
-      check node.transports.allIt(it.networkReachability == NetworkReachability.NotReachable)
+      check node.transports.allIt(
+        it.networkReachability == NetworkReachability.NotReachable
+      )
       await node.stop()
       check nat.networkReachability() == NetworkReachability.Unknown
       check node.transports.allIt(it.networkReachability == NetworkReachability.Unknown)
