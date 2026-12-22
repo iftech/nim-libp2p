@@ -15,11 +15,11 @@ runLint:
   sources = ["."]
   ignoredPatterns = [
     "**/nimbledeps/**/*", "**/nimcache*/**", "./build/**/*", "./nim_runtime/**/*",
-    "linter.nim",
+    "linter.nim", "./tools/linters/tests/fixtures/**/*",
   ]
 
   step "License headers":
-    ignoredPatterns = ["./examples/**/*", "./tools/linters/tests/fixtures/**/*"]
+    ignoredPatterns = ["./examples/**/*"]
     check header:
       severity = error
       settings:
