@@ -253,6 +253,10 @@ proc configure(self: AutonatService, switch: Switch) =
     ): Future[void] {.async: (raises: [CancelledError]).} =
       self.askPeerFuts.trackFut(askPeer(self, switch, peerId))
 
+proc shutdown(
+    self: AutonatService, switch: Switch
+) {.async: (raises: [CancelledError]).}
+
 method start*(
     self: AutonatService, switch: Switch
 ) {.async: (raises: [CancelledError, LPError]).} =
@@ -262,18 +266,22 @@ method start*(
     self.configure(switch)
     self.configured = true
   self.running = true
-  if not self.newConnectedPeerHandler.isNil:
-    switch.connManager.addPeerEventHandler(
-      self.newConnectedPeerHandler, PeerEventKind.Joined
-    )
+  try:
+    if not self.newConnectedPeerHandler.isNil:
+      switch.connManager.addPeerEventHandler(
+        self.newConnectedPeerHandler, PeerEventKind.Joined
+      )
 
-  if self.enableAddressMapper:
-    switch.addressManager.addMapper(self.addressMapper, AddrSource.Autonat)
-    await switch.refreshAddresses()
+    if self.enableAddressMapper:
+      switch.addressManager.addMapper(self.addressMapper, AddrSource.Autonat)
+      await switch.refreshAddresses()
 
-  self.scheduleInterval.ifValue(interval):
-    if self.scheduleHandle.isNil:
-      self.scheduleHandle = schedule(self, switch, interval)
+    self.scheduleInterval.ifValue(interval):
+      if self.scheduleHandle.isNil:
+        self.scheduleHandle = schedule(self, switch, interval)
+  except CancelledError as e:
+    await noCancel self.shutdown(switch)
+    raise e
 
   info "AutoNAT service started"
 
