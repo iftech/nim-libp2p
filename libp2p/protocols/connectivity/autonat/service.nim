@@ -262,10 +262,10 @@ method start*(
 ) {.async: (raises: [CancelledError, LPError]).} =
   if self.running:
     return
+  self.running = true
   if not self.configured:
     self.configure(switch)
     self.configured = true
-  self.running = true
   try:
     if not self.newConnectedPeerHandler.isNil:
       switch.connManager.addPeerEventHandler(
@@ -290,6 +290,7 @@ proc shutdown(
 ) {.async: (raises: [CancelledError]).} =
   if not self.running:
     return
+  self.running = false
   info "Stopping AutonatService"
   if not isNil(self.newConnectedPeerHandler):
     switch.connManager.removePeerEventHandler(
@@ -308,7 +309,6 @@ proc shutdown(
   self.reachabilityObservers.reset()
   switch.addressManager.invalidate()
   await switch.refreshAddresses()
-  self.running = false
 
 method stop*(
     self: AutonatService, switch: Switch
