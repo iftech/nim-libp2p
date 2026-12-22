@@ -569,7 +569,12 @@ proc startReachability(
   if not self.holePunching.isNil():
     await self.holePunching.start(switch)
   if not self.reachability.isNil():
-    await self.reachability.start(switch)
+    try:
+      await self.reachability.start(switch)
+    except CancelledError, LPError:
+      if not self.holePunching.isNil():
+        await noCancel self.holePunching.stop(switch)
+      raise
 
 method start*(
     self: NATService, switch: Switch

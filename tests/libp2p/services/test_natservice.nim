@@ -35,6 +35,20 @@ type
     mappingError: Opt[string]
     calls: seq[MockCall]
 
+  FailingReachability = ref object of Service
+    fail: bool
+
+method start(
+    self: FailingReachability, switch: Switch
+) {.async: (raises: [CancelledError, LPError]).} =
+  if self.fail:
+    raise newException(LPError, "reachability start failed")
+
+method stop(
+    self: FailingReachability, switch: Switch
+) {.async: (raises: [CancelledError]).} =
+  discard
+
 proc newMock(
     extIp = parseIpAddress("203.0.113.7"),
     extPorts: seq[Port] = @[],
@@ -129,6 +143,25 @@ proc resolveBound(
 suite "NATService":
   teardown:
     checkTrackers()
+
+  asyncTest "failed reachability start rolls back hole punching and permits retry":
+    privateAccess(NATService)
+    let node = standardBuilder(@[TcpAutoAddress]).withNAT(holePunchingConfig()).build()
+    await node.start()
+    defer:
+      await node.stop()
+    let nat = findNatService(node)
+    await nat.stop(node)
+    let probe = FailingReachability(fail: true)
+    nat.reachability = probe
+
+    expect LPError:
+      await nat.start(node)
+    check not dcutrMounted(node)
+
+    probe.fail = false
+    await nat.start(node)
+    check dcutrMounted(node)
 
   test "explicitIpMapped preserves port and suffix; drops mismatching family":
     let
