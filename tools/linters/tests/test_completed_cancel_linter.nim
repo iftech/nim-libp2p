@@ -6,16 +6,12 @@ import ../completed_cancel_linter
 import ./ast_helpers
 
 suite "Completed Cancel Linter":
-  test "Redundant guard":
-    const input = staticRead("fixtures/completed_cancel_redundant.nim")
+  test "Redundant guards, suppression, and allowed cancellation":
+    const input = staticRead("fixtures/completed_cancel.nim")
     let findings = completedCancel.evaluateSnippet(input)
 
-    require findings.len == 1
-    check findings[0].line == 4
+    require findings.len == 2
+    check findings[0].line == 2
     check findings[0].col == 0
-
-  test "Unconditional cancellation and guards with other work":
-    const input = staticRead("fixtures/completed_cancel_allowed.nim")
-    let findings = completedCancel.evaluateSnippet(input)
-
-    check findings.len == 0
+    check findings[1].line == 6
+    check findings[1].col == 0
