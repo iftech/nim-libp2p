@@ -254,7 +254,7 @@ proc configure(self: AutonatService, switch: Switch) =
       self.askPeerFuts.trackFut(askPeer(self, switch, peerId))
 
 proc shutdown(
-    self: AutonatService, switch: Switch
+  self: AutonatService, switch: Switch
 ) {.async: (raises: [CancelledError]).}
 
 method start*(
