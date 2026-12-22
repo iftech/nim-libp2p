@@ -144,6 +144,9 @@ suite "NATService":
   teardown:
     checkTrackers()
 
+  proc dcutrMounted(switch: Switch): bool =
+    switch.ms.handlers.anyIt(DcutrCodec in it.protos)
+
   asyncTest "failed reachability start rolls back hole punching and permits retry":
     privateAccess(NATService)
     let node = standardBuilder(@[TcpAutoAddress]).withNAT(holePunchingConfig()).build()
@@ -389,9 +392,6 @@ suite "NATService":
     let res = await resolveBound(switch, @[ma("/ip6/fc00::1/tcp/4242")])
     check res == @[ma("/ip6/fc00::1/tcp/4242")] # fall-through, no map()
     check mock.countCalls(mckMap) == 0
-
-  proc dcutrMounted(switch: Switch): bool =
-    switch.ms.handlers.anyIt(DcutrCodec in it.protos)
 
   asyncTest "autonat v1 spins up the AutonatService":
     let switch = makeSwitch(autonatConfig(AutonatV1), @[TcpAutoAddress])
