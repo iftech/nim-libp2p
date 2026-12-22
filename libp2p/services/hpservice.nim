@@ -143,7 +143,7 @@ proc configure(self: HPService, switch: Switch) {.raises: [LPError].} =
     for t in switch.transports:
       t.networkReachability = networkReachability
 
-    if networkReachability == NetworkReachability.NotReachable:
+    if networkReachability != NetworkReachability.Reachable:
       try:
         await self.autoRelayService.start(switch)
       except LPError as e:

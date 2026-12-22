@@ -11,6 +11,7 @@ import ../../../libp2p/services/[natservice, hpservice, autorelayservice]
 import ../../../libp2p/services/nat/portmapper
 import ../../../libp2p/protocols/connectivity/dcutr/core
 import ../../../libp2p/protocols/connectivity/autonat/[client, service]
+import ../../../libp2p/protocols/connectivity/autonatv2/[client, types]
 import ../../../libp2p/protocols/connectivity/relay/[relay, client]
 import ../../../libp2p/muxers/[mplex/mplex, yamux/yamux]
 import ../../../libp2p/upgrademngrs/muxedupgrade
@@ -474,11 +475,12 @@ suite "NATService":
         dcutrMounted(node)
         nat.autonatV2Service.isSome()
         nat.networkReachability == NetworkReachability.Unknown
-        not relay.isRunning()
+        relay.isRunning()
       for (state, expected, running) in [
         (AddrState.Unreachable, NetworkReachability.NotReachable, true),
         (AddrState.Unverified, NetworkReachability.Unknown, true),
         (AddrState.Confirmed, NetworkReachability.Reachable, false),
+        (AddrState.Unverified, NetworkReachability.Unknown, true),
         (AddrState.Unreachable, NetworkReachability.NotReachable, true),
       ]:
         let
@@ -560,6 +562,43 @@ suite "NATService":
     check:
       firstClient.switch == first
       secondClient.switch == second
+
+  asyncTest "hole punching reserves a relay when AutoNAT v2 refuses a private address":
+    let reserved = newFuture[seq[MultiAddress]]()
+    proc onReservation(addresses: seq[MultiAddress]) {.gcsafe, raises: [].} =
+      if addresses.len > 0:
+        reserved.completeOnce(addresses)
+
+    # Loopback exercises the same refusal as a private LAN address
+    let
+      node = standardBuilder(@[TcpAutoAddress])
+        .withNAT(autonatConfig(AutonatV2))
+        .withNAT(holePunchingConfig(onReservation = onReservation))
+        .build()
+      relay = standardBuilder(@[TcpAutoAddress])
+        .withAutonatV2Server()
+        .withCircuitRelay(Relay.new())
+        .build()
+    await relay.start()
+    defer:
+      await relay.stop()
+    await node.start()
+    defer:
+      await node.stop()
+
+    await node.connect(relay)
+    let
+      nat = findNatService(node)
+      probe = nat.autonatV2Service.get().client
+      response = await probe.sendDialRequest(relay.peerId, node.peerAddrs)
+
+    check:
+      response.dialResp.status == ResponseStatus.EDialRefused
+      response.reachability == NetworkReachability.Unknown
+      nat.networkReachability == NetworkReachability.Unknown
+
+    # A refused probe leaves reachability unknown. The node still needs a relay
+    discard await reserved
 
   asyncTest "hole-punching node reserves a relay slot and accepts a circuit dial":
     let reserved = newFuture[seq[MultiAddress]]()
