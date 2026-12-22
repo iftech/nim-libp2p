@@ -47,6 +47,7 @@ const
   Default_Delta* = 1.secs
   Default_M_buckets* = 16
   Default_IpSimCoefficient* = 1.0
+  Default_IpFree* = 5
   Default_DialBackoffBase* = 30.secs
   Default_DialBackoffMax* = 30.minutes
   Default_MaxDialFailures* = 5
@@ -130,6 +131,7 @@ type
     occupancyExp*: float64
     safetyParam*: float64
     ipSimCoefficient*: float64
+    ipFree*: int
     registrationWindow*: Duration
     bucketsCount*: int
     dialBackoffBase*: Duration
@@ -190,6 +192,7 @@ proc new*(
     occupancyExp = Default_P_occ,
     safetyParam = Default_G,
     ipSimCoefficient = Default_IpSimCoefficient,
+    ipFree = Default_IpFree,
     registrationWindow = Default_Delta,
     bucketsCount = Default_M_buckets,
     dialBackoffBase = Default_DialBackoffBase,
@@ -200,6 +203,7 @@ proc new*(
   doAssert occupancyExp <= MaxP_occ,
     "occupancyExp must be <= " & $MaxP_occ & ": " & $occupancyExp
   doAssert ipSimCoefficient >= 0.0, "ipSimCoefficient must be >= 0"
+  doAssert ipFree >= 1, "ipFree must be >= 1"
   doAssert maxDialFailures > 0, "maxDialFailures must be > 0"
   doAssert dialBackoffBase > 0.nanoseconds, "dialBackoffBase must be > 0"
   doAssert dialBackoffMax > 0.nanoseconds, "dialBackoffMax must be > 0"
@@ -215,6 +219,7 @@ proc new*(
     occupancyExp: occupancyExp,
     safetyParam: safetyParam,
     ipSimCoefficient: ipSimCoefficient,
+    ipFree: ipFree,
     registrationWindow: registrationWindow,
     bucketsCount: bucketsCount,
     dialBackoffBase: dialBackoffBase,
