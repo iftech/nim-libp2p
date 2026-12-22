@@ -290,3 +290,16 @@ suite "Service Discovery Component - Fault Stream":
         res.isErr()
         $res.error() == tc.expectedError
         len(node.dialFailures) == 1
+
+  asyncTest "a REGISTER request backs the peer off when its stream ends without a reply":
+    # The peer's stream takes the REGISTER and ends before any reply.
+    let stream = FaultStream.new()
+    defer:
+      await stream.close()
+    let node = setupServiceDiscoveryNode()
+
+    # The read of the reply fails.
+    discard await sendOver(stream, kad_protobuf.MessageType.register, node)
+
+    # The failed read put the peer in dial backoff.
+    check node.dialFailures.len == 1

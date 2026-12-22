@@ -10,7 +10,7 @@ import tempfile
 import time
 
 
-def run(scenario):
+def run(scenario, transport):
     root = pathlib.Path(__file__).resolve().parent
     rust = root / "rust-peer/target/debug/waggle-interop-peer"
     nim = root / "nim-peer/src/peer"
@@ -18,8 +18,10 @@ def run(scenario):
         address = pathlib.Path(temp) / "peer.addr"
         log_path = pathlib.Path(temp) / "rust.log"
         with log_path.open("w+") as log:
-            args = [scenario] if scenario else []
-            peer = subprocess.Popen([str(rust), str(address), *args], stdout=log, stderr=log)
+            args = [] if scenario == "wire" else [scenario]
+            peer = subprocess.Popen(
+                [str(rust), str(address), scenario, transport], stdout=log, stderr=log
+            )
             clients = []
             try:
                 deadline = time.monotonic() + 20
@@ -38,7 +40,7 @@ def run(scenario):
                         raise RuntimeError("Nim peer failed its assertions")
                 if peer.wait(timeout=10) != 0:
                     raise RuntimeError("Rust peer failed its assertions")
-                print(f"Waggle Nim/Rust {scenario or 'wire'} interoperability passed", flush=True)
+                print(f"Waggle Nim/Rust {transport} {scenario} interoperability passed", flush=True)
             finally:
                 for client in clients:
                     if client.poll() is None:
@@ -60,8 +62,6 @@ def run(scenario):
 
 
 if __name__ == "__main__":
-    run(None)
-    run("reconcile")
-    run("topology")
-    run("lifecycle")
-    run("pressure")
+    for transport in ("yamux", "quic"):
+        for scenario in ("wire", "raw", "reconcile", "topology", "lifecycle", "pressure"):
+            run(scenario, transport)

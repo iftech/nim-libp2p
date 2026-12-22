@@ -14,6 +14,18 @@ import
 logScope:
   topics = "libp2p service-discovery"
 
+const
+  DiscoMissingMsgTypeCause* = "outbound RPC without a message type"
+    ## Error cause of `send`.
+  DiscoNoPeerAddressCause* = "no address found for peer" ## Error cause of `send`.
+  DiscoDialFailedCause* = "dialing peer failed" ## Error cause of `send`.
+  DiscoWriteFailedCause* = "connection writing failed" ## Error cause of `send`.
+  DiscoReplyTooLargeCause* = "reply exceeds the read limit" ## Error cause of `send`.
+  DiscoReadFailedCause* = "connection reading failed" ## Error cause of `send`.
+  DiscoDecodeReplyCause* = "failed to decode message response" ## Error cause of `send`.
+  DiscoReplyTypeMismatchCause* = "reply type does not match the request"
+    ## Error cause of `send`.
+
 proc observedIps*(stream: Stream): seq[IpAddress] {.raises: [].} =
   ## Remote endpoint IP(s) from the transport connection, if known.
   var ips: seq[IpAddress]
@@ -35,21 +47,15 @@ proc evictOnReset(disco: ServiceDiscovery, peerId: PeerId, e: ref CatchableError
   if tables > 0:
     trace "Evicted peer that reset a discovery request", peerId, tables, err = e.msg
 
-proc retireStream(stream: Stream) {.async: (raises: []), gcsafe.} =
-  ## Mplex frees a half-closed channel only after it reads the remote's EOF.
-  let finished = await noCancel stream.closeWithEOF().withTimeout(StreamRetireTimeout)
-  if not finished or not stream.atEof():
-    await stream.reset()
-
 proc send*(
     disco: ServiceDiscovery, peerId: PeerId, addrs: seq[MultiAddress], msg: Message
 ): Future[LPResult[Message]] {.async: (raises: [CancelledError]), gcsafe.} =
   ## Send `msg` to `peerId` over `addrs`. Dial failures back off `addrs`.
   let msgType = msg.msgType.valueOr:
-    return err("outbound RPC without a message type")
+    return err(DiscoMissingMsgTypeCause)
 
   if addrs.len == 0:
-    return err($peerId, "no address found for peer")
+    return err($peerId, DiscoNoPeerAddressCause)
 
   if disco.dialBackedOff(peerId, addrs):
     return err(makeDialBackoffError(peerId))
@@ -60,15 +66,13 @@ proc send*(
     except DialFailedError as e:
       disco.recordDialFailure(peerId, addrs)
       disco.evictOnReset(peerId, e)
-      return err(e, "dialing peer failed")
+      return err(e, DiscoDialFailedCause)
 
   var replyRead = false
   defer:
-    # Closing only half-closes the channel: an abandoned RPC leaves its unread
-    # reply in the read buffer, which blocks the muxer for every other channel
-    # on that connection. Only a reset drops it.
+    # An abandoned RPC has an unread reply, so it needs a reset: see `retire`.
     if replyRead:
-      disco.cleanups.trackFut(retireStream(stream))
+      disco.cleanups.trackFut(stream.retire(StreamRetireTimeout))
     else:
       await noCancel stream.reset()
 
@@ -83,16 +87,16 @@ proc send*(
   except LPStreamError as e:
     disco.recordDialFailure(peerId, addrs)
     disco.evictOnReset(peerId, e)
-    return err(e, "connection writing failed")
+    return err(e, DiscoWriteFailedCause)
   let replyBuf =
     try:
       await stream.readLp(ServiceDiscoveryMaxMsgSize)
     except MaxSizeError as e:
-      return err(e, "reply exceeds the read limit")
+      return err(e, DiscoReplyTooLargeCause)
     except LPStreamError as e:
       disco.recordDialFailure(peerId, addrs)
       disco.evictOnReset(peerId, e)
-      return err(e, "connection reading failed")
+      return err(e, DiscoReadFailedCause)
   cd_message_duration_ms.observe(
     Moment.since(started).toMilliseconds(), labelValues = [$msgType]
   )
@@ -103,14 +107,12 @@ proc send*(
 
   let reply = Message.decode(replyBuf).valueOr:
     disco.recordDialFailure(peerId, addrs)
-    return err(error, "failed to decode message response")
+    return err(error, DiscoDecodeReplyCause)
 
   if reply.msgType != Opt.some(msgType):
     disco.recordDialFailure(peerId, addrs)
-    return err(
-      "got " & $reply.msgType & ", want " & $msgType,
-      "reply type does not match the request",
-    )
+    return
+      err("got " & $reply.msgType & ", want " & $msgType, DiscoReplyTypeMismatchCause)
 
   disco.clearDialFailures(peerId)
   return ok(reply)

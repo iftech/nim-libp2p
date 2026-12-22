@@ -283,7 +283,7 @@ proc `$`*(cid: Cid): string =
     ""
 
 func shortLog*(cid: Cid): string =
-  shortLog($cid)
+  shortLog($cid, 60)
 
 chronicles.formatIt(Cid):
   shortLog(it)

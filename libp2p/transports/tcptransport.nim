@@ -24,6 +24,8 @@ logScope:
 export transport, connection, upgrade
 
 const
+  TcpInvalidLocalAddressCause = "TcpTransport.start got invalid local address"
+  TcpListenCause = "TcpTransport.start failed to listen on"
   TcpTransportTrackerName* = "libp2p.tcptransport"
   AcceptRetryDelay* = 100.millis
 
@@ -119,11 +121,11 @@ proc listen(
       try:
         createStreamServer(ta, flags = self.flags)
       except common.TransportError as e:
-        return err(e, fmt"TcpTransport.start failed to listen on {ta}")
+        return err(fmt"{ta}: {e.msg}", TcpListenCause)
     self.servers &= server
 
     let localAddr = MultiAddress.init(server.sock.getLocalAddress()).valueOr:
-      return err(error, "TcpTransport.start got invalid local address")
+      return err(error, TcpInvalidLocalAddressCause)
     trace "Listening on", address = localAddr
     supported.add(localAddr)
 

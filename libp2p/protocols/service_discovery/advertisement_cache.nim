@@ -62,22 +62,6 @@ proc remove(c: AdvertisementCache, serviceId: ServiceId, advertiser: PeerId) =
     if not c.onServiceRemoved.isNil():
       c.onServiceRemoved(serviceId)
 
-proc findOldest(c: AdvertisementCache): Opt[(ServiceId, PeerId)] =
-  var oldest = Opt.none((ServiceId, PeerId))
-  var oldestTime = Moment.high
-
-  for serviceId, peers in c.byService:
-    for advertiser, cachedAd in peers:
-      if cachedAd.timestamp <= oldestTime:
-        oldestTime = cachedAd.timestamp
-        oldest = Opt.some((serviceId, advertiser))
-
-  oldest
-
-proc evictOldest(c: AdvertisementCache) =
-  c.findOldest().ifValue(entry):
-    c.remove(entry[0], entry[1])
-
 proc hasNewer*(c: AdvertisementCache, serviceId: ServiceId, ad: Advertisement): bool =
   ## True when the service holds an ad signed by the same peer with a higher seqNo.
   c.byService.withValue(serviceId, peers):
@@ -85,6 +69,24 @@ proc hasNewer*(c: AdvertisementCache, serviceId: ServiceId, ad: Advertisement): 
       if cachedAd.ad.data.peerId == ad.data.peerId and
           cachedAd.ad.data.seqNo > ad.data.seqNo:
         return true
+  false
+
+proc isRefresh*(
+    c: AdvertisementCache,
+    serviceId: ServiceId,
+    advertiser: PeerId,
+    ad: Advertisement,
+    ips: openArray[IpAddress],
+): bool {.raises: [].} =
+  ## True when `advertiser` holds an ad for the service from the same signer, with a
+  ## seqNo no higher than `ad` and the same IP set, so the IP tree stays unchanged.
+  c.byService.withValue(serviceId, peers):
+    peers[].withValue(advertiser, cachedAd):
+      let incoming = ips.deduplicate()
+      return
+        cachedAd[].ad.data.peerId == ad.data.peerId and
+        cachedAd[].ad.data.seqNo <= ad.data.seqNo and
+        len(incoming) == len(cachedAd[].ips) and incoming.allIt(it in cachedAd[].ips)
   false
 
 proc removeSuperseded(c: AdvertisementCache, serviceId: ServiceId, ad: Advertisement) =
@@ -105,10 +107,10 @@ proc put*(
     ad: Advertisement,
     ips: seq[IpAddress],
     now: Moment,
-) =
-  ## Insert or replace the ad for `(serviceId, advertiser)`; skip it when its signer has a newer cached ad.
+): bool {.raises: [].} =
+  ## Insert or replace the ad for `(serviceId, advertiser)`; false on a newer cached ad or a full cache.
   if c.hasNewer(serviceId, ad):
-    return
+    return false
 
   c.removeSuperseded(serviceId, ad)
 
@@ -120,10 +122,10 @@ proc put*(
         c.ipTree.removeIps(cachedAd[].ips)
         cachedAd[] = CachedAd(ad: ad, advertiser: advertiser, ips: ips, timestamp: now)
         c.ipTree.insertIps(ips)
-      return
+      return true
 
   if c.count.uint64 >= c.capacity:
-    c.evictOldest()
+    return false
 
   if serviceId notin c.byService:
     c.byService[serviceId] = initTable[PeerId, CachedAd]()
@@ -132,6 +134,7 @@ proc put*(
       CachedAd(ad: ad, advertiser: advertiser, ips: ips, timestamp: now)
   c.ipTree.insertIps(ips)
   inc c.count
+  true
 
 proc pruneExpired*(c: AdvertisementCache, now: Moment, expiry: Duration): int =
   ## Remove cachedAds whose timestamp is older than `expiry`. Returns how many

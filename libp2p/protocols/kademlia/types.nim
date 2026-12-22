@@ -16,6 +16,8 @@ logScope:
   topics = "libp2p kademlia"
 
 const
+  KadNoPeerAddressesCause = "Could not find peer addresses in address book"
+  KadNoRecordsCause = "No records to choose from"
   MaxBucketsLimit* = IdLength * 8
     ## a bucket per shared prefix bit; deeper prefixes than the key is long cannot exist
   MaxRegionBits* = IdLength * 8
@@ -51,7 +53,8 @@ const
   DefaultProviderRecordCapacity* = 500
     # maximum number of provider records to store at once
   DefaultProvidedKeyCapacity* = 500 # maximum number of provided keys to store at once
-  DefaultRepublishInterval* = 10.minutes # same as bootstrap
+  DefaultRepublishInterval* = 22.hours
+    ## below DefaultProviderExpirationInterval, as the IPFS reprovide interval
   DefaultProviderExpirationInterval* = 48.hours
   DefaultProviderAddrTTL* = 24.hours
     # as go-libp2p: an older provider record is served as the peer id alone
@@ -124,7 +127,7 @@ proc toPeer*(k: Key, switch: Switch): LPResult[Peer] =
     .mapIt(it.address)
     .take(MaxPeerAddrs)
   if addrs.len == 0:
-    return err("Could not find peer addresses in address book")
+    return err(KadNoPeerAddressesCause)
 
   ok(
     Peer(
@@ -411,7 +414,7 @@ method select*(
     self: DefaultEntrySelector, key: RecordKey, records: seq[EntryRecord]
 ): LPResult[int] {.raises: [], gcsafe.} =
   if records.len == 0:
-    return err("No records to choose from")
+    return err(KadNoRecordsCause)
 
   # Map value -> (count, firstIndex)
   var counts: Table[Value, (int, int)]
@@ -640,6 +643,8 @@ proc new*(
     "maxProviders must be > 0; use Opt.none(int) for unlimited"
   doAssert storeLimits.maxProvided.isNone or storeLimits.maxProvided.get() > 0,
     "maxProvided must be > 0; use Opt.none(int) for unlimited"
+  doAssert republishProvidedKeysInterval < providerExpirationInterval,
+    "republishProvidedKeysInterval must be < providerExpirationInterval, or provider records lapse between rounds"
   doAssert providerAddrTTL >= ZeroDuration, "providerAddrTTL must be >= 0"
   doAssert recordExpirationInterval > ZeroDuration,
     "recordExpirationInterval must be > 0"

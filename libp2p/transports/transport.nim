@@ -4,7 +4,7 @@
 
 {.push raises: [].}
 
-import std/[oserrors, strformat]
+import std/oserrors
 import chronos, chronicles
 import ../results
 import
@@ -20,6 +20,13 @@ export types.NetworkReachability
 
 logScope:
   topics = "libp2p transport"
+
+const
+  TransportLocalAddressCause = "cannot read local address"
+  TransportNoAddressCause = "no addr was provided."
+  TransportNonWireAddressCause = "cannot use non-wire address"
+  TransportRemoteAddressCause = "cannot read remote address"
+  TransportUnsupportedAddressCause = "unsupported address"
 
 type
   TransportError* = object of LPError
@@ -45,9 +52,9 @@ proc newTransportClosedError*(parent: ref Exception = nil): ref TransportError =
 
 proc connAddrs*(transp: StreamTransport): LPResult[ConnAddrs] =
   let remote = transp.remoteAddress2().valueOr:
-    return err(osErrorMsg(error), "cannot read remote address")
+    return err(osErrorMsg(error), TransportRemoteAddressCause)
   let local = transp.localAddress2().valueOr:
-    return err(osErrorMsg(error), "cannot read local address")
+    return err(osErrorMsg(error), TransportLocalAddressCause)
 
   ok(ConnAddrs(observed: ?MultiAddress.init(remote), local: ?MultiAddress.init(local)))
 
@@ -135,12 +142,13 @@ proc toTransportAddress*(
   var addrsTa = newSeq[TransportAddress](addrsMa.len)
   for i, maAddr in addrsMa:
     if not self.handles(maAddr):
-      return err($maAddr, "unsupported address")
+      return err($maAddr, TransportUnsupportedAddressCause)
 
     addrsTa[i] = initTAddress(maAddr).valueOr:
-      return err(error, fmt"cannot use non-wire address {maAddr}")
+      return
+        err(error.wrapError(LPResultError.init(TransportNonWireAddressCause, $maAddr)))
 
   if addrsTa.len == 0:
-    return err("no addr was provided.")
+    return err(TransportNoAddressCause)
 
   return ok(addrsTa)

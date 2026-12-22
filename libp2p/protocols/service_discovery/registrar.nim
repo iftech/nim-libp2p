@@ -87,27 +87,26 @@ proc waitingTime*(
     serviceId: ServiceId,
     advertiserIps: seq[IpAddress],
     now: Moment,
-): Duration =
+): Duration {.raises: [].} =
   let advertCacheCap = registrar.ads.capacity
   let c = registrar.ads.len.uint64
   let c_s = registrar.ads.serviceCacheAdsLen(serviceId)
 
-  let occupancy =
+  let maxWaitNs = (MaxLowerBoundFactor * discoConfig.advertExpiry).nanoseconds.float64
+
+  # The spec's score goes to infinity as c -> C, so a full cache waits the cap.
+  let waitNs: float64 =
     if c >= advertCacheCap:
-      100.0
+      maxWaitNs
     else:
       let ratio = c.float64 / advertCacheCap.float64
       let base = max(MinOccupancyBase, 1.0 - ratio)
-      1.0 / pow(base, min(discoConfig.occupancyExp, MaxP_occ))
+      let occupancy = 1.0 / pow(base, min(discoConfig.occupancyExp, MaxP_occ))
+      let serviceSim: float64 = c_s.float64 / advertCacheCap.float64
+      let ipSim = registrar.ads.ipTree.ipsMaxScore(advertiserIps)
+      discoConfig.advertExpiry.seconds.float64 * Second.nanoseconds.float64 * occupancy *
+        (serviceSim + discoConfig.ipSimCoefficient * ipSim + discoConfig.safetyParam)
 
-  let serviceSim: float64 = c_s.float64 / advertCacheCap.float64
-  let ipSim = registrar.ads.ipTree.ipsMaxScore(advertiserIps)
-
-  let waitNs: float64 =
-    discoConfig.advertExpiry.seconds.float64 * Second.nanoseconds.float64 * occupancy *
-    (serviceSim + discoConfig.ipSimCoefficient * ipSim + discoConfig.safetyParam)
-
-  let maxWaitNs = (MaxLowerBoundFactor * discoConfig.advertExpiry).nanoseconds.float64
   var waitDuration = round(waitNs.clamp(0.0, maxWaitNs)).int64.nanoseconds
 
   if serviceId in registrar.timestampService:
@@ -161,24 +160,36 @@ proc updateLowerBounds*(
 
 const OversizedAdvertisementCause* = "oversized"
 
+const
+  RegMissingAdvertisementCause* = "advertisement not set"
+    ## Error cause of `isValidAdvertisement`.
+  RegUndecodableCause* = "cannot decode" ## Error cause of `isValidAdvertisement`.
+  RegOversizedServiceDataCause* = "oversized service data"
+    ## Error cause of `isValidAdvertisement`.
+  RegServiceMismatchCause* = "message & advertisement service mismatch"
+    ## Error cause of `isValidAdvertisement`.
+  RegTicketMismatchCause = "message & ticket advertisement mismatch"
+  RegTicketInvalidCause = "ticket fails verification"
+  RegTicketExpiredCause = "ticket outside valid time window"
+
 proc isValidAdvertisement*(
     regMsg: RegisterMessage, serviceId: ServiceId
 ): LPResult[Advertisement] =
   let advertisment = regMsg.advertisement.valueOr:
-    return err("advertisement not set")
+    return err(RegMissingAdvertisementCause)
 
   if advertisment.len > MaxXPRSize:
     return err(OversizedAdvertisementCause)
 
   let ad = Advertisement.decode(advertisment).valueOr:
-    return err(error, "cannot decode")
+    return err(error, RegUndecodableCause)
 
   for svc in ad.data.services:
     if not svc.isValid():
-      return err("oversized service data")
+      return err(RegOversizedServiceDataCause)
 
   if not ad.advertisesService(serviceId):
-    return err("message & advertisement service mismatch")
+    return err(RegServiceMismatchCause)
 
   return ok(ad)
 
@@ -199,19 +210,19 @@ proc isValidTicket(
     return ok(Opt.none(Ticket))
 
   if ticket.advertisement.get(@[]) != regMsg.advertisement.get(@[]):
-    return err("message & ticket advertisement mismatch")
+    return err(RegTicketMismatchCause)
 
   let registrarPubKey = disco.switch.localPeerInfo.publicKey
 
   if not ticket.verify(registrarPubKey):
-    return err("ticket fails verification")
+    return err(RegTicketInvalidCause)
 
   let
     windowStart = ticket.tMod.get() + ticket.tWaitFor.get().seconds
     windowEnd = windowStart + disco.discoConfig.registrationWindow.seconds
 
   if now notin windowStart .. windowEnd:
-    return err("ticket outside valid time window")
+    return err(RegTicketExpiredCause)
 
   return ok(Opt.some(ticket))
 
@@ -222,9 +233,11 @@ proc acceptAdvertisement*(
     advertiser: PeerId,
     ad: Advertisement,
     advertiserIps: seq[IpAddress],
-) =
-  # Put first: a full cache can evict this service's last ad and drop its table.
-  disco.registrar.ads.put(serviceId, advertiser, ad, advertiserIps, now)
+): bool {.raises: [].} =
+  ## Cache the ad and seat its advertiser; false when the cache refuses the ad.
+  if not disco.registrar.ads.put(serviceId, advertiser, ad, advertiserIps, now):
+    return false
+
   disco.registrar.updateRegistrarMetrics()
 
   discard disco.rtManager.addService(
@@ -237,6 +250,8 @@ proc acceptAdvertisement*(
     disco.rtManager.admitPeers(
       disco, serviceId, @[PeerInfo(peerId: advertiser, addrs: advertiserAddrs)]
     )
+
+  true
 
 proc seatSender(disco: ServiceDiscovery, serviceId: ServiceId, peerId: PeerId) =
   ## The admission probe dials the codec, so a querier that does not serve it gets no seat.
@@ -275,7 +290,7 @@ proc registration*(
     connectionIps: seq[IpAddress] = @[],
 ): Message =
   let serviceId = inMsg.key.valueOr(default(Key))
-  if serviceId.len != IdLength: #nolint
+  if serviceId.len != IdLength:
     trace "Key not set or not of service id length: registration", msg = inMsg
 
     cd_register_requests.inc(
@@ -360,9 +375,10 @@ proc registration*(
 
   disco.updateWaitAfterRetry(ticketOpt, unixNow, tWait)
 
-  if tWait <= ZeroDuration:
-    disco.acceptAdvertisement(now, serviceId, peerId, ad, ips)
-
+  # A refresh from the same IPs replaces its own slot in place, so it skips every wait.
+  let refresh = disco.registrar.ads.isRefresh(serviceId, peerId, ad, ips)
+  if (refresh or tWait <= ZeroDuration) and
+      disco.acceptAdvertisement(now, serviceId, peerId, ad, ips):
     msg.register.get().status.get() = kademlia_protobuf.RegistrationStatus.Confirmed
 
     cd_register_requests.inc(
@@ -370,6 +386,10 @@ proc registration*(
     )
 
     return msg
+
+  if tWait <= ZeroDuration:
+    trace "Cache full, issuing a ticket", serviceId
+    tWait = fullWait
 
   # the wire carries whole seconds; rounding down would open the window before the wait ends
   tWait = min(disco.discoConfig.advertExpiry, tWait).ceilSeconds().seconds

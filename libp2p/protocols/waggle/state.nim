@@ -10,6 +10,12 @@ import ../../peerid
 
 const DefaultObjectLifetime* = 5.minutes
 
+const
+  WaggleTopicStateLimitCause* = "Waggle topic state limit reached"
+    ## Error cause of `publish` when the topic state is full.
+  WaggleMissingPeerMetadataCause* = "missing peer metadata for outgoing pieces"
+    ## Error cause of `prepare` and `received`.
+
 type
   RemoteView = ref object
     lastUsed: uint64
@@ -128,7 +134,7 @@ proc topicState(
   if state.topics.len >= state.maxTopics:
     state.reclaimEmptyTopics(now)
   if state.topics.len >= state.maxTopics:
-    return err("Waggle topic state limit reached")
+    return err(WaggleTopicStateLimitCause)
   let value = TopicState(nextExpiry: now + state.lifetime)
   state.topics[topic] = value
   ok(value)
@@ -206,11 +212,11 @@ proc prepare*(
     return ok(Opt.none(Transmission))
   let view = state.view(cache, connectionId, objectId, now)
   let action = ?shard.actionFromMetadata(peer, connectionId, view.peerBytes())
-  var tx = Transmission(view: view, message: ObjectPieces(objectId: objectId))
+  var tx = Transmission(view: view, message: ObjectPieces(objectId: Opt.some(objectId)))
   if action.send.isSome and not metadataOnly:
     let sending = action.send.get()
     if sending.peerMetadata == nil:
-      return err("missing peer metadata for outgoing pieces")
+      return err(WaggleMissingPeerMetadataCause)
     tx.message.pieces = Opt.some(sending.pieces)
     tx.tracked = sending.peerMetadata.clone()
   let current = shard.metadata()
@@ -244,8 +250,10 @@ proc received*(
     msg: ObjectPieces,
     now = Moment.now(),
 ): Result[ReceiveAction, string] =
+  let id = msg.objectId.valueOr:
+    return ok(ReceiveAction(active: true, emit: true))
   let cache = ?state.topicState(topic, now)
-  let view = state.view(cache, connectionId, msg.objectId, now)
+  let view = state.view(cache, connectionId, id, now)
   var changed = false
   if msg.piecesMetadata.isSome:
     let data = msg.piecesMetadata.get()
@@ -259,14 +267,14 @@ proc received*(
   view.expires = now + state.lifetime
   if not changed and msg.pieces.isNone:
     return ok(ReceiveAction())
-  let shard = state.local(cache, msg.objectId).valueOr:
+  let shard = state.local(cache, id).valueOr:
     return ok(ReceiveAction(active: true, emit: true))
   let action = ?shard.actionFromMetadata(peer, connectionId, view.peerBytes())
   var outcome = ReceiveAction(active: true, emit: action.need)
   if action.send.isSome:
     let sending = action.send.get()
     if sending.peerMetadata == nil:
-      return err("missing peer metadata for outgoing pieces")
+      return err(WaggleMissingPeerMetadataCause)
     let current = shard.metadata()
     outcome.reply = Opt.some(
       Transmission(

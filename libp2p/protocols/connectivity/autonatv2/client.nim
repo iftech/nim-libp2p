@@ -21,6 +21,12 @@ const
   MaxAcceptedDialDataRequest* = 100 * 1024 # 100 KB
   MaxDialDataResponsePayload* = 1024
   DefaultDialBackTimeout* = 5.seconds
+  AutonatV2DialDataTooLargeCause =
+    "Rejecting DialDataRequest: numBytes is greater than the maximum"
+  AutonatV2NotDialResponseCause = "received message is not a DialResponse"
+  AutonatV2UnexpectedMessageCause =
+    "received message is not a DialResponse or DialDataRequest"
+  AutonatV2InvalidAddrIdxCause = "Invalid addrIdx in DialResponse"
 
 type
   PendingDialBack = object
@@ -111,7 +117,7 @@ proc tryHandleDialDataRequest*(
     numBytes = req.numBytes, maxAcceptedNumBytes = MaxAcceptedDialDataRequest
 
   if req.numBytes > MaxAcceptedDialDataRequest:
-    return err("Rejecting DialDataRequest: numBytes is greater than the maximum")
+    return err(AutonatV2DialDataTooLargeCause)
 
   # send required data
   let data = AutonatV2Msg(
@@ -131,7 +137,7 @@ proc tryHandleDialDataRequest*(
 
   trace "Received message", kind = msg.oneof.kind
   if msg.oneof.kind != MsgKind.DialResponse:
-    return err($msg.oneof.kind, "received message is not a DialResponse")
+    return err($msg.oneof.kind, AutonatV2NotDialResponseCause)
 
   ok(msg.oneof.dialResponse)
 
@@ -202,9 +208,7 @@ proc trySendDialRequest*(
         let handled = await stream.tryHandleDialDataRequest(msg.oneof.dialDataRequest)
         ?handled
       else:
-        return err(
-          $msg.oneof.kind, "received message is not a DialResponse or DialDataRequest"
-        )
+        return err($msg.oneof.kind, AutonatV2UnexpectedMessageCause)
 
     trace "Received DialResponse", dialResp = dialResp
 
@@ -212,7 +216,7 @@ proc trySendDialRequest*(
       if dialStatus == DialStatus.Ok:
         let addrIdx = dialResp.addrIdx.valueOr(0.AddrIdx)
         if not self.checkAddrIdx(addrIdx, testAddrs, nonce):
-          return err("Invalid addrIdx in DialResponse")
+          return err(AutonatV2InvalidAddrIdxCause)
   except LPStreamRemoteClosedError as exc:
     trace "Stream reset by server", err = exc.msg, peerId = pid
   finally:

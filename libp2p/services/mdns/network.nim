@@ -22,6 +22,11 @@ const
   MdnsDestination6 = initTAddress("[ff02::fb]:5353")
   MdnsBindAddress6 = initTAddress("[::]:5353")
 
+  MdnsClosingCause = "mDNS network is closing"
+  MdnsOpeningCause = "mDNS network is opening"
+  MdnsNoSocketsCause = "Unable to open mDNS sockets on any available interface"
+  MdnsSocketOptionCause = "socket option failed"
+
 type
   Ipv4Address = array[4, byte]
   Ipv6Address = array[16, byte]
@@ -140,7 +145,10 @@ proc expandAddresses*(
 template checkSocketOption(status: cint, option: string) =
   if status != 0:
     let code = socketLastError()
-    return err(option & " failed (OS error " & $code.int & "): " & osErrorMsg(code))
+    return err(
+      option & ": OS error " & $code.int & ": " & osErrorMsg(code),
+      MdnsSocketOptionCause,
+    )
 
 proc membership4(
     transport: DatagramTransport, address: Ipv4Address, join: bool
@@ -570,9 +578,9 @@ proc open*(
   ## With eligible interfaces, at least one socket must open successfully.
   ## Without interfaces, startup succeeds and waits for a later refresh.
   if network.closing:
-    return err("mDNS network is closing")
+    return err(MdnsClosingCause)
   if network.opening:
-    return err("mDNS network is opening")
+    return err(MdnsOpeningCause)
   if network.isOpen:
     return ok()
   doAssert not onPacket.isNil, "mDNS packet callback must not be nil"
@@ -585,7 +593,7 @@ proc open*(
   let hasInterfaces = network.refreshInterfacesImpl()
   if hasInterfaces and network.interfaces4.len == 0 and network.interfaces6.len == 0:
     await network.close()
-    return err("Unable to open mDNS sockets on any available interface")
+    return err(MdnsNoSocketsCause)
   network.refresher = network.refreshLoop()
   return ok()
 
