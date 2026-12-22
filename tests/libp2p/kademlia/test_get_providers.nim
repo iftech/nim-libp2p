@@ -14,7 +14,11 @@ suite "KadDHT - Get Providers":
     checkTrackers()
 
   asyncTest "Get providers uses iterative lookup":
-    let kads = setupKadSwitches(4, republishProvidedKeysInterval = 1.seconds())
+    let kads = setupKadSwitches(
+      4,
+      republishProvidedKeysInterval = 1.seconds(),
+      providerExpirationInterval = DefaultProviderExpirationInterval,
+    )
     startAndDeferStop(kads)
 
     # topology: kads[0] <-> kads[1] <-> kads[2] <-> kads[3]
@@ -53,8 +57,11 @@ suite "KadDHT - Get Providers":
 
   asyncTest "Get providers updates routing table with closerPeers when no providers are returned":
     # kads[2] <---> kads[0] (hub) <---> kads[1]
-    let kads =
-      setupKadSwitches(3, PermissiveValidator(), CandSelector(), @[], 1.seconds)
+    let kads = setupKadSwitches(
+      3,
+      republishProvidedKeysInterval = 1.seconds,
+      providerExpirationInterval = DefaultProviderExpirationInterval,
+    )
     startAndDeferStop(kads)
 
     await connectHub(kads[0], kads[1 ..^ 1])
@@ -75,8 +82,11 @@ suite "KadDHT - Get Providers":
 
   asyncTest "Get providers updates routing table with closerPeers (with providers)":
     # kads[2] <---> kads[0] (hub) <---> kads[1]
-    let kads =
-      setupKadSwitches(3, PermissiveValidator(), CandSelector(), @[], 1.seconds)
+    let kads = setupKadSwitches(
+      3,
+      republishProvidedKeysInterval = 1.seconds,
+      providerExpirationInterval = DefaultProviderExpirationInterval,
+    )
     startAndDeferStop(kads)
 
     await connectHub(kads[0], kads[1 ..^ 1])
@@ -100,7 +110,11 @@ suite "KadDHT - Get Providers":
 
   asyncTest "Get providers uses multihash for CID convergence":
     # Long republish interval so the background heartbeat doesn't race getProviders dials.
-    let kads = setupKadSwitches(2, republishProvidedKeysInterval = chronos.hours(1))
+    let kads = setupKadSwitches(
+      2,
+      republishProvidedKeysInterval = chronos.hours(1),
+      providerExpirationInterval = DefaultProviderExpirationInterval,
+    )
     startAndDeferStop(kads)
 
     await connect(kads[0], kads[1])
@@ -130,7 +144,11 @@ suite "KadDHT - Get Providers":
 
   asyncTest "Get providers includes self when querying node is a provider":
     # Long republish interval so the background heartbeat doesn't race getProviders dials.
-    let kads = setupKadSwitches(2, republishProvidedKeysInterval = chronos.hours(1))
+    let kads = setupKadSwitches(
+      2,
+      republishProvidedKeysInterval = chronos.hours(1),
+      providerExpirationInterval = DefaultProviderExpirationInterval,
+    )
     startAndDeferStop(kads)
 
     await connect(kads[0], kads[1])
@@ -241,7 +259,11 @@ suite "KadDHT - Get Providers":
       providers.containsPeer(provider)
 
   asyncTest "Get providers serves addresses only before the address TTL":
-    let kads = setupKadSwitches(4, republishProvidedKeysInterval = chronos.hours(1))
+    let kads = setupKadSwitches(
+      4,
+      republishProvidedKeysInterval = chronos.hours(1),
+      providerExpirationInterval = DefaultProviderExpirationInterval,
+    )
     startAndDeferStop(kads)
 
     await connectChain(kads[0 .. 1])
@@ -383,7 +405,11 @@ suite "KadDHT - Get Providers":
     # Topology: kads[0] <-> kads[1] <-> kads[2] <-> kads[3] <-> kads[4]
     # Use a long republishProvidedKeysInterval so the background republish heartbeat
     # doesn't fire during the test and race with getProviders dials.
-    let kads = setupKadSwitches(5, republishProvidedKeysInterval = chronos.hours(1))
+    let kads = setupKadSwitches(
+      5,
+      republishProvidedKeysInterval = chronos.hours(1),
+      providerExpirationInterval = DefaultProviderExpirationInterval,
+    )
     startAndDeferStop(kads)
 
     await connectChain(kads)

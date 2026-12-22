@@ -131,8 +131,10 @@ suite "Ed25519 test suite":
       var skey2 = newSeq[byte](256)
       var pair = EdKeyPair.random(rng())
       var skey1 = pair.pubkey.getBytes()
+      let written = pair.pubkey.toBytes(skey2)
+      skey2.setLen(written)
       check:
-        pair.pubkey.toBytes(skey2) > 0
+        written == skey1.len
         rkey1.init(skey1) == true
         rkey2.init(skey2) == true
       var rkey3 = EdPublicKey.init(skey1).expect("key/sig")
