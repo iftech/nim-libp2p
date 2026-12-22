@@ -160,10 +160,10 @@ method start*(
     return
   let dcutr = Dcutr.new(switch)
   await dcutr.start()
-  switch.tryMount(dcutr).onErrorRaise(LPError)
   self.dcutr = dcutr
 
   try:
+    switch.tryMount(dcutr).onErrorRaise(LPError)
     self.configure(switch)
     switch.connManager.addPeerEventHandler(
       self.newConnectedPeerHandler, PeerEventKind.Identified
