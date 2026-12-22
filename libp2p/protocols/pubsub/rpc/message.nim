@@ -24,9 +24,11 @@ const
   PubSubEncodeSigningKeyCause = "Failed to encode pubsub signing key"
 
 declareCounter(
-  libp2p_pubsub_sig_verify_success, "pubsub successfully validated messages"
+  libp2p_pubsub_sig_verify_success, "pubsub message signatures successfully verified"
 )
-declareCounter(libp2p_pubsub_sig_verify_failure, "pubsub failed validated messages")
+declareCounter(
+  libp2p_pubsub_sig_verify_failure, "pubsub message signature verification failures"
+)
 
 func defaultMsgIdProvider*(m: Message): Result[MessageId, ValidationResult] =
   if m.seqno.len > 0 and m.fromPeer.data.len > 0:

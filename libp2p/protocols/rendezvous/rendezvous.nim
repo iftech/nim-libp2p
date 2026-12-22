@@ -26,7 +26,7 @@ logScope:
 
 declareCounter(libp2p_rendezvous_register, "number of advertise requests")
 declareCounter(libp2p_rendezvous_discover, "number of discovery requests")
-declareGauge(libp2p_rendezvous_registered, "number of registered peers")
+declareGauge(libp2p_rendezvous_registered, "number of live rendezvous registrations")
 declareGauge(libp2p_rendezvous_namespaces, "number of registered namespaces")
 
 const
