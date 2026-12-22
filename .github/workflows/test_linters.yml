@@ -21,5 +21,6 @@ jobs:
         with:
           os: linux
           nim_ref: v2.4.4
+          shell: bash
 
       - run: make test_linters
