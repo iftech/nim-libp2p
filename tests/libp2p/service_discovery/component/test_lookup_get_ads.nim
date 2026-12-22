@@ -176,23 +176,48 @@ suite "Service Discovery Component - Lookup Get Ads":
       otherAd notin found.get()
 
   asyncTest "GET_ADS respects F_return limit":
-    let conf = ServiceDiscoveryConfig.new(safetyParam = 0.0, fReturn = 2)
+    const fReturn = 2
+    let conf = ServiceDiscoveryConfig.new(fReturn = fReturn)
+    # fReturn is set on registrarNode only.
     let registrarNode = setupServiceDiscoveryNode(discoConfig = conf)
-    let discovererNode = setupServiceDiscoveryNode(discoConfig = conf)
+    let discovererNode = setupServiceDiscoveryNode()
     startAndDeferStop(@[registrarNode, discovererNode])
     await connect(registrarNode, discovererNode)
 
     let serviceName = "limited-service"
     let serviceId = serviceName.hashServiceId()
 
-    for _ in 0 ..< 4:
-      let ad = makeAdvertisement(serviceName)
-      let now = Moment.now()
-      registrarNode.acceptAd(now, serviceId, ad)
+    # registrarNode caches more ads than fReturn.
+    let ads = newSeqWith(fReturn + 2, makeAdvertisement(serviceName))
+    registrarNode.registrar.seedAds(serviceId, ads)
 
     let found = await discovererNode.lookup(serviceId)
-    check found.isOk()
-    check found.get().len <= 2
+    check:
+      found.isOk()
+      # registrarNode sends only fReturn of its cached ads.
+      found.get().len == fReturn
+
+  asyncTest "a discoverer keeps every ad of a reply beyond its own F_return":
+    const fReturn = 2
+    let conf = ServiceDiscoveryConfig.new(fReturn = fReturn)
+    let registrarNode = setupServiceDiscoveryNode()
+    # fReturn is set on discovererNode only.
+    let discovererNode = setupServiceDiscoveryNode(discoConfig = conf)
+    startAndDeferStop(@[registrarNode, discovererNode])
+    await connect(registrarNode, discovererNode)
+
+    let serviceName = "over-f-return-service"
+    let serviceId = serviceName.hashServiceId()
+
+    # registrarNode caches more ads than fReturn.
+    let ads = newSeqWith(fReturn + 2, makeAdvertisement(serviceName))
+    registrarNode.registrar.seedAds(serviceId, ads)
+
+    let found = await discovererNode.lookup(serviceId)
+    check:
+      found.isOk()
+      # discovererNode keeps every ad registrarNode sends.
+      found.get().len == ads.len
 
   asyncTest "discoverer discards ads with the service not matching the key":
     let registrarNode = setupServiceDiscoveryNode()
