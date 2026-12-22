@@ -6,10 +6,23 @@ on:
       - "tools/linters/**"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build:
-    uses: status-im/nimbus-common-workflow/.github/workflows/common.yml@main
-    with:
-      nim-versions: '["version-2-4"]'
-      test-command: |
-        make test_linters
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Setup Nim
+        uses: iftech/action-install-nim@v0.4
+        with:
+          os: linux
+          nim_ref: v2.4.4
+
+      - name: Run linter tests
+        run: make test_linters
