@@ -5,6 +5,7 @@ import lint
 import lint/checks
 import lint/checks/chronicles
 import tools/linters/completed_cancel_linter
+import tools/linters/err_cause_linter
 
 const fileHeader = """# SPDX-License-Identifier: Apache-2.0 OR MIT
 # Copyright (c) Status Research & Development GmbH
