@@ -17,6 +17,11 @@ import stew/byteutils
 import ./utils
 import ../../crypto/rsa
 
+const
+  JwsUnsupportedAlgCause = "Unsupported JWS algorithm"
+  JwsSignFailedCause = "Failed to create JWS signature"
+  JwsEncodeSignatureCause = "Failed to encode JWS signature bytes"
+
 const SupportedAlg = "RS256"
 
 proc toFlattenedJws*(
@@ -31,7 +36,7 @@ proc toFlattenedJws*(
   ## affect verification.
   let alg = protectedHeader{"alg"}.getStr()
   if alg != SupportedAlg:
-    return err(alg, "Unsupported JWS algorithm")
+    return err(alg, JwsUnsupportedAlgCause)
 
   let
     protectedB64 = base64UrlEncode(($protectedHeader).toBytes)
@@ -39,9 +44,9 @@ proc toFlattenedJws*(
     signingInput = protectedB64 & "." & payloadB64
 
   let signature = key.sign(signingInput).valueOr:
-    return err(error, "Failed to create JWS signature")
+    return err(error, JwsSignFailedCause)
   let signatureBytes = signature.getBytes().valueOr:
-    return err(error, "Failed to encode JWS signature bytes")
+    return err(error, JwsEncodeSignatureCause)
 
   ok(
     %*{

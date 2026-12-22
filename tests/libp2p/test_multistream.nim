@@ -384,7 +384,7 @@ suite "Multistream select":
     await connector(accepted = false)
     # check that the dialers aren't finished
     check:
-      (await dialers[0].withTimeout(10.milliseconds)) == false #nolint
+      await dialers[0].isBlockedAfter(10.milliseconds)
 
     # unblock the dialers
     blocker.done()
@@ -1000,6 +1000,28 @@ suite "Multistream :: optimistic selection":
 
     await closing
     check string.fromBytes(await selected.readLp(1024)) == "response"
+
+  asyncTest "reset after a half-close resets the held-open stream":
+    let (client, server) = bufferedPair(closeTogether = false)
+    let wrapped = newHeldOpenStream(client)
+    let selected = await MultistreamSelect.selectOptimistic(wrapped, codec)
+    defer:
+      await client.close()
+      await server.close()
+    await server.writeLp(header)
+    await server.writeLp($codec & "\n")
+
+    # the remote never sends EOF, so the wrapped stream stays half-closed
+    await selected.close()
+    check:
+      wrapped.closed
+      not wrapped.closeEvent.isSet()
+      not selected.closeEvent.isSet()
+    await selected.reset()
+    check:
+      wrapped.wasResetLocally
+      wrapped.closeEvent.isSet()
+      selected.closeEvent.isSet()
 
   asyncTest "join completes when the underlying stream closes":
     let (client, server) = bufferedPair(closeTogether = false)

@@ -764,8 +764,9 @@ suite "Dialer":
       dialer = src.makeRankedDialer(@[Transport(stalling)])
       before = rankedDialMetrics()
 
-    expect AsyncTimeoutError:
-      await dialer.connect(dst.peerId, @[quic]).wait(100.milliseconds) #nolint
+    check await dialer.connect(dst.peerId, @[quic]).isBlockedAfter(
+      100.milliseconds, cancel = true
+    )
 
     check stalling.cancelledAddrs == @[quic]
     check rankedDialMetrics().cancelled == before.cancelled
@@ -1034,7 +1035,7 @@ suite "Dialer":
     for _ in 0 .. 1:
       let dial = src.connect(dst, forceDial = true, reuseConnection = false)
       # `join`, not `wait`: a cancel waits out a dial parked in `noCancel`.
-      if not await dial.join().withTimeout(closeTimeout * 2): #nolint
+      if not await dial.join().withTimeout(closeTimeout * 2):
         fail()
         return
       await dial

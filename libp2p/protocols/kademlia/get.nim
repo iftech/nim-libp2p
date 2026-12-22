@@ -12,6 +12,7 @@ logScope:
   topics = "libp2p kademlia"
 
 const
+  KadSelectBestValueCause = "Could not select best value"
   NoPeerReplied* = "No peer replied"
   NoValidRecords* = "No valid records found"
 
@@ -34,7 +35,7 @@ proc bestValidRecord(
     return err(NoValidRecords)
 
   let selectedIdx = kad.config.selector.select(key, validRecords).valueOr:
-    return err(error, "Could not select best value")
+    return err(error, KadSelectBestValueCause)
 
   ok(validRecords[selectedIdx])
 

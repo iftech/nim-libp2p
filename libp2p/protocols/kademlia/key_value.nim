@@ -10,6 +10,9 @@ import ../../[cid, multihash, results]
 import ../../utils/shortlog
 
 const
+  KadProvidedKeyInvalidCidCause = "provided key from an invalid cid"
+  KadProvidedKeyNotMultihashCause = "provided key is not a multihash"
+  KadRecordKeyLengthCause = "invalid record key length"
   IdLength* = 32 # 256-bit IDs
   MaxRecordKeyLen* = 256 ## Upper bound (bytes) on a PUT_VALUE/GET_VALUE key
 
@@ -105,7 +108,7 @@ func default*(
 func init*(T: typedesc[RecordKey], key: Key): LPResult[RecordKey] =
   ## The one place that admits a ``Key`` as a record key.
   if key.len == 0 or key.len > MaxRecordKeyLen:
-    return err(fmt"{key.len} not in 1..{MaxRecordKeyLen}", "invalid record key length")
+    return err(fmt"{key.len} not in 1..{MaxRecordKeyLen}", KadRecordKeyLengthCause)
   ok(RecordKey(data: key.toBytes()))
 
 func fromBytes*(T: typedesc[RecordKey], bytes: sink seq[byte]): LPResult[RecordKey] =
@@ -127,7 +130,7 @@ func default*(
 proc init*(T: typedesc[ProvidedKey], cid: Cid): LPResult[ProvidedKey] {.raises: [].} =
   ## ``mhash`` fails only on a ``Cid`` that no ``Cid.init`` made, such as ``default(Cid)``.
   let mh = cid.mhash().valueOr:
-    return err($error, "provided key from an invalid cid")
+    return err($error, KadProvidedKeyInvalidCidCause)
   ok(ProvidedKey(data: mh.data.buffer))
 
 func fromBytes*(
@@ -136,7 +139,7 @@ func fromBytes*(
   ## Reads back the bytes of ``toBytes``, for a backend that persists provided keys.
   if not MultiHash.validate(bytes):
     return
-      err(fmt"{bytes.len} bytes: {bytes.shortLog}", "provided key is not a multihash")
+      err(fmt"{bytes.len} bytes: {bytes.shortLog}", KadProvidedKeyNotMultihashCause)
   ok(ProvidedKey(data: bytes))
 
 func toBytes*(key: ProvidedKey): seq[byte] =

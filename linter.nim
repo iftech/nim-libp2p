@@ -11,6 +11,7 @@ import tools/linters/completed_cancel_linter
 import tools/linters/peer_id_random_linter
 import tools/linters/todo_linter
 import tools/linters/code_style_linter
+import tools/linters/err_cause_linter
 
 const fileHeader = """# SPDX-License-Identifier: Apache-2.0 OR MIT
 # Copyright (c) Status Research & Development GmbH
@@ -18,8 +19,10 @@ const fileHeader = """# SPDX-License-Identifier: Apache-2.0 OR MIT
 
 runLint:
   sources = ["."]
-  ignoredPatterns =
-    ["**/nimbledeps/**/*", "**/nimcache*/**", "./build/**/*", "./nim_runtime/**/*"]
+  ignoredPatterns = [
+    "**/nimbledeps/**/*", "**/nimcache*/**", "./build/**/*", "./nim_runtime/**/*",
+    "linter.nim",
+  ]
 
   step "License headers":
     ignoredPatterns = ["./examples/**/*"]
@@ -51,6 +54,16 @@ runLint:
         forbidden = {lets}
 
   step "Forbidden patterns across project":
+    check patterns:
+      severity = hint
+      settings:
+        forbidden = [r"\.peerInfo\.peerId\b"]
+        findingMsg = "Use `.peerId` instead of `.peerInfo.peerId`."
+    check patterns:
+      severity = hint
+      settings:
+        forbidden = [r"\.peerInfo\.peerAddrs\b"]
+        findingMsg = "Use `.peerAddrs` instead of `.peerInfo.peerAddrs`."
     check patterns:
       severity = hint
       settings:
@@ -99,12 +112,21 @@ runLint:
         forbidden = [r"^\s*echo\s+\S+\b", r"^\s*echo\(\S+\)"]
         findingMsg = "Use Chronicles for logging instead of `echo`."
 
+  step "Named error causes":
+    ignoredPatterns = [
+      "./examples/**/*", "./tools/**/*", "./tests/**/*", "./interop/**/*",
+      "./cbind/**/*", "./libp2p/results.nim",
+    ]
+    check errCause:
+      severity = error
+
   # -------------------------------
   # test source linters
   step "Tests lints":
     ignoredPatterns = [
       "./libp2p/**/*", "./examples/**/*", "./tools/**/*", "./interop/**/*",
-      "./linter.nim", "./tests/benchmarks/**/*",
+      "./linter.nim", "./tests/benchmarks/**/*", "./cbind/libp2p.nim",
+      "./cbind/libp2p/**/*",
     ]
     check checkUntilTimeout:
       severity = hint
@@ -136,3 +158,8 @@ runLint:
         forbidden = [r"^\s*echo\s+\S+\b", r"^\s*echo\(\S+\)"]
         findingMsg =
           "Do not commit test output to stdout; use `checkpoint` for debugging or propagate errors."
+    check patterns:
+      severity = error
+      settings:
+        forbidden = [r"\bnewRng\s*\(\s*\)"]
+        findingMsg = "Use `rng()` from `tools/crypto` instead of `newRng()`."

@@ -84,4 +84,4 @@ suite "ACME utils":
     check:
       tryParseEnum[ACMEChallengeStatus]("valid").get() == ACMEChallengeStatus.VALID
       tryParseEnum[ACMEChallengeStatus]("bogus").error ==
-        "invalid ACMEChallengeStatus (bogus)"
+        "invalid enum value (ACMEChallengeStatus: bogus)"

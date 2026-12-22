@@ -118,8 +118,7 @@ suite "Service Discovery Component - Error Handling":
     let invalidMsg = @[8'u8, 99]
 
     let reply = clientSwitch.sendRawMessage(registrarNode, invalidMsg)
-    expect AsyncTimeoutError:
-      discard await reply.wait(2.seconds) #nolint
+    check await reply.isBlockedAfter(2.seconds, cancel = true)
 
   asyncTest "REGISTER without register body returns Rejected":
     let registrarNode = setupServiceDiscoveryNode()

@@ -8,13 +8,19 @@ import ../../../tools/[crypto, switch_builder]
 type WaggleNode* = ref object ## A switch over QUIC with a mounted Waggle.
   switch*: Switch
   waggle*: Waggle
-  events*: AsyncQueue[WaggleEvent] # every event Waggle emits, in order
+  events*: AsyncQueue[WaggleEvent]
+  receiveEvents*: AsyncQueue[WaggleEvent]
 
 proc setupWaggleNode*(config = WaggleConfig()): WaggleNode =
   let events = newAsyncQueue[WaggleEvent]()
+  let receiveEvents = newAsyncQueue[WaggleEvent]()
   proc onEvent(event: WaggleEvent) {.gcsafe, raises: [].} =
     try:
-      events.addLastNoWait(event)
+      if event.kind in
+          {WaggleEventKind.ReceiveStreamOpened, WaggleEventKind.ReceiveStreamClosed}:
+        receiveEvents.addLastNoWait(event)
+      else:
+        events.addLastNoWait(event)
     except AsyncQueueFullError:
       raiseAssert "an unbounded queue is never full"
 
@@ -22,7 +28,9 @@ proc setupWaggleNode*(config = WaggleConfig()): WaggleNode =
   let waggle =
     Waggle.new(config = config, onEvent = onEvent, rng = rng(), switch = switch)
   switch.mount(waggle)
-  return WaggleNode(switch: switch, waggle: waggle, events: events)
+  return WaggleNode(
+    switch: switch, waggle: waggle, events: events, receiveEvents: receiveEvents
+  )
 
 proc setupWaggleNodes*(count: int): seq[WaggleNode] =
   var nodes: seq[WaggleNode]

@@ -241,14 +241,16 @@ proc putAd*(
       ips
     else:
       ad.ipsFromAd()
-  ads.put(serviceId, adv, ad, advertiserIps, now)
+  if not ads.put(serviceId, adv, ad, advertiserIps, now):
+    raiseAssert "cache refused the ad"
 
 proc seedOccupancy*(ads: AdvertisementCache, n: int, now: Moment = Moment.now()) =
   ## Fills the cache with `n` ads under distinct services, so serviceSim stays 0.
   for i in 0 ..< n:
     let sid = makeServiceId(byte(i mod 250 + 1))
     let ad = makeAdvertisement($sid)
-    ads.put(sid, ad.data.peerId, ad, ad.ipsFromAd(), now)
+    if not ads.put(sid, ad.data.peerId, ad, ad.ipsFromAd(), now):
+      raiseAssert "cache refused seed ad " & $i
 
 proc acceptAd*(
     disco: ServiceDiscovery,
@@ -264,7 +266,8 @@ proc acceptAd*(
       ips
     else:
       ad.ipsFromAd()
-  disco.acceptAdvertisement(now, serviceId, adv, ad, advertiserIps)
+  if not disco.acceptAdvertisement(now, serviceId, adv, ad, advertiserIps):
+    raiseAssert "cache refused the ad"
 
 proc registerAd*(
     disco: ServiceDiscovery,

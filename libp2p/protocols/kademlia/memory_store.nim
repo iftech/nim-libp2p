@@ -10,6 +10,10 @@ import ./[key_value, protobuf, store, types]
 
 export store
 
+const
+  KadInvalidProviderIdCause = "invalid provider id"
+  KadProviderWithoutIdCause = "provider without id"
+
 const MinExpirySlack = 16
   ## stale heap slots tolerated before a compaction on a small store
 
@@ -287,9 +291,9 @@ method addProvider*(
     maxPerKey: int,
 ): LPResult[AddProviderOutcome] {.gcsafe, raises: [].} =
   let id = p.provider.id.valueOr:
-    return err("provider of key " & $key & " has no id", "provider without id")
+    return err("provider of key " & $key & " has no id", KadProviderWithoutIdCause)
   let peerId = PeerId.init(id).valueOr:
-    return err("provider of key " & $key & ": " & $error, "invalid provider id")
+    return err("provider of key " & $key & ": " & $error, KadInvalidProviderIdCause)
 
   ok(store.providers.add(key, peerId, p, now, maxPerKey))
 

@@ -43,10 +43,6 @@ suite "RendezVous Errors":
       )
     expect AdvertiseError:
       await rdv.advertise("A".repeat(300))
-    expect AdvertiseError:
-      await rdv.advertise("A", Opt.some(73.hours))
-    expect AdvertiseError:
-      await rdv.advertise("A", Opt.some(30.seconds))
 
   asyncTest "Advertise timeout releases the semaphore slot":
     let

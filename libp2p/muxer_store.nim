@@ -7,6 +7,8 @@ from peerinfo import PeerId
 from muxers/muxer import Muxer
 from stream/connection import Direction
 
+const MuxerStoreNoConnectionsCause = "No connections for peer"
+
 type MuxerStore* = ref object
   muxed: Table[PeerId, seq[Muxer]]
 
@@ -16,7 +18,7 @@ proc getAll*(s: MuxerStore): Table[PeerId, seq[Muxer]] =
 proc get*(s: MuxerStore, peerId: PeerId): Result[seq[Muxer], string] =
   s.muxed.withValue(peerId, muxers):
     return ok(muxers[])
-  err("No connections for peer")
+  err(MuxerStoreNoConnectionsCause)
 
 proc countPeers*(s: MuxerStore): int =
   return s.muxed.len

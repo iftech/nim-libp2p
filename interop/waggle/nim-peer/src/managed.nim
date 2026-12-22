@@ -29,14 +29,14 @@ proc managedInterop*(address: string) {.async.} =
       return
 
     doAssert event.topicId == Topic
-    if event.message.objectId == @[RustObjectPrefix, 255]:
+    if event.message.objectId.get() == @[RustObjectPrefix, 255]:
       doAssert have == 3 and deliveries == 1
       doAssert event.message.piecesMetadata == Opt.some(@[byte 3])
       doAssert event.message.pieces == Opt.some(@[byte 3])
       doAssert not confirmed.finished
       confirmed.complete()
     else:
-      doAssert event.message.objectId == @[byte 1]
+      doAssert event.message.objectId.get() == @[byte 1]
       event.message.pieces.ifValue(pieces):
         doAssert pieces == @[byte 2]
 
@@ -72,7 +72,7 @@ proc managedInterop*(address: string) {.async.} =
       peer,
       Topic,
       ObjectPieces(
-        objectId: @[NimObjectPrefix, 255],
+        objectId: Opt.some(@[NimObjectPrefix, 255]),
         piecesMetadata: Opt.some(@[byte 3]),
         pieces: Opt.some(@[byte 3]),
       ),

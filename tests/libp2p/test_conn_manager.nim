@@ -500,7 +500,7 @@ suite "Connection Manager":
       discard await connMngr.getIncomingSlot()
 
     # should timeout adding a connection over the limit
-    check not (await connMngr.getIncomingSlot().withTimeout(10.millis)) #nolint
+    check await connMngr.getIncomingSlot().isBlockedAfter(10.millis, cancel = true)
 
     await connMngr.stop()
 
@@ -535,7 +535,7 @@ suite "Connection Manager":
       check connMngr.getOutgoingSlot().isOk()
 
     # should timeout adding a connection over the limit
-    check not (await connMngr.getIncomingSlot().withTimeout(10.millis)) #nolint
+    check await connMngr.getIncomingSlot().isBlockedAfter(10.millis, cancel = true)
 
     await connMngr.stop()
 
@@ -555,7 +555,7 @@ suite "Connection Manager":
     for i in 0 ..< 3:
       discard await connMngr.getIncomingSlot()
 
-    check not (await connMngr.getIncomingSlot().withTimeout(10.millis)) #nolint
+    check await connMngr.getIncomingSlot().isBlockedAfter(10.millis, cancel = true)
 
     await connMngr.stop()
 
@@ -578,7 +578,7 @@ suite "Connection Manager":
     discard await connMngr.getIncomingSlot()
 
     # should timeout adding a connection over the limit
-    check not (await connMngr.getIncomingSlot().withTimeout(10.millis)) #nolint
+    check await connMngr.getIncomingSlot().isBlockedAfter(10.millis, cancel = true)
 
     await connMngr.stop()
 
@@ -1060,7 +1060,7 @@ suite "Connection Manager: watermark with connection limiting":
     check connMngr.getConnections().len == maxConns
 
     # all connection slots should be used, getting incoming slot must block
-    check not (await connMngr.getIncomingSlot().withTimeout(50.millis)) #nolint
+    check await connMngr.getIncomingSlot().isBlockedAfter(50.millis, cancel = true)
 
     check connMngr.getOutgoingSlot().isErr()
 
