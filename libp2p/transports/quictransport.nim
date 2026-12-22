@@ -484,12 +484,12 @@ method handles*(transport: QuicTransport, address: MultiAddress): bool {.raises:
     return false
   QUIC_V1.match(address)
 
-proc groups(keyExchange: QuicKeyExchange): seq[uint16] =
+proc groups(keyExchange: QuicKeyExchange): seq[TLSGroup] =
   case keyExchange
   of QuicKeyExchange.Default:
     @[]
   of QuicKeyExchange.HybridOnly:
-    @[GroupX25519MLKEM768]
+    @[TLSGroupX25519MLKEM768]
 
 proc makeConfig(self: QuicTransport): LPResult[TLSConfig] =
   let pubkey = self.privateKey.getPublicKey().valueOr:

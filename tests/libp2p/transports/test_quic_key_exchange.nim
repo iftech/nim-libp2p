@@ -5,6 +5,7 @@
 
 import std/importutils
 import chronos, lsquic
+import lsquic/tlsconfig # `lsquic` does not re-export `setGroups`
 import ../../../libp2p/[transports/transport, transports/quictransport]
 import ../../tools/unittest
 import ./utils
@@ -28,13 +29,13 @@ proc offerOnlyX25519(dialer: QuicTransport) =
   ## dial and reads the group list then.
   privateAccess(QuicTransport)
   privateAccess(QuicEndpoint)
-  dialer.listeners[0].tlsConfig.groups = @[GroupX25519]
+  dialer.listeners[0].tlsConfig.groups = @[TLSGroupX25519]
 
 proc acceptOnlyX25519(server: QuicTransport) =
   ## Turns a started transport into a classical-only listener.
   privateAccess(QuicTransport)
   privateAccess(QuicEndpoint)
-  check server.listeners[0].serverContext.sslCtx.setGroups([GroupX25519])
+  check server.listeners[0].serverContext.sslCtx.setGroups([TLSGroupX25519])
 
 suite "QUIC key exchange":
   teardown:
