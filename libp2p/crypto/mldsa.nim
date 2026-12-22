@@ -170,7 +170,7 @@ proc init*(
       return err(MlDsaKeyError)
     defer:
       ncrutils.burnMem(canonical)
-    if canonical != @data:
+    if canonical != data:
       ncrutils.burnMem(key.seed)
       return err(MlDsaKeyError)
     return ok(key)
@@ -194,7 +194,7 @@ proc init*(
     defer:
       EVP_PKEY_free(pkey)
     let canonical = ?encodeSpki(pkey)
-    if canonical != @data:
+    if canonical != data:
       return err(MlDsaKeyError)
     return ok(MlDsaPublicKey(variant: variant, spki: canonical))
   err(MlDsaKeyError)

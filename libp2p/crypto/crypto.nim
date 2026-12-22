@@ -49,7 +49,8 @@ proc initSupportedSchemes(schemes: static set[PKScheme]): set[int8] =
 
 const
   SupportedSchemes* = initSupportedSchemes(libp2p_pki_schemes)
-  SupportedSchemesInt* = initSupportedSchemes(SupportedSchemes)
+  SupportedSchemesInt* {.deprecated: "use SupportedSchemes".} =
+    initSupportedSchemes(SupportedSchemes)
   RsaDefaultKeySize* = 3072
 
 template supported*(scheme: PKScheme): bool =
@@ -458,8 +459,10 @@ proc toRawBytes*(
           return err(CryptoError.KeyError)
       else:
         var bytes = key.mldsakey.getBytes()
+        if bytes.len == 0:
+          return err(CryptoError.KeyError)
       let size = len(bytes)
-      if len(data) >= size and size > 0:
+      if len(data) >= size:
         copyMem(addr data[0], addr bytes[0], size)
       when key is PrivateKey:
         ncrutils.burnMem(bytes)
@@ -502,7 +505,10 @@ proc getRawBytes*(key: PrivateKey | PublicKey): CryptoResult[seq[byte]] =
           return err(KeyError)
         ok(bytes)
       else:
-        ok(key.mldsakey.getBytes())
+        let bytes = key.mldsakey.getBytes()
+        if bytes.len == 0:
+          return err(KeyError)
+        ok(bytes)
     else:
       err(SchemeError)
 

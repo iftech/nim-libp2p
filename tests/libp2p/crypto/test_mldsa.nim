@@ -190,6 +190,32 @@ when supported(PKScheme.MLDSA):
         pair.seckey.getPublicKey().expect("a public key") == pair.pubkey
         pair.pubkey.getRawBytes().expect("bytes").len == 1974
 
+    test "toRawBytes returns the size needed and writes only when it fits":
+      let pair = KeyPair.random(PKScheme.MLDSA, rng()).expect("a key pair")
+
+      template checkToRawBytes(key: PrivateKey | PublicKey) =
+        let raw = key.getRawBytes().expect("raw bytes")
+        var
+          fits = newSeq[byte](raw.len)
+          short = newSeq[byte](raw.len - 1)
+        check:
+          key.toRawBytes(fits).expect("size") == raw.len
+          fits == raw
+          key.toRawBytes(short).expect("size") == raw.len
+          short == newSeq[byte](raw.len - 1)
+
+      checkToRawBytes(pair.seckey)
+      checkToRawBytes(pair.pubkey)
+
+    test "an uninitialized public key has no encoding":
+      let pubkey = PublicKey.init(MlDsaPublicKey())
+      var buffer = newSeq[byte](16)
+      check:
+        pubkey.getRawBytes().isErr
+        pubkey.toRawBytes(buffer).isErr
+        pubkey.getBytes().isErr
+        PeerId.init(pubkey).isErr
+
     test "existing key types keep their wire encoding":
       let ed = PrivateKey.random(PKScheme.Ed25519, rng()).expect("a key")
       check:
