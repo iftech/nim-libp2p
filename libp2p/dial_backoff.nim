@@ -128,8 +128,8 @@ proc jittered(self: DialBackoff, delay: Duration): Duration =
   if delay <= ZeroDuration or self.config.jitter <= 0.0:
     return delay
 
-  let span = int(float(delay.nanoseconds) * min(self.config.jitter, 1.0))
-  delay - nanoseconds(self.rng.rand(span))
+  let span = int64(float(delay.nanoseconds) * min(self.config.jitter, 1.0))
+  delay - nanoseconds(self.rng.rand(0'i64 .. span))
 
 proc countFailure[K](
     self: DialBackoff,
@@ -150,7 +150,7 @@ proc countFailure[K](
   entry.failures.inc()
   entry.until = now + self.jittered(self.config.delay(entry.failures))
   entries[key] = entry
-  libp2p_dial_backoff_entries.set(entries.len, labelValues = [scope])
+  libp2p_dial_backoff_entries.set(entries.len.int64, labelValues = [scope])
 
   if entry.until <= now:
     return
@@ -182,11 +182,11 @@ proc recordFailure*(self: DialBackoff, peerId: Opt[PeerId], now = Moment.now()) 
 
 proc recordSuccess*(self: DialBackoff, peerId: PeerId) =
   self.peers.del(peerId)
-  libp2p_dial_backoff_entries.set(self.peers.len, labelValues = ["peer"])
+  libp2p_dial_backoff_entries.set(self.peers.len.int64, labelValues = ["peer"])
 
 proc recordSuccess*(self: DialBackoff, address: MultiAddress) =
   self.addrs.del(address)
-  libp2p_dial_backoff_entries.set(self.addrs.len, labelValues = ["address"])
+  libp2p_dial_backoff_entries.set(self.addrs.len.int64, labelValues = ["address"])
 
 proc recordSuccess*(self: DialBackoff, peerId: Opt[PeerId]) =
   peerId.ifValue(pid):

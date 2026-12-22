@@ -149,15 +149,15 @@ suite "Dial backoff":
       let
         backoff = DialBackoff.new(
           DialBackoffConfig(
-            tolerance: 0, base: 1.seconds, factor: 2, maxDelay: 8.seconds, jitter: 0.5
+            tolerance: 0, base: 8.seconds, factor: 2, maxDelay: 8.seconds, jitter: 0.5
           )
         )
         address = memoryAddr(i)
 
       backoff.recordFailure(address, start)
       check:
-        backoff.blocked(address, start + 499.milliseconds)
-        not backoff.blocked(address, start + 1.seconds)
+        backoff.blocked(address, start + 3999.milliseconds)
+        not backoff.blocked(address, start + 8.seconds)
 
   test "An address is keyed by the peer it reaches":
     let

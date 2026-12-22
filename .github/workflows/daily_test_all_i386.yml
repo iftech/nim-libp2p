@@ -1,0 +1,62 @@
+name: Daily test all (Linux i386)
+
+on:
+  schedule:
+    - cron: "45 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-i386:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      NIM_REF: v2.2.14
+      NIMBLE_COMMIT: aa8e6ea09ecac774b6fad42552569ce07bef37ec # v0.24.1
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          submodules: true
+
+      - name: Setup Nim
+        uses: iftech/action-install-nim@v0.4
+        with:
+          os: linux
+          cpu: amd64
+          shell: bash
+          nim_ref: ${{ env.NIM_REF }}
+          nimble_ref: ${{ env.NIMBLE_COMMIT }}
+
+      - name: Install multilib toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-multilib
+
+      - name: Restore dependencies from cache
+        uses: ./.github/actions/install_test_deps
+        with:
+          os: linux
+          cpu: amd64
+          cc: gcc
+          nim_ref: ${{ env.NIM_REF }}
+
+      - name: Setup dependencies
+        run: make NIM_VERSION="${NIM_REF#v}" setup
+
+      - name: Cross-compile test_all for Linux i386
+        run: |
+          nim c --skipUserCfg --os:linux --cpu:i386 --passC:-m32 --passL:-m32 \
+            -d:chronicles_log_level=INFO tests/test_all.nim
+          file tests/test_all | grep -E 'ELF 32-bit .*Intel 80386'
+
+      - name: Run test_all in an i386 container
+        timeout-minutes: 20
+        run: |
+          docker run --rm --platform linux/386 --network host \
+            --user "$(id -u):$(id -g)" \
+            --mount "type=bind,source=$PWD/tests/test_all,target=/test_all,readonly" \
+            debian:trixie-slim /test_all --output-level=VERBOSE --console
