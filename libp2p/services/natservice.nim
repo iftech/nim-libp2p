@@ -568,13 +568,18 @@ proc startReachability(
 ) {.async: (raises: [CancelledError, LPError]).} =
   if not self.holePunching.isNil():
     await self.holePunching.start(switch)
+
   if not self.reachability.isNil():
     try:
       await self.reachability.start(switch)
-    except CancelledError, LPError:
+    except CancelledError as e:
       if not self.holePunching.isNil():
         await noCancel self.holePunching.stop(switch)
-      raise
+      raise e
+    except LPError as e:
+      if not self.holePunching.isNil():
+        await noCancel self.holePunching.stop(switch)
+      raise e
 
 method start*(
     self: NATService, switch: Switch
