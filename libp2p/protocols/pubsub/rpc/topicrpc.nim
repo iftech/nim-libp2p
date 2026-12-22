@@ -8,6 +8,13 @@ import ./messages
 import ../../../utils/protobuf
 import ../../../peerid
 
+const
+  TopicRpcPayloadCountCause = "TopicRPC must contain exactly one payload"
+  TopicRpcPublishTopicCause = "topic must be omitted from publish payload"
+  TopicRpcEmptyPublishCause = "empty publish application payload"
+  TopicRpcPartialTopicCause = "topic must be omitted from partial payload"
+  TopicRpcEmptyPartialCause = "empty partial application payload"
+
 type
   TopicRPCHeader* {.proto2.} = object
     topic* {.fieldNumber: 1.}: Opt[string]
@@ -47,15 +54,15 @@ proc topicRPC*(msg: PartialMessageExtensionRPC): TopicRPC =
 
 proc toRPC*(msg: sink TopicRPC, topic: string): Result[RPCMsg, string] =
   if msg.publish.isSome and msg.partial.isSome:
-    return err("TopicRPC must contain exactly one payload")
+    return err(TopicRpcPayloadCountCause)
   if msg.publish.isNone and msg.partial.isNone:
-    return err("TopicRPC must contain exactly one payload")
+    return err(TopicRpcPayloadCountCause)
   if msg.publish.isSome:
     var m = msg.publish.get()
     if m.topic.isSome:
-      return err("topic must be omitted from publish payload")
+      return err(TopicRpcPublishTopicCause)
     if m.data.len == 0:
-      return err("empty publish application payload")
+      return err(TopicRpcEmptyPublishCause)
     return ok(
       RPCMsg.withMessages(
         Message(
@@ -70,9 +77,9 @@ proc toRPC*(msg: sink TopicRPC, topic: string): Result[RPCMsg, string] =
     )
   var partial = msg.partial.get()
   if partial.topicID.isSome:
-    return err("topic must be omitted from partial payload")
+    return err(TopicRpcPartialTopicCause)
   # Metadata-only requests are valid partial-message extension traffic.
   if partial.partialMessage.isSome and partial.partialMessage.get().len == 0:
-    return err("empty partial application payload")
+    return err(TopicRpcEmptyPartialCause)
   partial.topicID = Opt.some(topic)
   ok(RPCMsg(partialMessageExtension: Opt.some(move(partial))))

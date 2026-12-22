@@ -12,6 +12,8 @@ import
 logScope:
   topics = "libp2p kademlia"
 
+const KadPeerNotFoundCause = "peer not found"
+
 type RespondedStatus* = enum
   Failed
   Success
@@ -761,7 +763,7 @@ proc findPeer*(
 
   let foundNodes = await kad.findNode(target.toKey())
   if not foundNodes.contains(target):
-    return err("peer not found")
+    return err(KadPeerNotFoundCause)
 
   return ok(PeerInfo(peerId: target, addrs: kad.switch.peerStore[AddressBook][target]))
 

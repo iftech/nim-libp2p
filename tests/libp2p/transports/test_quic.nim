@@ -3,6 +3,7 @@
 
 {.used.}
 
+import std/importutils
 import chronos, random, stew/byteutils
 import lsquic
 import
@@ -104,6 +105,18 @@ suite "Quic transport":
   )
   cancellationTransportTest(quicTransProvider, addressIP4)
 
+  test "QUIC reset codes preserve direction priority and map out-of-range values":
+    privateAccess(QuicStream)
+    let native = lsquic.Stream()
+    let stream = QuicStream(stream: native)
+    check stream.remoteResetCode.isNone
+    native.writeResetCode = Opt.some(0'u64)
+    check stream.remoteResetCode == Opt.some(0'u32)
+    native.readResetCode = Opt.some(uint32.high.uint64)
+    check stream.remoteResetCode == Opt.some(uint32.high)
+    native.readResetCode = Opt.some(1'u64 shl 32)
+    check stream.remoteResetCode == Opt.some(0x1008'u32)
+
   asyncTest "remote reset fails pending reads and writes":
     let serverDone = newFuture[void]()
     let reading = newFuture[void]()
@@ -116,6 +129,7 @@ suite "Quic transport":
         reading.complete()
         expect LPStreamResetError:
           discard await pendingRead
+        check stream.remoteResetCode == Opt.some(0x8ef53bcf'u32)
         expect LPStreamResetError:
           await stream.write(@[byte 2])
 
@@ -123,7 +137,34 @@ suite "Quic transport":
       noExceptionWithStreamClose(stream):
         await stream.write(@[byte 1])
         await reading
-        await stream.reset()
+        await stream.reset(0x8ef53bcf'u32)
+        await serverDone
+
+    await runSingleStreamScenario(
+      @[ma(addressIP4)], quicTransProvider, streamProvider, serverHandler, clientHandler
+    )
+
+  asyncTest "reset after FIN wakes an idle peer waiting for stream closure":
+    let serverDone = newFuture[void]()
+    let receivedFin = newFuture[void]()
+
+    proc serverHandler(stream: MuxedStream) {.async: (raises: []).} =
+      noExceptionWithStreamClose(stream, serverDone):
+        var data: byte
+        await stream.readExactly(addr data, 1)
+        check (await stream.readOnce(addr data, 1)) == 0
+        let joined = stream.join()
+        check not joined.finished()
+        receivedFin.complete()
+        await joined
+        check stream.remoteResetCode == Opt.some(42'u32)
+
+    proc clientHandler(stream: MuxedStream) {.async: (raises: []).} =
+      noExceptionWithStreamClose(stream):
+        await stream.write(@[byte 1])
+        await stream.closeWrite()
+        await receivedFin
+        await stream.reset(42'u32)
         await serverDone
 
     await runSingleStreamScenario(
@@ -247,7 +288,7 @@ suite "Quic transport":
       discard await client.dial("", server.addrs[0], Opt.some(wrongPeerId))
 
     # Ensure there was no connection accepted on the server side.
-    check not (await acceptFut.withTimeout(200.milliseconds)) #nolint
+    check await acceptFut.isBlockedAfter(200.milliseconds)
 
   asyncTest "should allow multiple local addresses":
     let server = await createQuicTransport(

@@ -647,15 +647,6 @@ proc cleanup*(peerStore: PeerStore, peerId: PeerId) =
     peerStore.toClean.delete(0)
     peerStore.del(oldest)
 
-proc retireStream(
-    stream: Stream, identified: bool, closeTimeout: Duration
-) {.async: (raises: []).} =
-  ## `noCancel` swallows the caller's deadline, so the close carries its own.
-  if identified:
-    if await noCancel stream.closeWithEOF().withTimeout(closeTimeout):
-      return
-  await noCancel stream.reset()
-
 when defined(libp2p_agents_metrics):
   func classifyAgent(agentVersion: Opt[string]): string =
     let shortAgent = agentVersion.get("").split("/")[0].safeToLowerAscii().get("")
@@ -692,7 +683,10 @@ proc identify*(
   except CancelledError as exc:
     raise exc
   finally:
-    await retireStream(stream, identifyCompleted, peerStore.identifyCloseTimeout)
+    if identifyCompleted:
+      await stream.retire(peerStore.identifyCloseTimeout)
+    else:
+      await noCancel(stream.reset())
 
 func getMostObservedProtosAndPorts*(
     self: PeerStore

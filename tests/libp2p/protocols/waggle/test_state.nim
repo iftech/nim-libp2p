@@ -49,7 +49,7 @@ suite "Waggle reconciliation state":
     let peer = PeerId.random()
     discard state.store(topic, BitShard(id: @[byte 1], have: 3)).get()
     let incoming = ObjectPieces(
-      objectId: @[byte 1],
+      objectId: Opt.some(@[byte 1]),
       piecesMetadata: Opt.some(@[byte 5]),
       pieces: Opt.some(@[byte 4]),
     )
@@ -64,17 +64,19 @@ suite "Waggle reconciliation state":
         topic,
         1,
         peer,
-        ObjectPieces(objectId: @[byte 1], piecesMetadata: Opt.some(@[byte 5])),
+        ObjectPieces(objectId: Opt.some(@[byte 1]), piecesMetadata: Opt.some(@[byte 5])),
       )
       .get().active
 
   test "unknown objects are surfaced and duplicate advertisements suppressed":
     let state = WaggleState.new(2, 1)
     let peer = PeerId.random()
-    let msg = ObjectPieces(objectId: @[byte 1], piecesMetadata: Opt.some(@[byte 1]))
+    let msg =
+      ObjectPieces(objectId: Opt.some(@[byte 1]), piecesMetadata: Opt.some(@[byte 1]))
     check state.received(topic, 1, peer, msg).get().emit
     check not state.received(topic, 1, peer, msg).get().active
-    let payload = ObjectPieces(objectId: @[byte 1], pieces: Opt.some(@[byte 1]))
+    let payload =
+      ObjectPieces(objectId: Opt.some(@[byte 1]), pieces: Opt.some(@[byte 1]))
     check state.received(topic, 1, peer, payload).get().emit
     check state.received(@[byte 2], 1, peer, msg).isErr
 
@@ -93,7 +95,7 @@ suite "Waggle reconciliation state":
           topic,
           2,
           peer,
-          ObjectPieces(objectId: @[id], piecesMetadata: Opt.some(@[byte 1])),
+          ObjectPieces(objectId: Opt.some(@[id]), piecesMetadata: Opt.some(@[byte 1])),
         )
         .get()
     check state.trackedObjects(topic, 2) == 2
@@ -112,7 +114,7 @@ suite "Waggle reconciliation state":
       topic,
       1,
       peer,
-      ObjectPieces(objectId: @[byte 1], piecesMetadata: Opt.some(@[byte 255])),
+      ObjectPieces(objectId: Opt.some(@[byte 1]), piecesMetadata: Opt.some(@[byte 255])),
     ).isErr
     check state.prepare(topic, 1, peer, @[byte 1]).get().isNone
 
@@ -130,7 +132,7 @@ suite "Waggle reconciliation state":
         1,
         peer,
         ObjectPieces(
-          objectId: objectId,
+          objectId: Opt.some(objectId),
           piecesMetadata: Opt.some(@[if valid: 1.byte else: 255.byte]),
         ),
         now + 9.seconds,
@@ -167,16 +169,19 @@ suite "Waggle reconciliation state":
   test "duplicate remote advertisements refresh eviction order":
     let state = WaggleState.new(2, 1)
     let peer = PeerId.random()
-    let first = ObjectPieces(objectId: @[byte 1], piecesMetadata: Opt.some(@[byte 1]))
-    let second = ObjectPieces(objectId: @[byte 2], piecesMetadata: Opt.some(@[byte 1]))
-    let third = ObjectPieces(objectId: @[byte 3], piecesMetadata: Opt.some(@[byte 1]))
+    let first =
+      ObjectPieces(objectId: Opt.some(@[byte 1]), piecesMetadata: Opt.some(@[byte 1]))
+    let second =
+      ObjectPieces(objectId: Opt.some(@[byte 2]), piecesMetadata: Opt.some(@[byte 1]))
+    let third =
+      ObjectPieces(objectId: Opt.some(@[byte 3]), piecesMetadata: Opt.some(@[byte 1]))
     check state.received(topic, 1, peer, first).get().active
     check state.received(topic, 1, peer, second).get().active
     check not state.received(topic, 1, peer, first).get().active
     check state.received(topic, 1, peer, third).get().active
-    check state.peerView(topic, 1, first.objectId).known
-    check not state.peerView(topic, 1, second.objectId).known
-    check state.peerView(topic, 1, third.objectId).known
+    check state.peerView(topic, 1, first.objectId.get()).known
+    check not state.peerView(topic, 1, second.objectId.get()).known
+    check state.peerView(topic, 1, third.objectId.get()).known
 
   test "both bit metadata consumers reject invalid encodings":
     let metadata = BitMetadata(have: 1)
@@ -221,7 +226,7 @@ suite "Waggle reconciliation state":
           topic,
           1,
           peer,
-          ObjectPieces(objectId: @[id], piecesMetadata: Opt.some(@[byte 1])),
+          ObjectPieces(objectId: Opt.some(@[id]), piecesMetadata: Opt.some(@[byte 1])),
           now + (int(id) - 1) * 5.seconds,
         )
         .get()
@@ -254,7 +259,7 @@ suite "Waggle reconciliation state":
         topic,
         1,
         peer,
-        ObjectPieces(objectId: @[byte 1], piecesMetadata: Opt.some(@[byte 0])),
+        ObjectPieces(objectId: Opt.some(@[byte 1]), piecesMetadata: Opt.some(@[byte 0])),
       )
       .get()
     check state.peerView(topic, 1, @[byte 1]) == (true, true)
@@ -279,7 +284,7 @@ suite "Waggle reconciliation state":
         topic,
         1,
         peer,
-        ObjectPieces(objectId: @[byte 1], piecesMetadata: Opt.some(@[byte 1])),
+        ObjectPieces(objectId: Opt.some(@[byte 1]), piecesMetadata: Opt.some(@[byte 1])),
         now + 5.seconds,
       )
       .get()
@@ -316,7 +321,9 @@ suite "Waggle reconciliation state":
         topic,
         1,
         peer,
-        ObjectPieces(objectId: objectId, piecesMetadata: Opt.some(@[byte thirdPiece])),
+        ObjectPieces(
+          objectId: Opt.some(objectId), piecesMetadata: Opt.some(@[byte thirdPiece])
+        ),
       )
       .get()
     check:
@@ -327,7 +334,7 @@ suite "Waggle reconciliation state":
       # the tracked state lacks the second piece
       action.reply.get().message ==
         ObjectPieces(
-          objectId: objectId,
+          objectId: Opt.some(objectId),
           # the node's metadata names both pieces it holds
           piecesMetadata: Opt.some(@[byte(firstPiece or secondPiece)]),
           pieces: Opt.some(@[byte secondPiece]),
@@ -343,10 +350,12 @@ suite "Waggle reconciliation state":
     let peer = PeerId.random()
     # the node caches the object, so its shard checks the peer's metadata
     discard state.store(topic, BitShard(id: objectId, have: firstPiece)).get()
-    let rejectedMessage =
-      ObjectPieces(objectId: objectId, piecesMetadata: Opt.some(@[byte fourthPiece]))
-    let validMessage =
-      ObjectPieces(objectId: objectId, piecesMetadata: Opt.some(@[byte firstPiece]))
+    let rejectedMessage = ObjectPieces(
+      objectId: Opt.some(objectId), piecesMetadata: Opt.some(@[byte fourthPiece])
+    )
+    let validMessage = ObjectPieces(
+      objectId: Opt.some(objectId), piecesMetadata: Opt.some(@[byte firstPiece])
+    )
 
     check:
       # the node has no tracked state of the peer, so it stores the metadata before the shard checks it

@@ -6,7 +6,9 @@ from std/strutils import toUpper, startsWith
 import std/[sequtils, algorithm]
 import bearssl/[hash, rand], nimcrypto/utils
 import chronicles, json_serialization
+import protobuf_serialization
 import ../../../libp2p/crypto/[crypto, chacha20poly1305, curve25519, hkdf]
+from ../../../libp2p/crypto/ed25519/ed25519 import EdPublicKeySize
 import ../../../libp2p/utils/[redact, opt]
 import ../../tools/[unittest, crypto]
 
@@ -441,6 +443,49 @@ suite "Key interface test suite":
       check:
         toHex(checkseckey) == stripSpaces(private).toUpper()
         toHex(checkpubkey) == stripSpaces(public).toUpper()
+
+  test "A key type outside the scheme range is rejected":
+    let key = PrivateKey.random(Ed25519, rng()).get().getPublicKey().get()
+    let encoded = key.getBytes().get()
+    check:
+      encoded[0] == 0x08'u8 and encoded[1] == 0x01'u8 # Ed25519 scheme
+      PublicKey.init(encoded).isOk()
+    let aliased = @[0x08'u8, 0x81, 0x02] & encoded[2 ..^ 1]
+    check PublicKey.init(aliased).isErr()
+
+  test "Ed25519 keys and signatures with trailing bytes are rejected":
+    let seckey = PrivateKey.random(Ed25519, rng()).get()
+    let pubkey = seckey.getPublicKey().get()
+    let encoded = pubkey.getBytes().get()
+    # Field 2 holds the raw key.
+    check encoded[2] == 0x12'u8 and encoded[3] == byte(EdPublicKeySize)
+    let padded =
+      encoded[0 .. 2] & @[byte(EdPublicKeySize + 1)] & encoded[4 ..^ 1] & @[0'u8]
+    check:
+      PublicKey.init(encoded).isOk()
+      PublicKey.init(padded).isErr()
+
+    let message = @[1'u8, 2, 3]
+    let sig = seckey.sign(message).get()
+    var paddedSig: Signature
+    check:
+      sig.verify(message, pubkey)
+      paddedSig.init(sig.getBytes() & @[0'u8])
+      not paddedSig.verify(message, pubkey)
+
+  test "An RSA or ECDSA key is only accepted as the DER we would send":
+    proc encode(scheme: PKScheme, der: seq[byte]): seq[byte] =
+      var stream = memoryOutput()
+      stream.writeField(1, puint64(scheme))
+      stream.writeField(2, pbytes(der))
+      stream.getOutput(seq[byte])
+
+    for scheme in [PKScheme.RSA, PKScheme.ECDSA]:
+      let key = PrivateKey.random(scheme, rng()).get().getPublicKey().get()
+      let der = key.getRawBytes().get()
+      check:
+        PublicKey.init(key.getBytes().get()).isOk()
+        PublicKey.init(encode(scheme, der & @[0x00'u8])).isErr()
 
   test "Generate/Sign/Serialize/Deserialize/Verify test":
     var msg = "message to sign"

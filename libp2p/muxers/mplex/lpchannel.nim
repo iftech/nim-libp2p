@@ -309,6 +309,7 @@ proc init*(
 ): LPChannel =
   let chann = L(
     id: id,
+    muxerStreamId: Opt.some(id),
     name: name,
     conn: conn,
     initiator: initiator,

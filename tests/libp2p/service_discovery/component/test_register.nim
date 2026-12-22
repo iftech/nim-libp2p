@@ -324,12 +324,9 @@ suite "Service Discovery Component - Register":
     #   ~2s: retry with ticket → Confirmed (ticket cleared)
     #   ~4s: sleep advertExpiry done; re-register with no ticket
     # Task must still be running after the refresh.
-    check not (await fut.withTimeout(minTaskTime)) #nolint
+    check await fut.isBlockedAfter(minTaskTime, cancel = true)
 
-    await fut.cancelAndWait()
-
-  asyncTest "a self-registration refresh waits advertExpiry while the self-ad is cached":
-    # TODO: iftech/nim-libp2p#2430
+  asyncTest "a self-registration refresh is confirmed while the self-ad is cached":
     let disco = setupServiceDiscoveryNode(
       discoConfig = ServiceDiscoveryConfig.new(safetyParam = 0.0)
     )
@@ -350,8 +347,7 @@ suite "Service Discovery Component - Register":
 
     check:
       firstResponse.status == kad_protobuf.RegistrationStatus.Confirmed
-      refreshResponse.status == kad_protobuf.RegistrationStatus.Wait
-      refreshResponse.ticket.get().tWaitFor == disco.discoConfig.advertExpiry
+      refreshResponse.status == kad_protobuf.RegistrationStatus.Confirmed
       disco.countAdsInCache(serviceId) == 1
 
   asyncTest "a Wait ticket without tWaitFor ends the task":

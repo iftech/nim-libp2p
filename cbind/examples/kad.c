@@ -22,11 +22,11 @@ typedef struct {
   char cid[256];
 } CidWaiter;
 
-static void on_cid(int ec, const NimFfiStr *reply, const char *em, void *ud) {
+static void on_cid(int ec, const char *const *reply, const char *em, void *ud) {
   CidWaiter *w = (CidWaiter *)ud;
   w->err_code = ec;
-  if (reply && reply->data)
-    snprintf(w->cid, sizeof(w->cid), "%.*s", (int)reply->len, reply->data);
+  if (reply && *reply)
+    snprintf(w->cid, sizeof(w->cid), "%s", *reply);
   if (em)
     snprintf(w->err, sizeof(w->err), "%s", em);
   atomic_store(&w->done, 1);
@@ -73,9 +73,9 @@ static void on_providers(int ec, const ProvidersResponse *reply, const char *em,
     w->n = reply->providers.len < MAX_PROVIDERS ? reply->providers.len
                                                 : MAX_PROVIDERS;
     for (size_t i = 0; i < w->n; i++)
-      if (reply->providers.data[i].peerId.data)
+      if (reply->providers.data[i].peerId)
         snprintf(w->peerIds[i], sizeof(w->peerIds[i]), "%s",
-                 reply->providers.data[i].peerId.data);
+                 reply->providers.data[i].peerId);
   }
   if (em)
     snprintf(w->err, sizeof(w->err), "%s", em);
@@ -86,7 +86,7 @@ static void on_providers(int ec, const ProvidersResponse *reply, const char *em,
 // the server's PeerInfo for the client, whose DHT then knows how to reach it.
 static LibP2PCtx *kadNode(const char *listenAddr, const char *label,
                           const PeerInfoWaiter *boot) {
-  NimFfiStr addrSlot = nimffi_str(listenAddr);
+  const char *addrSlot = listenAddr;
   Libp2pConfig cfg;
   memset(&cfg, 0, sizeof(cfg));
   cfg.mountKad = true;
@@ -95,12 +95,12 @@ static LibP2PCtx *kadNode(const char *listenAddr, const char *label,
   cfg.muxer = MUXER_TYPE_MPLEX;
   cfg.transports = TRANSPORT_TCP;
 
-  NimFfiStr bootAddrs[MAX_ADDRS];
+  const char *bootAddrs[MAX_ADDRS];
   BootstrapNode bootNode;
   if (boot) {
     for (size_t i = 0; i < boot->naddrs; i++)
-      bootAddrs[i] = nimffi_str(boot->addrs[i]);
-    bootNode.peerId = nimffi_str(boot->peerId);
+      bootAddrs[i] = boot->addrs[i];
+    bootNode.peerId = boot->peerId;
     bootNode.multiaddrs.data = bootAddrs;
     bootNode.multiaddrs.len = boot->naddrs;
     cfg.bootstrapNodes.data = &bootNode;
@@ -166,10 +166,8 @@ int main(void) {
   CidWaiter cw;
   memset(&cw, 0, sizeof(cw));
   const char *cidData = "cbind-kad";
-  CreateCidRequest cidReq = {CID_VERSION_V1,
-                             nimffi_str("raw"),
-                             nimffi_str("sha2-256"),
-                             {(uint8_t *)cidData, strlen(cidData)}};
+  CreateCidRequest cidReq = {
+      CID_VERSION_V1, "raw", "sha2-256", {(uint8_t *)cidData, strlen(cidData)}};
   // create_cid is context-independent ({.ffiStatic.}), so it takes no ctx.
   libp2p_static_create_cid(&cidReq, on_cid, &cw);
   wait_done(&cw.done);
@@ -180,15 +178,14 @@ int main(void) {
   printf("CID: %s\n", cw.cid);
 
   if (!AWAIT_BOOL(bw,
-                  libp2p_ctx_kad_start_providing(server, nimffi_str(cw.cid),
-                                                 on_bool, &bw),
+                  libp2p_ctx_kad_start_providing(server, cw.cid, on_bool, &bw),
                   "start_providing"))
     goto cleanup_client;
   printf("Server is providing %s\n", cw.cid);
 
   ProvidersWaiter pw;
   memset(&pw, 0, sizeof(pw));
-  libp2p_ctx_kad_get_providers(client, nimffi_str(cw.cid), on_providers, &pw);
+  libp2p_ctx_kad_get_providers(client, cw.cid, on_providers, &pw);
   wait_done(&pw.done);
   if (pw.err_code != 0) {
     fprintf(stderr, "get_providers: %s\n", pw.err[0] ? pw.err : "unknown");

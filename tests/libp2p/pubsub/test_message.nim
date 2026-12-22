@@ -101,6 +101,19 @@ suite "Message":
     # get the key from fromPeer field (inlined)
     check verify(msg)
 
+  test "signature rejects an attached key that is not the from key":
+    let
+      seqno = 11'u64
+      seckey = PrivateKey.random(Ed25519)
+      peer = PeerInfo.newUnsignedPeerInfo(seckey).get()
+      otherKey = PrivateKey.random(Ed25519).getPublicKey().get().getBytes().get()
+    var msg = signedMessage(peer, seckey, @[], topic, seqno)
+    check verify(msg)
+    # The signature does not cover the attached key.
+    for key in [otherKey, @[1'u8, 2, 3]]:
+      msg.key = key
+      check not verify(msg)
+
   test "signature rejects padded inline PeerId":
     let
       seqno = 11'u64

@@ -81,13 +81,13 @@ proc bench(stalled: bool) {.async.} =
     &"stalled={stalled} budget={queueBenchBytes} messages={queueBenchMessages} " &
     &"ns/send={elapsed * 1e9 / float(queueBenchMessages):.1f} " &
     &"heap_delta={retained} drops={drops}"
-  echo summary #nolint
+  echo summary
   when declared(queuedBytes):
-    echo &"accounted_medium_bytes={peer.queuedBytes(Medium)}" #nolint
+    echo &"accounted_medium_bytes={peer.queuedBytes(Medium)}"
   await peer.stopTasks()
   await stream.close()
   GC_fullCollect()
-  echo &"heap_delta_after_cleanup={getOccupiedMem() - before}" #nolint
+  echo &"heap_delta_after_cleanup={getOccupiedMem() - before}"
 
 waitFor bench(false)
 waitFor bench(true)

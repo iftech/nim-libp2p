@@ -4,10 +4,17 @@
 {.used.}
 
 import chronos
-import ../../../libp2p/[stream/connection, stream/bufferstream]
-import ../../tools/[unittest]
+import ../../../libp2p/[stream/connection, stream/bufferstream, stream/bridgestream]
+import ../../tools/[stream, unittest]
+
+const RetireTimeout = 50.milliseconds
 
 type
+  RemoteSends = enum
+    Nothing
+    Data
+    Eof
+
   WrappedConnection = ref object of Connection
     wrapped: Connection
 
@@ -89,3 +96,24 @@ suite "Connection":
       conn.closeEvent.isSet()
       getTrackerCounter(conn.objName).opened == trackerBefore.opened + 1
       getTrackerCounter(conn.objName).closed == trackerBefore.closed + 1
+
+  asyncTest "retiring a stream resets it unless the remote sends EOF":
+    for remoteSends in RemoteSends:
+      checkpoint("remoteSends: " & $remoteSends)
+      let (local, remote) = bridgedConnections(closeTogether = false)
+      let stream = newHeldOpenStream(local)
+      defer:
+        await stream.reset()
+        await local.close()
+        await remote.close()
+
+      case remoteSends
+      of Nothing:
+        discard
+      of Data:
+        await remote.write(@[1'u8])
+      of Eof:
+        await local.pushEof()
+      await stream.retire(RetireTimeout)
+
+      check stream.wasResetLocally() == (remoteSends != Eof)

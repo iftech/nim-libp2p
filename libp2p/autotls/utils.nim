@@ -23,14 +23,17 @@ const
   DefaultDnsRetries = 3
   DefaultDnsRetryTime = 1.seconds
 
+  AutotlsPeerIdMultihashCause = "Failed to decode PeerId: invalid multihash format"
+  AutotlsCidInitCause = "Failed to initialize CID from multihash"
+
 proc encodePeerId*(peerId: PeerId): Result[string, LPResultError] =
   var mh: MultiHash
   let decoded = MultiHash.decode(peerId.data, mh)
   if decoded.isErr() or decoded.get() == -1:
-    return err("Failed to decode PeerId: invalid multihash format")
+    return err(AutotlsPeerIdMultihashCause)
 
   let cid = Cid.init(CIDv1, multiCodec("libp2p-key"), mh).valueOr:
-    return err(error, "Failed to initialize CID from multihash")
+    return err(error, AutotlsCidInitCause)
 
   ok(Base36.encode(cid.data.buffer))
 

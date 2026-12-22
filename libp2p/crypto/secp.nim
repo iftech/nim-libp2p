@@ -10,6 +10,7 @@ import ../utils/redact
 export sha2, results
 
 const
+  SecpNotEnoughBytesCause = "secp: Not enough bytes"
   SkRawPrivateKeySize* = 256 div 8 ## Size of private key in octets (bytes)
   SkRawSignatureSize* = SkRawPrivateKeySize * 2 + 1
     ## Size of signature in octets (bytes)
@@ -143,7 +144,7 @@ proc toBytes*(key: SkPrivateKey, data: var openArray[byte]): SkResult[int] =
     data[0 ..< SkRawPrivateKeySize] = SkSecretKey(key).toRaw()
     ok(SkRawPrivateKeySize)
   else:
-    err("secp: Not enough bytes")
+    err(SecpNotEnoughBytesCause)
 
 proc toBytes*(key: SkPublicKey, data: var openArray[byte]): SkResult[int] =
   ## Serialize Secp256k1 `public key` ``key`` to raw binary form and store it
@@ -155,7 +156,7 @@ proc toBytes*(key: SkPublicKey, data: var openArray[byte]): SkResult[int] =
     data[0 ..< SkRawPublicKeySize] = secp256k1.SkPublicKey(key).toRawCompressed()
     ok(SkRawPublicKeySize)
   else:
-    err("secp: Not enough bytes")
+    err(SecpNotEnoughBytesCause)
 
 proc toBytes*(sig: SkSignature, data: var openArray[byte]): int =
   ## Serialize Secp256k1 `signature` ``sig`` to raw binary form and store it

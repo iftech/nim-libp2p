@@ -10,11 +10,17 @@ import ../kademlia/types
 import
   ./[
     types, routing_table_manager, service_discovery_metrics, registrar, connection,
-    discovery_tracker,
+    discovery_tracker, dial_backoff,
   ]
 
 logScope:
   topics = "libp2p service-discovery"
+
+const
+  DiscoGetAdsNotFoundCause = "get ads message response not found"
+  DiscoGetAdsTimeoutCause = "get ads timed out"
+  DiscoNoServiceTableCause* = "service table not found for service id"
+    ## Error cause of `lookup`.
 
 type GetAdsResult = object
   ads: seq[Advertisement]
@@ -76,7 +82,10 @@ proc localGetAds(disco: ServiceDiscovery, msg: Message): LPResult[Message] =
   return ok(disco.getAdvertisements(disco.switch.peerInfo.peerId, msg))
 
 proc dispatchGetAds(
-    disco: ServiceDiscovery, peerId: PeerId, serviceId: ServiceId
+    disco: ServiceDiscovery,
+    peerId: PeerId,
+    serviceId: ServiceId,
+    addrs: seq[MultiAddress],
 ): Future[LPResult[GetAdsResult]] {.async: (raises: [CancelledError]), gcsafe.} =
   trace "Getting adverts", serviceId, registrar = peerId
 
@@ -86,13 +95,13 @@ proc dispatchGetAds(
     if peerId == disco.switch.peerInfo.peerId:
       disco.localGetAds(msg)
     else:
-      await disco.send(peerId, msg)
+      await disco.send(peerId, addrs, msg)
 
   let reply = replyRes.valueOr:
     return err(error)
 
   let getAdsMsg = reply.getAds.valueOr:
-    return err("get ads message response not found")
+    return err(DiscoGetAdsNotFoundCause)
 
   trace "Adverts found",
     serviceId, remote = peerId, count = getAdsMsg.advertisements.len
@@ -137,10 +146,12 @@ proc processResponse(
 proc queryGetAds(
     disco: ServiceDiscovery, peerId: PeerId, serviceId: ServiceId
 ): Future[LPResult[GetAdsResult]] {.async: (raises: [CancelledError]).} =
-  let query = dispatchGetAds(disco, peerId, serviceId)
+  let addrs = disco.switch.peerStore[AddressBook][peerId]
+  let query = dispatchGetAds(disco, peerId, serviceId, addrs)
   if not await query.withTimeout(disco.config.timeout):
     await noCancel(query.cancelAndWait())
-    return err($peerId, "get ads timed out")
+    disco.recordDialFailure(peerId, addrs)
+    return err($peerId, DiscoGetAdsTimeoutCause)
   await query
 
 proc registerInterest*(disco: ServiceDiscovery, serviceId: string): bool =
@@ -275,7 +286,7 @@ proc lookup*(
   )
 
   let searchTable = disco.rtManager.getTable(serviceId).valueOr:
-    return err($serviceId, "service table not found for service id")
+    return err($serviceId, DiscoNoServiceTableCause)
 
   let walk = (ref LookupWalk)(
     serviceId: serviceId,
@@ -294,7 +305,9 @@ proc lookup*(
       failed = walk.failed,
       pending = walk.pending
 
-  let local = await dispatchGetAds(disco, disco.switch.peerInfo.peerId, serviceId)
+  let local = await dispatchGetAds(
+    disco, disco.switch.peerInfo.peerId, serviceId, disco.switch.peerInfo.addrs
+  )
   local.ifValue(response):
     disco.processResponse(serviceId, response, walk.found, walk.limit)
 

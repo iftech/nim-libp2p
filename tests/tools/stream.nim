@@ -36,6 +36,10 @@ type HalfCloseStream* = ref object of Connection
   ## Close ends only the wrapper, so reads reach the open inner stream
   inner: Connection
 
+method atEof*(s: HalfCloseStream): bool =
+  ## EOF comes from the inner stream, as reads do
+  s.inner.atEof()
+
 method readOnce*(
     s: HalfCloseStream, pbytes: pointer, nbytes: int
 ): Future[int] {.async: (raises: [CancelledError, LPStreamError], raw: true).} =
@@ -48,5 +52,19 @@ method write*(
 
 proc newHalfCloseStream*(inner: Connection): HalfCloseStream =
   let stream = HalfCloseStream(inner: inner)
+  stream.initStream()
+  stream
+
+type HeldOpenStream* = ref object of HalfCloseStream
+  ## Close is a half-close that only reset ends, as in yamux without a remote Fin
+
+method closeImpl*(s: HeldOpenStream) {.async: (raises: []).} =
+  discard
+
+method resetImpl*(s: HeldOpenStream) {.async: (raises: []).} =
+  await procCall Connection(s).closeImpl()
+
+proc newHeldOpenStream*(inner: Connection): HeldOpenStream =
+  let stream = HeldOpenStream(inner: inner)
   stream.initStream()
   stream

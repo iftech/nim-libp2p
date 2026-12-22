@@ -99,21 +99,11 @@ proc stopWatch(fut: Future[void]) {.async: (raises: []), gcsafe.} =
 proc discardStream(
     ps: PeerMessageSender, stream: Stream
 ) {.async: (raises: []), gcsafe.} =
-  ## Reset rather than close: closing only half-closes the channel, so an
-  ## unread reply stays in the read buffer and blocks the muxer for every other
-  ## channel on that connection.
+  ## Reset, not retire: the stream can hold an unread reply, see `LPStream.retire`.
   if ps.stream == stream:
     ps.stream = nil
     await stopWatch(move ps.watchFut)
   await stream.reset()
-
-proc retireStream(stream: Stream, deadline: Moment) {.async: (raises: []), gcsafe.} =
-  ## Close rather than reset, so a message written just before still reaches the
-  ## remote, then wait for the remote's EOF so nothing stays buffered on the
-  ## muxer. A remote that never answers the close gets a reset instead of an
-  ## unbounded wait.
-  if not await noCancel stream.closeWithEOF().withTimeout(deadline.timeLeft()):
-    await stream.reset()
 
 proc trackCleanup(ms: MessageSender, fut: Future[void]) {.raises: [].} =
   ms.cleanups.trackFut(fut)
@@ -127,7 +117,7 @@ proc retire(
   if ps.stream == stream:
     ps.stream = nil
     ms.trackCleanup(stopWatch(move ps.watchFut))
-  ms.trackCleanup(retireStream(stream, Moment.now() + timeout))
+  ms.trackCleanup(stream.retire(timeout))
 
 proc dropPeer*(ms: MessageSender, peerId: PeerId) {.async: (raises: []), gcsafe.} =
   ## Forget a peer's stream. The RPC holding it, if any, fails on its next

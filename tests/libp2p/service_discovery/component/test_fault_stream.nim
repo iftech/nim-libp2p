@@ -9,6 +9,7 @@ import
     multiaddress,
     protocols/kademlia,
     protocols/service_discovery/connection,
+    protocols/service_discovery/dial_backoff,
     protocols/service_discovery/discoverer,
     protocols/service_discovery/routing_table_manager,
     protocols/service_discovery/service_discovery_metrics,
@@ -59,11 +60,11 @@ proc lookupOver(
     serviceName: string,
     timeout = InfiniteDuration,
     node = setupServiceDiscoveryNode(),
+    peerId = PeerId.random(),
 ): Future[LPResult[seq[Advertisement]]] {.async: (raises: [CancelledError, LPError]).} =
   ## Lookup whose only peer answers every query on `stream`.
   node.switch = FaultSwitch.new(node.switch, stream)
   check node.registerInterest(serviceName)
-  let peerId = PeerId.random()
   node.switch.peerStore[AddressBook][peerId] = @[makeMultiAddress("127.0.0.1")]
   check node.rtManager.getTable(serviceName.hashServiceId()).get().insert(peerId)
   await node.lookup(serviceName.hashServiceId(), timeout)
@@ -194,9 +195,13 @@ suite "Service Discovery Component - Fault Stream":
         await stream.close()
 
     checkpoint "timeout"
-    let found = await lookupOver(atTimeout, "timeout-service", LookupTimeout)
+    let node = setupServiceDiscoveryNode()
+    let peerId = PeerId.random()
+    let found =
+      await lookupOver(atTimeout, "timeout-service", LookupTimeout, node, peerId)
     check:
       len(found.get()) == 0
+      not node.dialBackedOff(peerId, node.switch.peerStore[AddressBook][peerId])
       atTimeout.cancels == 1
       atTimeout.wasResetLocally()
 
@@ -285,3 +290,16 @@ suite "Service Discovery Component - Fault Stream":
         res.isErr()
         $res.error() == tc.expectedError
         len(node.dialFailures) == 1
+
+  asyncTest "a REGISTER request backs the peer off when its stream ends without a reply":
+    # The peer's stream takes the REGISTER and ends before any reply.
+    let stream = FaultStream.new()
+    defer:
+      await stream.close()
+    let node = setupServiceDiscoveryNode()
+
+    # The read of the reply fails.
+    discard await sendOver(stream, kad_protobuf.MessageType.register, node)
+
+    # The failed read put the peer in dial backoff.
+    check node.dialFailures.len == 1

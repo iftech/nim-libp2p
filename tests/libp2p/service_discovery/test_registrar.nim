@@ -48,8 +48,6 @@ proc makeAdvertisementWithServices(
   )
   SignedExtendedPeerRecord.init(privateKey, extRecord).get()
 
-const FullCacheOccupancy = 100
-
 func safetyWait(config: ServiceDiscoveryConfig): Duration =
   round(
     config.advertExpiry.seconds.float64 * config.safetyParam * Second.nanoseconds.float64
@@ -177,29 +175,60 @@ suite "Service Discovery Registrar - waitingTime":
 
     check w > ZeroDuration
 
-  test "waitingTime at cache capacity returns high occupancy":
-    let registrar = Registrar.new()
-    let discoConfig = ServiceDiscoveryConfig.new()
-    let ad = makeAdvertisement()
-    let serviceId = makeServiceId()
-    let now = Moment.now()
-
-    registrar.ads.seedOccupancy(1000, now)
-
-    let w = registrar.waitingTime(discoConfig, serviceId, ad.ipsFromAd(), now)
-
-    check w >= FullCacheOccupancy * discoConfig.safetyWait()
-
-  test "waitingTime caps the formula at MaxLowerBoundFactor * advertExpiry":
-    let registrar = Registrar.new(advertCacheCap = 10)
+  test "waitingTime at cache capacity is the cap, not below the wait at C-1":
+    let cap = 10
     let advertExpiry = 100.secs
+    let registrar = Registrar.new(advertCacheCap = cap.uint64)
+    # A small exponent keeps the wait at C-1 under the cap.
     let discoConfig =
-      ServiceDiscoveryConfig.new(advertExpiry = advertExpiry, safetyParam = 8.0)
+      ServiceDiscoveryConfig.new(advertExpiry = advertExpiry, occupancyExp = 1.0)
     let serviceId = makeServiceId()
     let ips = makeAdvertisement().ipsFromAd()
     let now = Moment.now()
 
-    registrar.ads.seedOccupancy(10, now)
+    registrar.ads.seedOccupancy(cap - 1, now)
+    let wAlmostFull = registrar.waitingTime(discoConfig, serviceId, ips, now)
+    check wAlmostFull < MaxLowerBoundFactor * advertExpiry
+
+    let last = makeServiceId(100)
+    registrar.seedAd(last, makeAdvertisement($last), now)
+    check len(registrar.ads) == cap
+
+    let wFull = registrar.waitingTime(discoConfig, serviceId, ips, now)
+    check wFull == MaxLowerBoundFactor * advertExpiry
+
+  test "waitingTime uses an occupancyExp above the default":
+    const
+      CacheCap = 10
+      HalfFull = CacheCap div 2
+      LargerP_occ = Default_P_occ + 2.0
+    let registrar = Registrar.new(advertCacheCap = CacheCap)
+    let ad = makeAdvertisement()
+    let serviceId = makeServiceId(byte(HalfFull + 1)) # not among the seeded services
+    let now = Moment.now()
+    registrar.ads.seedOccupancy(HalfFull, now)
+
+    let defaultConfig = ServiceDiscoveryConfig.new(ipSimCoefficient = 0.0)
+    let largerConfig =
+      ServiceDiscoveryConfig.new(occupancyExp = LargerP_occ, ipSimCoefficient = 0.0)
+    let wDefault = registrar.waitingTime(defaultConfig, serviceId, ad.ipsFromAd(), now)
+    let wLarger = registrar.waitingTime(largerConfig, serviceId, ad.ipsFromAd(), now)
+
+    check wDefault < wLarger
+
+  test "waitingTime caps the formula at MaxLowerBoundFactor * advertExpiry":
+    let cap = 10
+    let registrar = Registrar.new(advertCacheCap = cap.uint64)
+    let advertExpiry = 100.secs
+    let discoConfig = ServiceDiscoveryConfig.new(
+      advertExpiry = advertExpiry, safetyParam = 8.0, occupancyExp = 1.0
+    )
+    let serviceId = makeServiceId()
+    let ips = makeAdvertisement().ipsFromAd()
+    let now = Moment.now()
+
+    # One slot stays free, so the formula runs instead of the full-cache cap.
+    registrar.ads.seedOccupancy(cap - 1, now)
 
     let w = registrar.waitingTime(discoConfig, serviceId, ips, now)
     check w == MaxLowerBoundFactor * advertExpiry
@@ -207,7 +236,7 @@ suite "Service Discovery Registrar - waitingTime":
     registrar.updateLowerBounds(serviceId, ips, w, now)
     registrar.ads.clear()
 
-    # Uncapped, the formula gives 80000s here.
+    # Uncapped, the formula gives at least 8000s here.
     let later = registrar.waitingTime(discoConfig, serviceId, ips, now + 50.secs)
     check later == w - 50.secs
 
@@ -622,12 +651,105 @@ suite "Service Discovery Registrar - request handlers":
     )
     let reply = disco.registration(advertiserId, inMsg).register.get()
 
-    # Full wait at a full cache is advertExpiry * 100 * safetyParam, above the cap.
+    # A full cache waits the cap.
     check:
       reply.status == kadprotobuf.RegistrationStatus.Wait
       reply.ticket.get().tWaitFor == advertExpiry
       disco.registrar.boundService[serviceId] -
         disco.registrar.timestampService[serviceId] == MaxLowerBoundFactor * advertExpiry
+
+  test "a retry ticket that owes no wait still waits at a full cache":
+    let advertExpiry = 100.secs
+    let cap = 10
+    let conf = ServiceDiscoveryConfig.new(
+      advertExpiry = advertExpiry,
+      advertCacheCap = cap.uint64,
+      registrationWindow = 10.secs,
+    )
+    let disco = setupServiceDiscoveryNode(discoConfig = conf)
+    let serviceName = "service"
+    let serviceId = serviceName.hashServiceId()
+    let ad = makeAdvertisement(serviceName)
+    let unixNow = getTime().toUnix()
+
+    disco.registrar.ads.seedOccupancy(cap)
+
+    # tInit is a full cap before tMod, so the retry owes no more wait.
+    let tMod = unixNow - advertExpiry.seconds
+    var retryTicket = Ticket(
+      advertisement: ad.encode().get(),
+      tInit: tMod - (MaxLowerBoundFactor * advertExpiry).seconds,
+      tMod: tMod,
+      tWaitFor: advertExpiry,
+      signature: Opt.none(seq[byte]),
+    )
+    check retryTicket.sign(disco.switch.localPeerInfo.privateKey).isOk()
+
+    let reply = disco.registerAd(serviceId, ad, ticket = Opt.some(retryTicket))
+
+    check:
+      reply.status == kadprotobuf.RegistrationStatus.Wait
+      reply.ticket.get().tWaitFor == advertExpiry
+
+  test "registration at a full cache confirms a refresh from the same IPs only":
+    let cap = 10
+    let cachedSeqNo = 1'u64
+    let cachedIps = @[parseIpAddress("198.51.100.9")]
+    let otherIps = @[parseIpAddress("198.51.100.10")]
+    type RefreshCase = object
+      name: string
+      seqNo: uint64
+      ips: seq[IpAddress]
+      status: kadprotobuf.RegistrationStatus
+      cachedSeqNoAfter: uint64
+
+    let cases = [
+      RefreshCase(
+        name: "refresh",
+        seqNo: cachedSeqNo + 1,
+        ips: cachedIps,
+        status: kadprotobuf.RegistrationStatus.Confirmed,
+        cachedSeqNoAfter: cachedSeqNo + 1,
+      ),
+      RefreshCase(
+        name: "resend of the cached ad",
+        seqNo: cachedSeqNo,
+        ips: cachedIps,
+        status: kadprotobuf.RegistrationStatus.Confirmed,
+        cachedSeqNoAfter: cachedSeqNo,
+      ),
+      RefreshCase(
+        name: "refresh from new IPs",
+        seqNo: cachedSeqNo + 1,
+        ips: otherIps,
+        status: kadprotobuf.RegistrationStatus.Wait,
+        cachedSeqNoAfter: cachedSeqNo,
+      ),
+    ]
+
+    for c in cases:
+      checkpoint c.name
+      let conf = ServiceDiscoveryConfig.new(advertCacheCap = cap.uint64)
+      let disco = setupServiceDiscoveryNode(discoConfig = conf)
+      let serviceName = "service"
+      let serviceId = serviceName.hashServiceId()
+      let privateKey = PrivateKey.random()
+      let cachedAd =
+        makeAdvertisement(serviceName, privateKey = privateKey, seqNo = cachedSeqNo)
+      let incomingAd =
+        makeAdvertisement(serviceName, privateKey = privateKey, seqNo = c.seqNo)
+
+      disco.registrar.ads.seedOccupancy(cap - 1)
+      disco.registrar.seedAd(serviceId, cachedAd, ips = cachedIps)
+      check len(disco.registrar.ads) == cap
+
+      let reply = disco.registerAd(serviceId, incomingAd, c.ips)
+
+      check:
+        reply.status == c.status
+        disco.registrar.ads
+          .getCachedAd(serviceId, incomingAd.data.peerId)
+          .get().ad.data.seqNo == c.cachedSeqNoAfter
 
   test "registration stores the full waiting time as the IP-level bound":
     let advertExpiry = 100.secs
@@ -1573,7 +1695,9 @@ suite "Service Discovery Registrar - AdvertisementCache":
 
     ads.putAd(serviceId, oldAd, initMoment(1000))
     ads.putAd(serviceId, newAd, initMoment(2000))
-    ads.putAd(serviceId, staleAd, initMoment(3000))
+    check not ads.put(
+      serviceId, staleAd.data.peerId, staleAd, staleAd.ipsFromAd(), initMoment(3000)
+    )
 
     check ads.serviceCacheAdsLen(serviceId) == 1
     let cached = ads.getCachedAd(serviceId, newAd.data.peerId).get()
@@ -1697,59 +1821,46 @@ suite "Service Discovery Registrar - AdvertisementCache":
     )
     check newAd in ads.getServiceCachedAds(serviceId, int.high).mapIt(it.ad)
 
-  test "evicts oldest slot when cache is at capacity":
-    let cap = 5'u64
-    let ads = AdvertisementCache.new(cap)
+  test "refuses a new slot at capacity and keeps every live ad":
+    let cap = 2
+    let ads = AdvertisementCache.new(cap.uint64)
     let now = initMoment(5000)
-
-    var oldestAd: Advertisement
-    var oldestServiceId: ServiceId
-    for i in 0 ..< int(cap):
-      let sid = makeServiceId(byte(i + 1))
-      let a = makeAdvertisement($sid)
-      let ts =
-        if i == 0:
-          initMoment(100)
-        else:
-          now
-      ads.putAd(sid, a, ts)
-      if i == 0:
-        oldestAd = a
-        oldestServiceId = sid
-
-    let newServiceId = makeServiceId(100)
-    let newAd = makeAdvertisement()
-    ads.putAd(newServiceId, newAd, now)
-
-    check oldestAd notin ads.getServiceCachedAds(oldestServiceId, int.high).mapIt(it.ad)
-    check oldestServiceId notin ads
-    check newAd in ads.getServiceCachedAds(newServiceId, int.high).mapIt(it.ad)
-    check ads.len == int(cap)
-
-  test "eviction removes only the oldest slot, not other services":
-    let cap = 2'u64
-    let ads = AdvertisementCache.new(cap)
-    let serviceId1 = makeServiceId(1)
-    let serviceId2 = makeServiceId(2)
-    let now = initMoment(5000)
-
     let oldestAd = makeAdvertisement(addrs = @[makeMultiAddress("10.0.0.1")])
     let otherAd = makeAdvertisement(addrs = @[makeMultiAddress("10.0.0.2")])
-
-    ads.putAd(serviceId1, oldestAd, initMoment(100))
-    ads.putAd(serviceId2, otherAd, now)
-    check ads.len == 2
-
-    let newServiceId = makeServiceId(3)
     let newAd = makeAdvertisement(addrs = @[makeMultiAddress("10.0.0.3")])
-    ads.putAd(newServiceId, newAd, now)
+    let oldestId = makeServiceId(1)
+    let otherId = makeServiceId(2)
+    let newServiceId = makeServiceId(3)
+
+    ads.putAd(oldestId, oldestAd, initMoment(100))
+    ads.putAd(otherId, otherAd, now)
 
     check:
-      oldestAd notin ads.getServiceCachedAds(serviceId1, int.high).mapIt(it.ad)
-      serviceId1 notin ads
-      otherAd in ads.getServiceCachedAds(serviceId2, int.high).mapIt(it.ad)
-      newAd in ads.getServiceCachedAds(newServiceId, int.high).mapIt(it.ad)
-      ads.len == 2
+      not ads.put(newServiceId, newAd.data.peerId, newAd, newAd.ipsFromAd(), now)
+      len(ads) == cap
+      ads.contains(oldestId, oldestAd.data.peerId)
+      ads.contains(otherId, otherAd.data.peerId)
+      newServiceId notin ads
+      ads.ipTree.ipsLen == cap
+
+  test "a higher seqNo at capacity takes the slot its superseded ad frees":
+    let cap = 1
+    let ads = AdvertisementCache.new(cap.uint64)
+    let serviceName = "service"
+    let serviceId = serviceName.hashServiceId()
+    let privateKey = PrivateKey.random()
+    let relay = PeerId.random()
+    let oldAd = makeAdvertisement(serviceName, privateKey = privateKey, seqNo = 1)
+    let newAd = makeAdvertisement(serviceName, privateKey = privateKey, seqNo = 2)
+    let now = initMoment(5000)
+
+    ads.putAd(serviceId, oldAd, now)
+
+    check:
+      ads.put(serviceId, relay, newAd, newAd.ipsFromAd(), now)
+      len(ads) == cap
+      ads.contains(serviceId, relay)
+      not ads.contains(serviceId, oldAd.data.peerId)
 
   test "clear empties maps and IP tree":
     let ads = AdvertisementCache.new()
@@ -1888,21 +1999,23 @@ suite "Service Discovery Registrar - acceptAdvertisement":
       disco.registrar.ads.len == 0
       not disco.rtManager.hasService(serviceId)
 
-  test "eviction of the last ad removes the service table":
+  test "a full cache refuses a new ad and keeps the live service table":
     let disco = setupServiceDiscoveryNode(
       discoConfig = ServiceDiscoveryConfig.new(advertCacheCap = 1)
     )
-    let evicted = makeServiceId(1)
-    let kept = makeServiceId(2)
+    let live = makeServiceId(1)
+    let refused = makeServiceId(2)
+    let refusedAd = makeAdvertisement($refused)
     let now = Moment.now()
 
-    disco.acceptAd(now - 10.secs, evicted, makeAdvertisement($evicted))
-    disco.acceptAd(now, kept, makeAdvertisement($kept))
+    disco.acceptAd(now - 10.secs, live, makeAdvertisement($live))
 
     check:
-      not disco.rtManager.hasService(evicted)
-      disco.rtManager.hasService(kept)
-      disco.rtManager.count() == 1
+      not disco.acceptAdvertisement(
+        now, refused, refusedAd.data.peerId, refusedAd, refusedAd.ipsFromAd()
+      )
+      disco.rtManager.hasService(live)
+      not disco.rtManager.hasService(refused)
 
   test "clearing the ad cache removes the service tables":
     let disco = setupServiceDiscoveryNode()
@@ -1918,20 +2031,6 @@ suite "Service Discovery Registrar - acceptAdvertisement":
       not disco.rtManager.hasService(first)
       not disco.rtManager.hasService(second)
       disco.rtManager.count() == 0
-
-  test "eviction of another advertiser's ad for the same service keeps the table":
-    let disco = setupServiceDiscoveryNode(
-      discoConfig = ServiceDiscoveryConfig.new(advertCacheCap = 1)
-    )
-    let serviceId = makeServiceId()
-    let now = Moment.now()
-
-    disco.acceptAd(now - 10.secs, serviceId, makeAdvertisement($serviceId))
-    disco.acceptAd(now, serviceId, makeAdvertisement($serviceId))
-
-    check:
-      disco.registrar.ads.serviceCacheAdsLen(serviceId) == 1
-      disco.rtManager.serviceStatus.getOrDefault(serviceId) == {Registered}
 
   test "ad expiry keeps a service table the node has local interest in":
     let disco = setupServiceDiscoveryNode()
@@ -1994,7 +2093,9 @@ suite "Service Discovery Registrar - acceptAdvertisement":
     let olderAd = makeAdvertisement(serviceName, privateKey = privateKey, seqNo = 5)
 
     disco.acceptAd(now, serviceId, newerAd)
-    disco.acceptAd(now + 1.seconds, serviceId, olderAd)
+    check not disco.acceptAdvertisement(
+      now + 1.seconds, serviceId, olderAd.data.peerId, olderAd, olderAd.ipsFromAd()
+    )
 
     check disco.registrar.ads.serviceCacheAdsLen(serviceId) == 1
     let cached = disco.registrar.ads.getCachedAd(serviceId, newerAd.data.peerId).get()
@@ -2015,7 +2116,7 @@ suite "Service Discovery Registrar - acceptAdvertisement":
     let olderAd = makeAdvertisement(serviceName, privateKey = privateKey, seqNo = 5)
 
     disco.acceptAd(now, serviceId, newerAd)
-    disco.acceptAd(now, serviceId, olderAd, advertiser = relay)
+    check not disco.acceptAdvertisement(now, serviceId, relay, olderAd, @[])
 
     check disco.registrar.ads.serviceCacheAdsLen(serviceId) == 1
     check not disco.registrar.ads.contains(serviceId, relay)

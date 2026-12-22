@@ -588,6 +588,53 @@ suite "Mplex":
       await mplex.close()
       await handleFut
 
+    proc stalledReaderIsReset(lastType: MessageType, lastData: seq[byte]) {.async.} =
+      ## An unread frame blocks the next delivery until Mplex resets the channel.
+      const
+        stalledId = 0'u64
+        probeId = 1'u64
+      let
+        conn = RecordingStream.new()
+        mplex = Mplex.new(conn, maxPushDelay = 50.millis)
+        releaseStalled = Future[void].Raising([]).init(
+            "test_mplex.releaseStalled", {FutureFlag.OwnCancelSchedule}
+          )
+        probeOpened = newFuture[void]("test_mplex.probeOpened")
+      var stalled: LPChannel
+      mplex.streamHandler = proc(s: MuxedStream) {.async: (raises: []).} =
+        let channel = LPChannel(s)
+        if channel.id == stalledId:
+          stalled = channel
+          await releaseStalled
+        elif channel.id == probeId:
+          probeOpened.complete()
+        await s.close()
+
+      let handleFut = mplex.handle()
+      defer:
+        releaseStalled.complete()
+        await noCancel mplex.close()
+        await noCancel handleFut
+
+      let frames = concat(
+        encodeMessage(stalledId, MessageType.New, @[]),
+        encodeMessage(stalledId, MessageType.MsgOut, @[1'u8]),
+        encodeMessage(stalledId, lastType, lastData),
+        encodeMessage(probeId, MessageType.New, @[]),
+      )
+      await conn.pushData(frames)
+
+      await probeOpened
+      check:
+        encodeMessage(stalledId, MessageType.ResetIn, @[]) in conn.writes
+        not stalled.isNil() and not stalled.handlerFut.finished()
+
+    asyncTest "resets a stream whose reader leaves data waiting":
+      await stalledReaderIsReset(MessageType.MsgOut, @[2'u8])
+
+    asyncTest "resets a stream whose reader leaves a close waiting":
+      await stalledReaderIsReset(MessageType.CloseOut, @[])
+
     asyncTest "drops data left unread when the stream handler returns":
       let
         conn = TestBufferStream.new()
@@ -1050,14 +1097,14 @@ suite "Mplex":
       await mplexDialFut
       await acceptFut
 
-    asyncTest "Connection.reset aborts the dialer stream":
+    asyncTest "coded reset falls back to an ordinary Mplex reset":
       let transport1 = TcpTransport.new(upgrade = Upgrade())
 
       proc acceptHandler() {.async.} =
         let conn = await transport1.accept()
         let mplexListen = Mplex.new(conn)
         mplexListen.streamHandler = proc(stream: MuxedStream) {.async: (raises: []).} =
-          await stream.reset()
+          await stream.reset(0x8ef53bcf'u32)
 
         await mplexListen.handle()
         await mplexListen.close()
@@ -1074,6 +1121,8 @@ suite "Mplex":
 
       expect LPStreamResetError:
         discard await stream.readLp(1024)
+      check stream.remoteResetCode.isNone
+      check stream.muxerStreamId.isSome
       expect LPStreamResetError:
         await stream.writeLp("HELLO")
 

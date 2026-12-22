@@ -31,6 +31,13 @@ logScope:
 export transport, websock, results
 
 const
+  WsAutotlsNoCertCause =
+    "autotls certificate was not available before the certificate deadline"
+  WsAutotlsNotStartedCause =
+    "autotls service did not start before the certificate deadline"
+  WsListenCause = "WsTransport.start failed to listen on"
+
+const
   DefaultHeadersTimeout = 3.seconds
   DefaultConcurrentAccepts = 200
   DefaultAcceptFailureBackoff = 100.millis
@@ -377,7 +384,7 @@ proc listen(
         else:
           HttpServer.create(addrsTa[i], headersTimeout = self.headersTimeout)
       except TransportOsError as e:
-        return err(e, fmt"WsTransport.start failed to listen on {addrsTa[i]}")
+        return err(fmt"{addrsTa[i]}: {e.msg}", WsListenCause)
     self.httpservers &= httpserver
 
     let codec =
@@ -404,7 +411,7 @@ proc loadAutotlsCertificate(
   try:
     await runningFut.wait(deadlineFut)
   except AsyncTimeoutError:
-    return err("autotls service did not start before the certificate deadline")
+    return err(WsAutotlsNotStartedCause)
 
   trace "Waiting for autotls certificate"
   let certFut = autotls.getCertWhenReady()
@@ -413,7 +420,7 @@ proc loadAutotlsCertificate(
   try:
     return await certFut.wait(deadlineFut)
   except AsyncTimeoutError:
-    return err("autotls certificate was not available before the certificate deadline")
+    return err(WsAutotlsNoCertCause)
 
 proc updateAutotlsCertificate(
     self: WsTransport, autotls: AutotlsService
