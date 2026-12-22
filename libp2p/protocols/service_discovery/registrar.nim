@@ -67,19 +67,55 @@ proc advertiserIps*(
     disco: ServiceDiscovery, advertiser: PeerId, connectionIps: seq[IpAddress] = @[]
 ): seq[IpAddress] {.raises: [].} =
   ## Remote registrations use only IPs observed on the connection.
-  if connectionIps.len > 0:
-    return connectionIps
-  if advertiser != disco.switch.peerId:
-    return @[]
+  let rawIps =
+    if connectionIps.len > 0:
+      connectionIps
+    elif advertiser != disco.switch.peerId:
+      @[]
+    else:
+      var addrs = disco.switch.peerStore[AddressBook][advertiser]
+      if addrs.len == 0:
+        addrs = disco.switch.peerInfo.addrs
+      addrs.getIPs()
 
-  var addrs = disco.switch.peerStore[AddressBook][advertiser]
-  if addrs.len == 0:
-    addrs = disco.switch.peerInfo.addrs
-
-  addrs.getIPs()
+  rawIps.mapIt(it.canonicalIp()).deduplicate()
 
 # Near a full cache the formula reaches uint32.high s; the cap keeps bounds prunable.
 const MaxLowerBoundFactor* = 24
+
+# Advertisers with no IP share an IP bound per service, as master's total-wait bound did.
+func noAddressKey(serviceId: ServiceId): string =
+  "noaddr/" & serviceId.toBytes().toHex()
+
+type
+  IpWait* = object
+    key*: string
+    wait*: Duration
+
+  WaitingTime* = object
+    service*: Duration
+    ips*: seq[IpWait]
+
+func clampWait(ns, maxNs: float64): Duration =
+  round(ns.clamp(0.0, maxNs)).int64.nanoseconds
+
+# IP similarity score for an advertiser with no IP: the maximum penalty.
+const NoAddressIpScore = 1.0
+
+func raiseToBound[K](
+    wait: var Duration, bound: Table[K, Moment], key: K, now: Moment
+) {.raises: [].} =
+  ## Raises `wait` to the time left until the lower bound stored for `key`.
+  if key in bound:
+    wait = max(wait, bound.getOrDefault(key, now) - now)
+
+func total*(w: WaitingTime): Duration {.raises: [].} =
+  ## Sum of the service component and the largest IP component.
+  var maxIp = ZeroDuration
+  for ip in w.ips:
+    if ip.wait > maxIp:
+      maxIp = ip.wait
+  w.service + maxIp
 
 proc waitingTime*(
     registrar: Registrar,
@@ -87,76 +123,73 @@ proc waitingTime*(
     serviceId: ServiceId,
     advertiserIps: seq[IpAddress],
     now: Moment,
-): Duration {.raises: [].} =
+): WaitingTime {.raises: [].} =
   let advertCacheCap = registrar.ads.capacity
   let c = registrar.ads.len.uint64
   let c_s = registrar.ads.serviceCacheAdsLen(serviceId)
 
-  let maxWaitNs = (MaxLowerBoundFactor * discoConfig.advertExpiry).nanoseconds.float64
+  let expiryNs = discoConfig.advertExpiry.seconds.float64 * Second.nanoseconds.float64
+  let maxNs = (MaxLowerBoundFactor * discoConfig.advertExpiry).nanoseconds.float64
 
-  # The spec's score goes to infinity as c -> C, so a full cache waits the cap.
-  let waitNs: float64 =
-    if c >= advertCacheCap:
-      maxWaitNs
+  # The spec's occupancy goes to infinity as c -> C, so at a full cache every
+  # component with a positive score waits the cap; a zero score stays zero.
+  let full = c >= advertCacheCap
+  let occupancy =
+    if full:
+      0.0 # unused
     else:
       let ratio = c.float64 / advertCacheCap.float64
       let base = max(MinOccupancyBase, 1.0 - ratio)
-      let occupancy = 1.0 / pow(base, min(discoConfig.occupancyExp, MaxP_occ))
-      let serviceSim: float64 = c_s.float64 / advertCacheCap.float64
-      let ipSim = registrar.ads.ipTree.ipsMaxScore(advertiserIps)
-      discoConfig.advertExpiry.seconds.float64 * Second.nanoseconds.float64 * occupancy *
-        (serviceSim + discoConfig.ipSimCoefficient * ipSim + discoConfig.safetyParam)
+      1.0 / pow(base, min(discoConfig.occupancyExp, MaxP_occ))
 
-  var waitDuration = round(waitNs.clamp(0.0, maxWaitNs)).int64.nanoseconds
+  template componentWait(score: float64): Duration =
+    if full:
+      if score > 0.0:
+        clampWait(maxNs, maxNs)
+      else:
+        ZeroDuration
+    else:
+      clampWait(expiryNs * occupancy * score, maxNs)
 
-  if serviceId in registrar.timestampService:
-    let
-      prevTimestamp = registrar.timestampService.getOrDefault(serviceId, now)
-      prevBound = registrar.boundService.getOrDefault(serviceId, now)
-      elapsedDuration = now - prevTimestamp
-      prevWaitDuration = prevBound - prevTimestamp
-    if waitDuration < prevWaitDuration - elapsedDuration:
-      waitDuration = prevWaitDuration - elapsedDuration
+  let serviceSim: float64 = c_s.float64 / advertCacheCap.float64
+  var serviceWait = componentWait(serviceSim + discoConfig.safetyParam)
+  serviceWait.raiseToBound(registrar.boundService, serviceId, now)
+
+  var w = WaitingTime(service: serviceWait)
+  if advertiserIps.len == 0:
+    var ipWait = componentWait(discoConfig.ipSimCoefficient * NoAddressIpScore)
+    let ipKey = noAddressKey(serviceId)
+    ipWait.raiseToBound(registrar.boundIp, ipKey, now)
+    w.ips.add(IpWait(key: ipKey, wait: ipWait))
+    return w
 
   for ip in advertiserIps:
+    var ipWait =
+      componentWait(discoConfig.ipSimCoefficient * registrar.ads.ipTree.ipScore(ip))
     let ipKey = $ip
-    if ipKey in registrar.timestampIp:
-      let
-        prevTimestamp = registrar.timestampIp.getOrDefault(ipKey, now)
-        prevBound = registrar.boundIp.getOrDefault(ipKey, now)
-        elapsedDuration = now - prevTimestamp
-        prevWaitDuration = prevBound - prevTimestamp
-      if waitDuration < prevWaitDuration - elapsedDuration:
-        waitDuration = prevWaitDuration - elapsedDuration
-
-  return waitDuration
+    ipWait.raiseToBound(registrar.boundIp, ipKey, now)
+    w.ips.add(IpWait(key: ipKey, wait: ipWait))
+  w
 
 proc updateLowerBounds*(
-    registrar: Registrar,
-    serviceId: ServiceId,
-    advertiserIps: seq[IpAddress],
-    waitDuration: Duration,
-    now: Moment,
-) =
+    registrar: Registrar, serviceId: ServiceId, w: WaitingTime, now: Moment
+) {.raises: [].} =
   let prevTimestamp = registrar.timestampService.getOrDefault(serviceId, now)
   let prevBoundTimestamp = registrar.boundService.getOrDefault(serviceId, now)
   let prevWait = prevBoundTimestamp - prevTimestamp
   let elapsedDuration = now - prevTimestamp
-
-  if waitDuration >= prevWait - elapsedDuration:
-    registrar.boundService[serviceId] = now + waitDuration
+  if w.service >= prevWait - elapsedDuration:
+    registrar.boundService[serviceId] = now + w.service
     registrar.timestampService[serviceId] = now
 
-  for ip in advertiserIps:
-    let ipKey = $ip
-    let prevTimestamp = registrar.timestampIp.getOrDefault(ipKey, now)
-    let prevBoundTimestamp = registrar.boundIp.getOrDefault(ipKey, now)
+  for ipWait in w.ips:
+    let prevTimestamp = registrar.timestampIp.getOrDefault(ipWait.key, now)
+    let prevBoundTimestamp = registrar.boundIp.getOrDefault(ipWait.key, now)
     let prevWait = prevBoundTimestamp - prevTimestamp
     let elapsedDuration = now - prevTimestamp
-
-    if waitDuration >= prevWait - elapsedDuration:
-      registrar.boundIp[ipKey] = now + waitDuration
-      registrar.timestampIp[ipKey] = now
+    if ipWait.wait >= prevWait - elapsedDuration:
+      registrar.boundIp[ipWait.key] = now + ipWait.wait
+      registrar.timestampIp[ipWait.key] = now
 
 const OversizedAdvertisementCause* = "oversized"
 
@@ -371,30 +404,31 @@ proc registration*(
 
   let ips = disco.advertiserIps(peerId, connectionIps)
   let fullWait = disco.registrar.waitingTime(disco.discoConfig, serviceId, ips, now)
-  var tWait = fullWait
+  var tWait = fullWait.total
 
   disco.updateWaitAfterRetry(ticketOpt, unixNow, tWait)
 
   # A refresh from the same IPs replaces its own slot in place, so it skips every wait.
   let refresh = disco.registrar.ads.isRefresh(serviceId, peerId, ad, ips)
-  if (refresh or tWait <= ZeroDuration) and
-      disco.acceptAdvertisement(now, serviceId, peerId, ad, ips):
-    msg.register.get().status.get() = kademlia_protobuf.RegistrationStatus.Confirmed
+  if refresh or tWait <= ZeroDuration:
+    if disco.acceptAdvertisement(now, serviceId, peerId, ad, ips):
+      msg.register.get().status.get() = kademlia_protobuf.RegistrationStatus.Confirmed
 
-    cd_register_requests.inc(
-      labelValues = [$kademlia_protobuf.RegistrationStatus.Confirmed]
-    )
+      cd_register_requests.inc(
+        labelValues = [$kademlia_protobuf.RegistrationStatus.Confirmed]
+      )
 
-    return msg
+      return msg
 
-  if tWait <= ZeroDuration:
+    # Stale ads were rejected above, so the cache refused this ad for being full.
+    # Every cached ad expires or is refreshed within advertExpiry, so retry then.
     trace "Cache full, issuing a ticket", serviceId
-    tWait = fullWait
+    tWait = disco.discoConfig.advertExpiry
 
   # the wire carries whole seconds; rounding down would open the window before the wait ends
   tWait = min(disco.discoConfig.advertExpiry, tWait).ceilSeconds().seconds
 
-  disco.registrar.updateLowerBounds(serviceId, ips, fullWait, now)
+  disco.registrar.updateLowerBounds(serviceId, fullWait, now)
 
   var ticket = Ticket(
     advertisement: regMsg.advertisement,
