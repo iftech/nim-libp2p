@@ -161,9 +161,9 @@ suite "Service Discovery Component - Lookup Get Ads":
 
     # The lookup reads discovererNode's own registrar before walking the buckets.
     discovererNode.registrar.seedAd(serviceId, olderAd)
-    # The advertiser registered its newer seqNo with queriedFirst.
+    # queriedFirst answers with the advertiser's newer seqNo.
     queriedFirst.registrar.seedAd(serviceId, newerAd)
-    # A second advertiser is reachable in the next bucket.
+    # queriedSecond, in the next bucket, answers with another advertiser's ad.
     queriedSecond.registrar.seedAd(serviceId, otherAd)
 
     let found = await discovererNode.lookup(serviceId)
@@ -193,7 +193,6 @@ suite "Service Discovery Component - Lookup Get Ads":
 
     let found = await discovererNode.lookup(serviceId)
     check:
-      found.isOk()
       # registrarNode sends only fReturn of its cached ads.
       found.get().len == fReturn
 
@@ -215,7 +214,6 @@ suite "Service Discovery Component - Lookup Get Ads":
 
     let found = await discovererNode.lookup(serviceId)
     check:
-      found.isOk()
       # discovererNode keeps every ad registrarNode sends.
       found.get().len == ads.len
 
