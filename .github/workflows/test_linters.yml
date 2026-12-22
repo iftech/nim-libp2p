@@ -13,16 +13,13 @@ jobs:
   build:
     runs-on: ubuntu-22.04
     steps:
-      - name: Checkout
-        uses: actions/checkout@v6
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
 
-      - name: Setup Nim
-        uses: iftech/action-install-nim@v0.4
+      - uses: iftech/action-install-nim@v0.4
         with:
           os: linux
           nim_ref: v2.4.4
 
-      - name: Run linter tests
-        run: make test_linters
+      - run: make test_linters
