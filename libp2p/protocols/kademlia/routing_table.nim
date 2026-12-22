@@ -186,7 +186,7 @@ proc rotationVictim(rtable: RoutingTable, bucket: Bucket): int =
     Bucket(peers: byAge[byAge.len div 2 .. ^1]).oldestPeer(rtable.registry)
   bucket.peers.find(victim)
 
-proc usefulNewPeer*(
+proc hasSeatFor*(
     rtable: RoutingTable, nodeId: Key, now = Moment.now()
 ): bool {.raises: [].} =
   ## Whether ``insert(probed = true)`` could add ``nodeId`` at ``now``.
@@ -201,10 +201,10 @@ proc usefulNewPeer*(
   bucket.peers.len < rtable.config.replication or bucket.canRotate(now) or
     rtable.replaceableCandidate(bucket, rtable.config.usefulnessGracePeriod, now).isSome()
 
-proc usefulNewPeer*(
+proc hasSeatFor*(
     rtable: RoutingTable, peerId: PeerId, now = Moment.now()
 ): bool {.raises: [].} =
-  rtable.usefulNewPeer(peerId.toKey(), now)
+  rtable.hasSeatFor(peerId.toKey(), now)
 
 proc tryReplacePeer(
     rtable: RoutingTable, bucket: var Bucket, newNodeId: Key, probed: bool

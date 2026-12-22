@@ -406,7 +406,7 @@ proc admitPeers*(
     kad.switch.recordAddrs(p.peerId, addrs)
     if rtable.tryRefreshAdmitted(p.peerId):
       continue
-    if not rtable.usefulNewPeer(p.peerId):
+    if not rtable.hasSeatFor(p.peerId):
       trace "Kad admission probe skipped: no seat to win", peerId = p.peerId
       kad_admission_probes_not_useful.inc()
       continue
