@@ -128,10 +128,10 @@ static int create_node(LibP2PCtx **out_ctx) {
   Libp2pConfig config;
   memset(&config, 0, sizeof(config));
 
-  NimFfiStr listen_addrs[] = {nimffi_str("/ip4/127.0.0.1/tcp/0")};
+  const char *listen_addrs[] = {"/ip4/127.0.0.1/tcp/0"};
   config.addrs.data = listen_addrs;
   config.addrs.len = 1;
-  config.dnsResolver = nimffi_str("");
+  config.dnsResolver = "";
   config.transports = TRANSPORT_TCP;
   config.muxer = MUXER_TYPE_YAMUX;
   config.maxConnections = 8;

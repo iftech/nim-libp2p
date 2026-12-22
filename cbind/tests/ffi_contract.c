@@ -54,7 +54,7 @@ static bool rejectsBadConfigs(void) {
 }
 
 static LibP2PCtx *createDiscoNode(void) {
-  NimFfiStr addrSlot = nimffi_str("/ip4/127.0.0.1/tcp/0");
+  const char *addrSlot = "/ip4/127.0.0.1/tcp/0";
   Libp2pConfig cfg;
   memset(&cfg, 0, sizeof(cfg));
   cfg.serviceDiscovery.mount = true;
@@ -95,7 +95,7 @@ static bool reportsRepeatedInterest(void) {
 
   bool ok = false;
   BoolWaiter first, second;
-  NimFfiStr service = nimffi_str("ffi-contract-interest");
+  const char *service = "ffi-contract-interest";
   if (!AWAIT_BOOL(first, libp2p_ctx_start(ctx, on_bool, &first), "start") ||
       !AWAIT_BOOL(first,
                   libp2p_ctx_service_disco_register_interest(ctx, service,
@@ -127,7 +127,7 @@ static bool rejectsDiscoAfterStop(void) {
 
   bool ok = false;
   BoolWaiter bw;
-  NimFfiStr service = nimffi_str("ffi-contract-paused");
+  const char *service = "ffi-contract-paused";
   const char *want =
       "service discovery stopped; call libp2p_ctx_service_disco_start first";
   if (!AWAIT_BOOL(bw, libp2p_ctx_start(ctx, on_bool, &bw), "start") ||

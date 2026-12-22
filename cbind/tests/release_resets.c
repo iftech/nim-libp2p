@@ -38,7 +38,7 @@ static void on_read(int ec, const ReadResponse *reply, const char *em,
 }
 
 static LibP2PCtx *createNode(const char *label) {
-  NimFfiStr addrSlot = nimffi_str("/ip4/127.0.0.1/tcp/0");
+  const char *addrSlot = "/ip4/127.0.0.1/tcp/0";
   Libp2pConfig cfg;
   memset(&cfg, 0, sizeof(cfg));
   cfg.addrs.data = &addrSlot;
@@ -49,11 +49,10 @@ static LibP2PCtx *createNode(const char *label) {
 }
 
 static bool dialAndRelease(LibP2PCtx *client, const PeerInfoWaiter *pw) {
-  NimFfiStr addrs[MAX_ADDRS];
+  const char *addrs[MAX_ADDRS];
   for (size_t i = 0; i < pw->naddrs; i++)
-    addrs[i] = nimffi_str(pw->addrs[i]);
-  DialRequest req = {
-      nimffi_str(pw->peerId), nimffi_str(Proto), {addrs, pw->naddrs}, false, 0};
+    addrs[i] = pw->addrs[i];
+  DialRequest req = {pw->peerId, Proto, {addrs, pw->naddrs}, false, 0};
   DialWaiter dw;
   memset(&dw, 0, sizeof(dw));
   libp2p_ctx_dial(client, &req, on_dial, &dw);
@@ -118,10 +117,8 @@ int main(void) {
   bool ok = false;
   BoolWaiter bw;
   PeerInfoWaiter pw;
-  if (!AWAIT_BOOL(
-          bw,
-          libp2p_ctx_mount_protocol(server, nimffi_str(Proto), on_bool, &bw),
-          "mount_protocol") ||
+  if (!AWAIT_BOOL(bw, libp2p_ctx_mount_protocol(server, Proto, on_bool, &bw),
+                  "mount_protocol") ||
       !AWAIT_BOOL(bw, libp2p_ctx_start(server, on_bool, &bw), "start server") ||
       !AWAIT_BOOL(bw, libp2p_ctx_start(client, on_bool, &bw), "start client") ||
       !await_peerinfo(server, &pw, "server peerinfo"))

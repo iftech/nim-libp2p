@@ -3,7 +3,7 @@
 
 static LibP2PCtx *createNode(const char *label, const char *addr,
                              int transports) {
-  NimFfiStr addrSlot = nimffi_str(addr);
+  const char *addrSlot = addr;
   Libp2pConfig cfg;
   memset(&cfg, 0, sizeof(cfg));
   cfg.addrs.data = &addrSlot;
@@ -15,8 +15,8 @@ static LibP2PCtx *createNode(const char *label, const char *addr,
 }
 
 static LibP2PCtx *createMixedNode(void) {
-  NimFfiStr addrs[2] = {nimffi_str("/ip4/127.0.0.1/tcp/0"),
-                        nimffi_str("/ip4/127.0.0.1/udp/0/quic-v1")};
+  const char *addrs[2] = {"/ip4/127.0.0.1/tcp/0",
+                          "/ip4/127.0.0.1/udp/0/quic-v1"};
   Libp2pConfig cfg;
   memset(&cfg, 0, sizeof(cfg));
   cfg.addrs.data = addrs;
