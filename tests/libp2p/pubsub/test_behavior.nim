@@ -1048,8 +1048,7 @@ suite "GossipSub Behavior":
     for i in 0 .. 5:
       let conn = conns[i]
       inc seqno
-      let msg =
-        Message.init(conn.peerId, ("HELLO" & $i).toBytes(), topic, Opt.some(seqno))
+      let msg = Message.init(conn.peerId, ("HELLO" & $i).toBytes(), topic, seqno)
       gossipSub.mcache.put(gossipSub.msgIdProvider(msg).expect(MsgIdSuccess), msg)
 
     check gossipSub.fanout[topic].len == 15
@@ -1079,8 +1078,7 @@ suite "GossipSub Behavior":
     for i in 0 .. 5:
       let conn = conns[i]
       inc seqno
-      let msg =
-        Message.init(conn.peerId, ("HELLO" & $i).toBytes(), topic, Opt.some(seqno))
+      let msg = Message.init(conn.peerId, ("HELLO" & $i).toBytes(), topic, seqno)
       gossipSub.mcache.put(gossipSub.msgIdProvider(msg).expect(MsgIdSuccess), msg)
 
     let gossipPeers = gossipSub.makeGossipControlMessages()
@@ -1104,8 +1102,7 @@ suite "GossipSub Behavior":
     for i in 0 .. 5:
       let conn = conns[i]
       inc seqno
-      let msg =
-        Message.init(conn.peerId, ("HELLO" & $i).toBytes(), topic, Opt.some(seqno))
+      let msg = Message.init(conn.peerId, ("HELLO" & $i).toBytes(), topic, seqno)
       gossipSub.mcache.put(gossipSub.msgIdProvider(msg).expect(MsgIdSuccess), msg)
 
     let gossipPeers = gossipSub.makeGossipControlMessages()
@@ -1129,8 +1126,7 @@ suite "GossipSub Behavior":
     for i in 0 .. 5:
       let conn = conns[i]
       inc seqno
-      let msg =
-        Message.init(conn.peerId, ("HELLO" & $i).toBytes(), topic, Opt.some(seqno))
+      let msg = Message.init(conn.peerId, ("HELLO" & $i).toBytes(), topic, seqno)
       gossipSub.mcache.put(gossipSub.msgIdProvider(msg).expect(MsgIdSuccess), msg)
 
     let gossipPeers = gossipSub.makeGossipControlMessages()
@@ -1148,7 +1144,7 @@ suite "GossipSub Behavior":
     gossipSub.grafted(peers[0], topic)
     gossipSub.mesh[topic].incl(peers[0])
 
-    let msg = Message.init(peers[1].peerId, "HELLO".toBytes(), topic, Opt.some(1'u64))
+    let msg = Message.init(peers[1].peerId, "HELLO".toBytes(), topic, 1'u64)
     gossipSub.mcache.put(gossipSub.msgIdProvider(msg).expect(MsgIdSuccess), msg)
 
     gossipSub.handlePrune(peers[0], @[ControlPrune(topicID: topic, backoff: 60'u64)])
@@ -1221,8 +1217,7 @@ suite "GossipSub Behavior":
 
     check gossipSub.mesh[topic].len == 15
     gossipSub.rebalanceMesh(topic)
-    check gossipSub.mesh[topic].len ==
-      gossipSub.parameters.d + gossipSub.parameters.dScore
+    check gossipSub.mesh[topic].len == gossipSub.parameters.d
 
   asyncTest "rebalanceMesh - fail due to backoff":
     let (gossipSub, conns, peers) =
@@ -1307,6 +1302,65 @@ suite "GossipSub Behavior":
         inc outbound
     # ensure we give priority and keep at least dOut outbound peers
     check outbound >= gossipSub.parameters.dOut
+
+  asyncTest "rebalanceMesh - Degree Hi - prune to d when few candidates remain":
+    let (gossipSub, conns, _) =
+      setupGossipSubWithPeers(13, topic, populateGossipsub = true, populateMesh = true)
+    defer:
+      await teardownGossipSub(gossipSub, conns)
+
+    gossipSub.parameters.dLow = 6
+    gossipSub.parameters.d = 8
+    gossipSub.parameters.dHigh = 12
+    gossipSub.parameters.dScore = 6
+    gossipSub.parameters.dOut = 3
+
+    gossipSub.rebalanceMesh(topic)
+    check gossipSub.mesh[topic].len == gossipSub.parameters.d
+
+  asyncTest "rebalanceMesh - Degree Hi - outbound peers kept by score count towards dOut":
+    const totalPeers = 13
+    let (gossipSub, conns, peers) = setupGossipSubWithPeers(
+      totalPeers, topic, populateGossipsub = true, populateMesh = true
+    )
+    defer:
+      await teardownGossipSub(gossipSub, conns)
+
+    # Three outbound peers are protected by score; three remain candidates.
+    for i in 0 ..< totalPeers:
+      peers[i].score = float64(i)
+      conns[i].transportDir =
+        if i in [0, 1, 2, 9, 10, 11]: Direction.Out else: Direction.In
+
+    gossipSub.rebalanceMesh(topic)
+    check:
+      gossipSub.mesh[topic].len == gossipSub.parameters.d
+      peers[^gossipSub.parameters.dScore .. ^1].allIt(it in gossipSub.mesh[topic])
+      gossipSub.mesh.outboundPeers(topic) >= gossipSub.parameters.dOut
+
+  asyncTest "rebalanceMesh - Degree Hi - same heartbeat grafts count towards mesh and outbound quota":
+    let (gossipSub, conns, peers) =
+      setupGossipSubWithPeers(15, topic, populateGossipsub = true, populateMesh = true)
+    defer:
+      await teardownGossipSub(gossipSub, conns)
+
+    gossipSub.parameters.dScore = 3
+    for i in 0 ..< peers.len:
+      peers[i].score = float64(i)
+      if i >= 12:
+        conns[i].transportDir = Direction.Out
+        gossipSub.mesh.removePeer(topic, peers[i])
+
+    # Filling the outbound quota pushes the mesh above dHigh in this call.
+    check gossipSub.mesh[topic].len == gossipSub.parameters.dHigh
+    gossipSub.rebalanceMesh(topic)
+    check:
+      gossipSub.mesh[topic].len == gossipSub.parameters.d
+      peers[9 .. 14].allIt(it in gossipSub.mesh[topic])
+      gossipSub.mesh.outboundPeers(topic) == gossipSub.parameters.dOut
+    for peer in peers:
+      check (peer.peerId in gossipSub.backingOff[topic]) ==
+        (peer notin gossipSub.mesh[topic])
 
   asyncTest "rebalanceMesh - Degree Hi - dScore controls number of peers to retain by score when pruning":
     # Given GossipSub node starting with 13 peers in mesh

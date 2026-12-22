@@ -17,6 +17,25 @@ logScope:
 
 const MinTicketWait* = 1.seconds
 
+const
+  AdvRegisterReplyNotFoundCause* = "register reply not found"
+    ## Error cause of `sendRegister`.
+  AdvRegisterStatusNotFoundCause* = "register reply status not found"
+    ## Error cause of `sendRegister`.
+  AdvOversizedCause = "oversized advertisement"
+  AdvUndecodableCause = "cannot decode advertisement"
+  AdvInvalidCause = "invalid advertisement"
+  AdvServiceMissingCause = "advertisement does not advertise service"
+  AdvOwnRecordCause = "cannot build own signed peer record"
+  AdvClientModeCause* = "cannot advertise in client mode"
+    ## Error cause of `addProvidedService`.
+  AdvServiceDataTooLargeCause* = "service data exceeds the byte limit"
+    ## Error cause of `addProvidedService`.
+  AdvAlreadyAdvertisedCause* = "service is already advertised"
+    ## Error cause of `addProvidedService`.
+  AdvBuildRecordCause* = "cannot build the extended peer record to advertise"
+    ## Error cause of `addProvidedService`.
+
 func ticketWait*(config: ServiceDiscoveryConfig, tWaitFor: Duration): Duration =
   # a retry later than the registration window misses the ticket
   let floor =
@@ -45,10 +64,6 @@ proc cancelRunningTasks*(a: Advertiser) {.async: (raises: []).} =
   await noCancel runningFuts.cancelAndWait()
 
   cd_advertiser_pending_actions.set(0)
-
-proc clear*(a: Advertiser) {.async: (raises: []).} =
-  await a.cancelRunningTasks()
-  a.providedAdverts = initTable[ServiceId, ProvidedAdvert]()
 
 proc cleanupFinishedTasks(a: Advertiser) =
   var toRemove: HashSet[AdvertiseTask]
@@ -228,21 +243,18 @@ proc maintainRegistrations*(
 proc republishProvidedAdverts*(
     disco: ServiceDiscovery
 ) {.async: (raises: [CancelledError]).} =
-  ## Registrars keep serving the bytes cached at `addProvidedService`.
-  let fresh = disco.getAdvertBytes(Opt.none(seq[byte])).valueOr:
-    return
-
+  ## Rebuilds this node's own adverts, then registers every stored advert.
   var refreshed = false
-  for advert in disco.advertiser.providedAdverts.mvalues:
-    if advert.callerSupplied:
-      continue
-    advert.bytes = fresh
-    refreshed = true
+  disco.getAdvertBytes(Opt.none(seq[byte])).ifValue(fresh):
+    for advert in disco.advertiser.providedAdverts.mvalues:
+      if advert.callerSupplied:
+        continue
+      advert.bytes = fresh
+      refreshed = true
 
-  if not refreshed:
-    return
+  if refreshed:
+    await disco.stopRegistrations()
 
-  await disco.stopRegistrations()
   disco.startLocalRegistration()
   await disco.maintainRegistrations()
 
@@ -285,9 +297,9 @@ proc sendRegister*(
     return err(error)
 
   let registerMsg = reply.register.valueOr:
-    return err("register reply not found")
+    return err(AdvRegisterReplyNotFoundCause)
   let status = registerMsg.status.valueOr:
-    return err("register reply status not found")
+    return err(AdvRegisterStatusNotFoundCause)
 
   cd_register_responses.inc(labelValues = [$status])
 
@@ -377,19 +389,19 @@ proc validateAdvert(advert: seq[byte], service: ServiceInfo): LPResult[PeerId] =
 
   # measured before the decode, which skips (and so hides) unknown fields
   if advert.len > MaxXPRSize:
-    return err(fmt"{advert.len} > {MaxXPRSize} bytes", "oversized advertisement")
+    return err(fmt"{advert.len} > {MaxXPRSize} bytes", AdvOversizedCause)
 
   let ad = Advertisement.decode(advert).valueOr:
-    return err(error, "cannot decode advertisement")
+    return err(error, AdvUndecodableCause)
 
   if not ad.isValid():
     return err(
       fmt"record limit {MaxXPRSize} bytes, service data limit {MaxServiceDataSize} bytes",
-      "invalid advertisement",
+      AdvInvalidCause,
     )
 
   if not ad.advertisesService(service.id.hashServiceId()):
-    return err(service.id, "advertisement does not advertise service")
+    return err(service.id, AdvServiceMissingCause)
 
   ok(ad.data.peerId)
 
@@ -424,7 +436,7 @@ proc dropOwnService(disco: ServiceDiscovery, serviceId: string): Opt[ServiceInfo
 
 proc ownXpr(disco: ServiceDiscovery): LPResult[SignedXpr] =
   let record = disco.record().valueOr:
-    return err(error, "cannot build own signed peer record")
+    return err(error, AdvOwnRecordCause)
   ok(SignedXpr(peerId: disco.switch.peerInfo.peerId, bytes: record.encode()))
 
 proc xprsToPublish*(disco: ServiceDiscovery): seq[SignedXpr] =
@@ -514,12 +526,12 @@ proc addProvidedService*(
   ## A caller-supplied `advert` is published as is and never enters this node's
   ## own record. A second call for the same service replaces its advert.
   if not disco.isServer:
-    return err("cannot advertise in client mode")
+    return err(AdvClientModeCause)
 
   if not service.isValid():
     return err(
       fmt"{service.data.get(@[]).len} > {MaxServiceDataSize} bytes",
-      "service data exceeds the byte limit",
+      AdvServiceDataTooLargeCause,
     )
 
   let signer =
@@ -536,7 +548,7 @@ proc addProvidedService*(
         serviceId, disco.rtable, disco.config.replication,
         disco.discoConfig.bucketsCount, Provided,
       ):
-    return err(service.id, "service is already advertised")
+    return err(service.id, AdvAlreadyAdvertisedCause)
 
   let previous =
     if replacing or advert.isSome():
@@ -552,7 +564,7 @@ proc addProvidedService*(
       disco.services.incl(p)
     if not replacing:
       disco.rtManager.removeService(serviceId, Provided)
-    return err("cannot build the extended peer record to advertise")
+    return err(AdvBuildRecordCause)
 
   let superseded = disco.cancelServiceTasks(serviceId)
 

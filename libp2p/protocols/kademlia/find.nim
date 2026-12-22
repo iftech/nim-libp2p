@@ -12,6 +12,8 @@ import
 logScope:
   topics = "libp2p kademlia"
 
+const KadPeerNotFoundCause = "peer not found"
+
 type RespondedStatus* = enum
   Failed
   Success
@@ -372,10 +374,13 @@ proc scheduleAdmissionProbe(
   let probe = kad.admitPeer(rtable, peerId, addrs, onAdmit)
   probe.addCallback(
     proc(udata: pointer) {.gcsafe, raises: [].} =
-      try:
-        kad.admissionSem.release()
-      except AsyncSemaphoreError:
-        raiseAssert "admissionSem released without acquire"
+      when compiles(kad.admissionSem.release2()):
+        kad.admissionSem.release2()
+      else:
+        try:
+          kad.admissionSem.release()
+        except AsyncSemaphoreError:
+          raiseAssert "admissionSem released without acquire"
   )
   kad.trackProbe(probeKey, probe)
   true
@@ -758,7 +763,7 @@ proc findPeer*(
 
   let foundNodes = await kad.findNode(target.toKey())
   if not foundNodes.contains(target):
-    return err("peer not found")
+    return err(KadPeerNotFoundCause)
 
   return ok(PeerInfo(peerId: target, addrs: kad.switch.peerStore[AddressBook][target]))
 

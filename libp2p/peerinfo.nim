@@ -53,8 +53,9 @@ proc copy*(p: PeerInfo): LPResult[PeerInfo] =
     signedPeerRecord: p.signedPeerRecord,
     publicKey: ?p.publicKey.copy(),
   )
-  snapshot.signedPeerRecord.envelope.publicKey =
-    ?p.signedPeerRecord.envelope.publicKey.copy()
+  if p.signedPeerRecord.envelope.signature.data.len > 0:
+    snapshot.signedPeerRecord.envelope.publicKey =
+      ?p.signedPeerRecord.envelope.publicKey.copy()
   ok(snapshot)
 
 proc uniqueProtocols*(protocols: openArray[ProtoCodec]): seq[ProtoCodec] =
@@ -151,8 +152,6 @@ proc newSignedPeerInfo*(
     )
   )
 
-# This proc will be removed in the next PR. It is technically deprecated,
-# but it is not marked as such because deprecation warnings are treated as errors.
 proc tryNew*(
     p: typedesc[PeerInfo],
     key: PrivateKey,
@@ -160,11 +159,37 @@ proc tryNew*(
     protocols: openArray[ProtoCodec] = [],
     protoVersion = "",
     agentVersion = "",
-): LPResult[PeerInfo] =
+): LPResult[PeerInfo] {.deprecated: "use newSignedPeerInfo".} =
   p.newSignedPeerInfo(key, addrs, protocols, protoVersion, agentVersion)
 
-# This proc will be removed in the next PR. It is technically deprecated,
-# but it is not marked as such because deprecation warnings are treated as errors.
+proc new*(
+    p: typedesc[PeerInfo],
+    peerId: PeerId,
+    publicKey: PublicKey,
+    addrs: openArray[MultiAddress] = [],
+    protocols: openArray[ProtoCodec] = [],
+    protoVersion = "",
+    agentVersion = "",
+): PeerInfo {.raises: [].} =
+  PeerInfo(
+    peerId: peerId,
+    publicKey: publicKey,
+    addrs: @addrs,
+    protocols: uniqueProtocols(protocols),
+    protoVersion: protoVersion,
+    agentVersion: agentVersion,
+  )
+
+proc newUnsignedPeerInfo*(
+    p: typedesc[PeerInfo], key: PrivateKey, addrs: openArray[MultiAddress] = []
+): LPResult[PeerInfo] =
+  ## Construct a peer snapshot without signing a peer record.
+  let publicKey = key.getPublicKey().valueOr:
+    return err(error, ErrPeerInfoInvalidPrivateKey)
+  let peerId = PeerId.init(publicKey).valueOr:
+    return err(error, ErrPeerInfoPeerIdDerivationFailed)
+  ok(p.new(peerId, publicKey, addrs))
+
 proc new*(
     p: typedesc[PeerInfo],
     key: PrivateKey,
@@ -172,5 +197,7 @@ proc new*(
     protocols: openArray[ProtoCodec] = [],
     protoVersion = "",
     agentVersion = "",
-): PeerInfo {.raises: [LPError].} =
-  p.tryNew(key, addrs, protocols, protoVersion, agentVersion).valueOrRaise(LPError)
+): PeerInfo {.raises: [LPError], deprecated: "use newSignedPeerInfo".} =
+  p.newSignedPeerInfo(key, addrs, protocols, protoVersion, agentVersion).valueOrRaise(
+    LPError
+  )

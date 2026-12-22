@@ -187,8 +187,8 @@ suite "KadDHT Find":
     # Setup: kads[0] <-> kads[1], kads[0] <-> kads[2]
     await connectHub(kads[0], kads[1 ..^ 1])
 
-    let res1 = await kads[1].findPeer(kads[2].switch.peerInfo.peerId)
-    check res1.get().peerId == kads[2].switch.peerInfo.peerId
+    let res1 = await kads[1].findPeer(kads[2].switch.peerId)
+    check res1.get().peerId == kads[2].switch.peerId
 
     # try to find peer that does not exist
     let res2 = await kads[1].findPeer(PeerId.random())
@@ -198,8 +198,8 @@ suite "KadDHT Find":
     let kads = setupKadSwitches(2)
     startAndDeferStop(kads)
 
-    let target = kads[1].switch.peerInfo.peerId
-    await kads[0].switch.connect(target, kads[1].switch.peerInfo.addrs)
+    let target = kads[1].switch.peerId
+    await kads[0].switch.connect(target, kads[1].switch.peerAddrs)
     check kads[0].rtable.peerCount() == 0
 
     let res = await kads[0].findPeer(target)
@@ -259,7 +259,7 @@ suite "KadDHT Find":
     # Send FIND_NODE with empty key directly
     let emptyKey: Key = @[]
     let response =
-      (await kads[1].dispatchFindNode(kads[0].switch.peerInfo.peerId, emptyKey)).value()
+      (await kads[1].dispatchFindNode(kads[0].switch.peerId, emptyKey)).value()
 
     # Empty key is accepted and a valid response is returned
     check:
@@ -277,7 +277,7 @@ suite "KadDHT Find":
     # kads[1] asks kads[0] for peers closest to kads[1]'s own PeerID
     let ownKey = kads[1].rtable.selfId
     let response =
-      (await kads[1].dispatchFindNode(kads[0].switch.peerInfo.peerId, ownKey)).value()
+      (await kads[1].dispatchFindNode(kads[0].switch.peerId, ownKey)).value()
 
     let closerPeersIds = response.closerPeers.mapIt(it.id.get())
     check:
@@ -293,9 +293,7 @@ suite "KadDHT Find":
     await connectHub(kads[0], kads[1 ..^ 1])
 
     let response = (
-      await kads[1].dispatchFindNode(
-        kads[0].switch.peerInfo.peerId, kads[2].rtable.selfId
-      )
+      await kads[1].dispatchFindNode(kads[0].switch.peerId, kads[2].rtable.selfId)
     ).value()
 
     check:
@@ -309,9 +307,8 @@ suite "KadDHT Find":
     await connectHub(kads[0], kads[1 ..^ 1])
 
     let unknownTarget = PeerId.random().toKey()
-    let response = (
-      await kads[1].dispatchFindNode(kads[0].switch.peerInfo.peerId, unknownTarget)
-    ).value()
+    let response =
+      (await kads[1].dispatchFindNode(kads[0].switch.peerId, unknownTarget)).value()
 
     let closerPeersIds = response.closerPeers.mapIt(it.id.get())
     check:
@@ -328,9 +325,8 @@ suite "KadDHT Find":
     let client = PeerId.random()
     kads[0].switch.peerStore[AddressBook][client] = @[ma("/ip4/127.0.0.1/tcp/9999")]
 
-    let response = (
-      await kads[1].dispatchFindNode(kads[0].switch.peerInfo.peerId, client.toKey())
-    ).value()
+    let response =
+      (await kads[1].dispatchFindNode(kads[0].switch.peerId, client.toKey())).value()
 
     check:
       not kads[0].hasKey(client.toKey())
@@ -345,9 +341,7 @@ suite "KadDHT Find":
     # kads[0] knows kads[1] and kads[2], and both fit in a reply, so pre-filter
     # kads[1] would get itself back even though the target is unrelated to it.
     let response = (
-      await kads[1].dispatchFindNode(
-        kads[0].switch.peerInfo.peerId, PeerId.random().toKey()
-      )
+      await kads[1].dispatchFindNode(kads[0].switch.peerId, PeerId.random().toKey())
     ).value()
 
     let closerPeersIds = response.closerPeers.mapIt(it.id.get())
@@ -388,7 +382,7 @@ suite "KadDHT Find":
     # Lookup still succeeds via kads[2] despite kads[1] failure
     let peerIds = await kads[0].findNode(kads[3].rtable.selfId)
 
-    check kads[3].switch.peerInfo.peerId in peerIds
+    check kads[3].switch.peerId in peerIds
     checkUntilTimeout:
       kads[0].hasKey(kads[3].rtable.selfId)
 
@@ -416,7 +410,7 @@ suite "KadDHT Find":
 
     # Lookup terminates gracefully after retry exhaustion
     check:
-      responsiveKad.switch.peerInfo.peerId in peerIds
+      responsiveKad.switch.peerId in peerIds
       mockKad.handleFindNodeCalls == retries + 1 # (initial call + retries)
 
   asyncTest "Find node retries a peer that responded with an error, not just silent peers":
@@ -434,7 +428,7 @@ suite "KadDHT Find":
     let peerIds = await kad.findNode(mockKad.rtable.selfId)
 
     check:
-      responsiveKad.switch.peerInfo.peerId in peerIds
+      responsiveKad.switch.peerId in peerIds
       mockKad.handleFindNodeCalls == retries + 1 # (initial call + retries)
 
   asyncTest "closerPeers does not advertise an observed inbound address":
@@ -443,19 +437,17 @@ suite "KadDHT Find":
     startAndDeferStop(kads)
 
     let
-      bId = b.switch.peerInfo.peerId
+      bId = b.switch.peerId
       bKey = bId.toKey()
-      bListenAddrs = b.switch.peerInfo.addrs
+      bListenAddrs = b.switch.peerAddrs
 
     # B's inbound connection to A uses an ephemeral source port.
     await b.switch.connect(a.switch)
-    discard (await b.dispatchFindNode(a.switch.peerInfo.peerId, bKey)).expect(
-      "FIND_NODE reply"
-    )
+    discard (await b.dispatchFindNode(a.switch.peerId, bKey)).expect("FIND_NODE reply")
 
     check a.switch.peerStore[AddressBook][bId].allIt(it in bListenAddrs)
 
     await c.switch.connect(a.switch)
-    let reply = (await c.dispatchFindNode(a.switch.peerInfo.peerId, bKey)).value()
+    let reply = (await c.dispatchFindNode(a.switch.peerId, bKey)).value()
     let bCloser = reply.closerPeers.filterIt(it.id == bId.getBytes())
     check bCloser.mapIt(it.addrs).concat().allIt(it in bListenAddrs)

@@ -66,14 +66,14 @@ proc startAdvertising(
     .get()
 
   advertiser.advertiseToRegistrar(
-    serviceId, registrar.switch.peerInfo.peerId, Opt.none(Ticket), adBytes
+    serviceId, registrar.switch.peerId, Opt.none(Ticket), adBytes
   )
 
 suite "Service Discovery Component - Register":
   teardown:
     checkTrackers()
 
-  asyncTest "first REGISTER with no ticket returns Confirm":
+  asyncTest "first REGISTER with no ticket returns Wait and a ticket at defaults":
     let registrarNode = setupServiceDiscoveryNode()
     let advertiserNode = setupServiceDiscoveryNode()
     startAndDeferStop(@[registrarNode, advertiserNode])
@@ -83,11 +83,13 @@ suite "Service Discovery Component - Register":
     let serviceId = serviceName.hashServiceId()
     let adBytes = makeAdvertisement(serviceName).encode().get()
 
-    let regResp = await advertiserNode.sendRegister(
-      registrarNode.switch.peerInfo.peerId, serviceId, adBytes
-    )
+    let regResp =
+      await advertiserNode.sendRegister(registrarNode.switch.peerId, serviceId, adBytes)
     check regResp.isOk()
-    check regResp.get().status == kad_protobuf.RegistrationStatus.Confirmed
+    check regResp.get().status == kad_protobuf.RegistrationStatus.Wait
+    check regResp.get().ticket.isSome()
+    check regResp.get().ticket.get().tWaitFor == Opt.some(Second)
+    check registrarNode.countAdsInCache(serviceId) == 0
 
   asyncTest "REGISTER with out-of-window ticket ignores ticket and returns Rejected":
     let registrarNode = setupServiceDiscoveryNode()
@@ -114,7 +116,7 @@ suite "Service Discovery Component - Register":
     check ticket.sign(registrarKey).isOk()
 
     let regResp = await advertiserNode.sendRegister(
-      registrarNode.switch.peerInfo.peerId, serviceId, adBytes, Opt.some(ticket)
+      registrarNode.switch.peerId, serviceId, adBytes, Opt.some(ticket)
     )
     check regResp.isOk()
     check regResp.get().status == kad_protobuf.RegistrationStatus.Rejected
@@ -122,7 +124,9 @@ suite "Service Discovery Component - Register":
   asyncTest "back-to-back REGISTERs return identical waits":
     # Anti-grinding: tMod + tWaitFor (eligibility moment) must never move earlier across retries.
     # Seed another advertiser's ad so occupancy forces Wait for a first-time registration.
-    let registrarNode = setupServiceDiscoveryNode()
+    let registrarNode = setupServiceDiscoveryNode(
+      discoConfig = ServiceDiscoveryConfig.new(safetyParam = 0.0)
+    )
     let advertiserNode = setupServiceDiscoveryNode()
     let seederNode = setupServiceDiscoveryNode()
     startAndDeferStop(@[registrarNode, advertiserNode, seederNode])
@@ -139,7 +143,7 @@ suite "Service Discovery Component - Register":
       .get()
     let adBytes =
       makeAdvertisement(serviceName, advertiserKey, seqNo = 1).encode().get()
-    let registrarPeerId = registrarNode.switch.peerInfo.peerId
+    let registrarPeerId = registrarNode.switch.peerId
 
     let seedResponse: RegistrationResponse =
       (await seederNode.sendRegister(registrarPeerId, serviceId, seedAdBytes)).get()
@@ -159,8 +163,13 @@ suite "Service Discovery Component - Register":
       third.tMod.get() >= second.tMod.get()
 
   asyncTest "REGISTER replaces ad for the same advertiser":
-    # Zero wait without a sub-second expiry, which whole-second timestamps would prune between REGISTERs.
-    let conf = ServiceDiscoveryConfig.new(advertExpiry = 1.secs, ipSimCoefficient = 0.0)
+    # A sub-second expiry would prune the ad between REGISTERs, so the cap gives the zero wait.
+    let conf = ServiceDiscoveryConfig.new(
+      advertExpiry = 1.secs,
+      advertCacheCap = ZeroWaitCacheCap,
+      safetyParam = 0.0,
+      ipSimCoefficient = 0.0,
+    )
     let registrarNode = setupServiceDiscoveryNode(discoConfig = conf)
     let advertiserNode = setupServiceDiscoveryNode(discoConfig = conf)
 
@@ -169,7 +178,7 @@ suite "Service Discovery Component - Register":
 
     let serviceName = "service"
     let serviceId = serviceName.hashServiceId()
-    let registrarPeerId = registrarNode.switch.peerInfo.peerId
+    let registrarPeerId = registrarNode.switch.peerId
     let advertiserKey = advertiserNode.switch.localPeerInfo.privateKey
     let addrA = makeMultiAddress("10.0.0.1")
     let addrB = makeMultiAddress("10.0.0.2")
@@ -227,8 +236,9 @@ suite "Service Discovery Component - Register":
     check registrarNode.getAdsInCache(serviceId)[0].data.seqNo == 2
 
   asyncTest "REGISTER with invalid-signature ticket is rejected":
-    let conf =
-      ServiceDiscoveryConfig.new(advertCacheCap = 10, registrationWindow = 5.secs)
+    let conf = ServiceDiscoveryConfig.new(
+      advertCacheCap = 10, registrationWindow = 5.secs, safetyParam = 0.0
+    )
     let registrarNode = setupServiceDiscoveryNode(discoConfig = conf)
     let maloryNode = setupServiceDiscoveryNode(discoConfig = conf)
     let legitimateNode = setupServiceDiscoveryNode(discoConfig = conf)
@@ -238,7 +248,7 @@ suite "Service Discovery Component - Register":
 
     let serviceName = "service"
     let serviceId = serviceName.hashServiceId()
-    let registrarPeerId = registrarNode.switch.peerInfo.peerId
+    let registrarPeerId = registrarNode.switch.peerId
 
     let maloryAdBytes = makeAdvertisement(
         serviceName, maloryNode.switch.localPeerInfo.privateKey
@@ -304,7 +314,7 @@ suite "Service Discovery Component - Register":
     let adBytes = makeAdvertisement(serviceName, disco.switch.localPeerInfo.privateKey)
       .encode()
       .get()
-    let selfPeer = disco.switch.peerInfo.peerId
+    let selfPeer = disco.switch.peerId
 
     let fut = disco.advertiseToRegistrar(serviceId, selfPeer, Opt.none(Ticket), adBytes)
 
@@ -314,9 +324,31 @@ suite "Service Discovery Component - Register":
     #   ~2s: retry with ticket → Confirmed (ticket cleared)
     #   ~4s: sleep advertExpiry done; re-register with no ticket
     # Task must still be running after the refresh.
-    check not (await fut.withTimeout(minTaskTime)) #nolint
+    check await fut.isBlockedAfter(minTaskTime, cancel = true)
 
-    await fut.cancelAndWait()
+  asyncTest "a self-registration refresh is confirmed while the self-ad is cached":
+    let disco = setupServiceDiscoveryNode(
+      discoConfig = ServiceDiscoveryConfig.new(safetyParam = 0.0)
+    )
+    startAndDeferStop(@[disco])
+
+    let serviceName = "self-refresh-service"
+    let serviceId = serviceName.hashServiceId()
+    let adBytes = makeAdvertisement(serviceName, disco.switch.localPeerInfo.privateKey)
+      .encode()
+      .get()
+    let selfPeer = disco.switch.peerInfo.peerId
+
+    let firstResponse: RegistrationResponse =
+      (await disco.sendRegister(selfPeer, serviceId, adBytes)).get()
+    # localRegistrationLoop resends this REGISTER after waiting for advertExpiry.
+    let refreshResponse: RegistrationResponse =
+      (await disco.sendRegister(selfPeer, serviceId, adBytes)).get()
+
+    check:
+      firstResponse.status == kad_protobuf.RegistrationStatus.Confirmed
+      refreshResponse.status == kad_protobuf.RegistrationStatus.Confirmed
+      disco.countAdsInCache(serviceId) == 1
 
   asyncTest "a Wait ticket without tWaitFor ends the task":
     let registrarNode = setupServiceDiscoveryNode()

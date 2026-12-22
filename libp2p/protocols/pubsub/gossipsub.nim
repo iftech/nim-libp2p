@@ -37,6 +37,77 @@ when defined(libp2p_testing):
 logScope:
   topics = "libp2p gossipsub"
 
+const
+  GossipSubDisconnectPeerAboveRateLimitCause =
+    "gossipsub: disconnectPeerAboveRateLimit parameter error, Requires overheadRateLimit"
+  GossipSubOverheadRateLimitBytesCause =
+    "gossipsub: overheadRateLimit.bytes parameter error, Must be > 0"
+  GossipSubOverheadRateLimitIntervalCause =
+    "gossipsub: overheadRateLimit.interval parameter error, Must be > 0"
+  GossipSubDOutCause =
+    "gossipsub: dOut parameter error, Number of outbound connections to keep in the mesh. Must be less than D_lo and at most D/2"
+  GossipSubGossipThresholdCause =
+    "gossipsub: gossipThreshold parameter error, Must be < 0"
+  GossipSubUnsubscribeBackoffCause =
+    "gossipsub: unsubscribeBackoff parameter error, Must be > 0 seconds"
+  GossipSubHistoryLengthCause = "gossipsub: historyLength parameter error, Must be > 0"
+  GossipSubHistoryGossipCause = "gossipsub: historyGossip parameter error, Must be >= 0"
+  GossipSubSeenMaxSizeCause = "gossipsub: seenMaxSize parameter error, Must be > 0"
+  GossipSubPublishThresholdCause =
+    "gossipsub: publishThreshold parameter error, Must be < gossipThreshold"
+  GossipSubGraylistThresholdCause =
+    "gossipsub: graylistThreshold parameter error, Must be < publishThreshold"
+  GossipSubAcceptPXThresholdCause =
+    "gossipsub: acceptPXThreshold parameter error, Must be >= 0"
+  GossipSubOpportunisticGraftThresholdCause =
+    "gossipsub: opportunisticGraftThreshold parameter error, Must be >= 0"
+  GossipSubDecayToZeroCause =
+    "gossipsub: decayToZero parameter error, Should be close to 0.0"
+  GossipSubAppSpecificWeightCause =
+    "gossipsub: appSpecificWeight parameter error, Must be positive"
+  GossipSubIpColocationFactorWeightCause =
+    "gossipsub: ipColocationFactorWeight parameter error, Must be negative or 0"
+  GossipSubIpColocationFactorThresholdCause =
+    "gossipsub: ipColocationFactorThreshold parameter error, Must be at least 1"
+  GossipSubSlowPeerPenaltyWeightCause =
+    "gossipsub: slowPeerPenaltyWeight parameter error, Must be negative or 0"
+  GossipSubSlowPeerPenaltyThresholdCause =
+    "gossipsub: slowPeerPenaltyThreshold parameter error, Must be positive or 0"
+  GossipSubSlowPeerPenaltyDecayCause =
+    "gossipsub: slowPeerPenaltyDecay parameter error, Must be between 0 and 1 (exclusive)"
+  GossipSubBehaviourPenaltyWeightCause =
+    "gossipsub: behaviourPenaltyWeight parameter error, Must be negative"
+  GossipSubBehaviourPenaltyDecayCause =
+    "gossipsub: behaviourPenaltyDecay parameter error, Must be between 0 and 1"
+  GossipSubMaxHighPriorityQueueLenCause =
+    "gossipsub: maxHighPriorityQueueLen parameter error, Must be > 0"
+  GossipSubMaxMediumPriorityQueueLenCause =
+    "gossipsub: maxMediumPriorityQueueLen parameter error, Must be > 0"
+  GossipSubMaxLowPriorityQueueLenCause =
+    "gossipsub: maxLowPriorityQueueLen parameter error, Must be > 0"
+  GossipSubMaxIWantsPerMessageCause =
+    "gossipsub: maxIWantsPerMessage parameter error, Must be > 0"
+  GossipSubMaxConcurrentValidationsCause =
+    "gossipsub: maxConcurrentValidations parameter error, Must be > 0"
+  GossipSubMaxOutboundQueueBytesCause =
+    "gossipsub: maxOutboundQueueBytes parameter error, Must be > 0"
+  GossipSubTimeInMeshWeightCause =
+    "gossipsub: timeInMeshWeight parameter error, Must be a small positive value"
+  GossipSubTimeInMeshCapCause =
+    "gossipsub: timeInMeshCap parameter error, Should be a positive value"
+  GossipSubFirstMessageDeliveriesWeightCause =
+    "gossipsub: firstMessageDeliveriesWeight parameter error, Should be a positive value"
+  GossipSubMeshMessageDeliveriesWeightCause =
+    "gossipsub: meshMessageDeliveriesWeight parameter error, Should be a negative value"
+  GossipSubMeshMessageDeliveriesThresholdCause =
+    "gossipsub: meshMessageDeliveriesThreshold parameter error, Should be a positive value"
+  GossipSubMeshMessageDeliveriesCapCause =
+    "gossipsub: meshMessageDeliveriesCap parameter error, Should be >= meshMessageDeliveriesThreshold"
+  GossipSubMeshFailurePenaltyWeightCause =
+    "gossipsub: meshFailurePenaltyWeight parameter error, Should be a negative value"
+  GossipSubInvalidMessageDeliveriesWeightCause =
+    "gossipsub: invalidMessageDeliveriesWeight parameter error, Should be a negative value"
+
 declareCounter(libp2p_gossipsub_failed_publish, "number of failed publish")
 declareCounter(
   libp2p_gossipsub_invalid_topic_subscription,
@@ -203,14 +274,12 @@ proc init*(
 func validateOverheadRateLimit(parameters: GossipSubParams): Result[void, cstring] =
   let limit = parameters.overheadRateLimit.valueOr:
     if parameters.disconnectPeerAboveRateLimit:
-      return err(
-        "gossipsub: disconnectPeerAboveRateLimit parameter error, Requires overheadRateLimit"
-      )
+      return err(GossipSubDisconnectPeerAboveRateLimitCause)
     return ok()
   if limit.bytes <= 0:
-    return err("gossipsub: overheadRateLimit.bytes parameter error, Must be > 0")
+    return err(GossipSubOverheadRateLimitBytesCause)
   if limit.interval <= ZeroDuration:
-    return err("gossipsub: overheadRateLimit.interval parameter error, Must be > 0")
+    return err(GossipSubOverheadRateLimitIntervalCause)
   ok()
 
 proc validateParameters*(parameters: GossipSubParams): Result[void, cstring] =
@@ -218,91 +287,75 @@ proc validateParameters*(parameters: GossipSubParams): Result[void, cstring] =
     ?config.validate()
 
   if (parameters.dOut >= parameters.dLow) or (parameters.dOut > (parameters.d div 2)):
-    err(
-      "gossipsub: dOut parameter error, Number of outbound connections to keep in the mesh. Must be less than D_lo and at most D/2"
-    )
+    err(GossipSubDOutCause)
   elif parameters.gossipThreshold >= 0:
-    err("gossipsub: gossipThreshold parameter error, Must be < 0")
+    err(GossipSubGossipThresholdCause)
   elif parameters.unsubscribeBackoff.seconds <= 0:
-    err("gossipsub: unsubscribeBackoff parameter error, Must be > 0 seconds")
+    err(GossipSubUnsubscribeBackoffCause)
   elif parameters.historyLength <= 0:
-    err("gossipsub: historyLength parameter error, Must be > 0")
+    err(GossipSubHistoryLengthCause)
   elif parameters.historyGossip < 0:
-    err("gossipsub: historyGossip parameter error, Must be >= 0")
+    err(GossipSubHistoryGossipCause)
   elif parameters.seenMaxSize <= 0:
-    err("gossipsub: seenMaxSize parameter error, Must be > 0")
+    err(GossipSubSeenMaxSizeCause)
   elif parameters.publishThreshold >= parameters.gossipThreshold:
-    err("gossipsub: publishThreshold parameter error, Must be < gossipThreshold")
+    err(GossipSubPublishThresholdCause)
   elif parameters.graylistThreshold >= parameters.publishThreshold:
-    err("gossipsub: graylistThreshold parameter error, Must be < publishThreshold")
+    err(GossipSubGraylistThresholdCause)
   elif parameters.acceptPXThreshold < 0:
-    err("gossipsub: acceptPXThreshold parameter error, Must be >= 0")
+    err(GossipSubAcceptPXThresholdCause)
   elif parameters.opportunisticGraftThreshold < 0:
-    err("gossipsub: opportunisticGraftThreshold parameter error, Must be >= 0")
+    err(GossipSubOpportunisticGraftThresholdCause)
   elif parameters.decayToZero > 0.5 or parameters.decayToZero <= 0.0:
-    err("gossipsub: decayToZero parameter error, Should be close to 0.0")
+    err(GossipSubDecayToZeroCause)
   elif parameters.appSpecificWeight < 0:
-    err("gossipsub: appSpecificWeight parameter error, Must be positive")
+    err(GossipSubAppSpecificWeightCause)
   elif parameters.ipColocationFactorWeight > 0:
-    err("gossipsub: ipColocationFactorWeight parameter error, Must be negative or 0")
+    err(GossipSubIpColocationFactorWeightCause)
   elif parameters.ipColocationFactorThreshold < 1.0:
-    err("gossipsub: ipColocationFactorThreshold parameter error, Must be at least 1")
+    err(GossipSubIpColocationFactorThresholdCause)
   elif parameters.slowPeerPenaltyWeight > 0:
-    err("gossipsub: slowPeerPenaltyWeight parameter error, Must be negative or 0")
+    err(GossipSubSlowPeerPenaltyWeightCause)
   elif parameters.slowPeerPenaltyThreshold < 0:
-    err("gossipsub: slowPeerPenaltyThreshold parameter error, Must be positive or 0")
+    err(GossipSubSlowPeerPenaltyThresholdCause)
   elif parameters.slowPeerPenaltyDecay <= 0 or parameters.slowPeerPenaltyDecay >= 1:
-    err(
-      "gossipsub: slowPeerPenaltyDecay parameter error, Must be between 0 and 1 (exclusive)"
-    )
+    err(GossipSubSlowPeerPenaltyDecayCause)
   elif parameters.behaviourPenaltyWeight >= 0:
-    err("gossipsub: behaviourPenaltyWeight parameter error, Must be negative")
+    err(GossipSubBehaviourPenaltyWeightCause)
   elif parameters.behaviourPenaltyDecay < 0 or parameters.behaviourPenaltyDecay >= 1:
-    err("gossipsub: behaviourPenaltyDecay parameter error, Must be between 0 and 1")
+    err(GossipSubBehaviourPenaltyDecayCause)
   elif parameters.maxHighPriorityQueueLen <= 0:
-    err("gossipsub: maxHighPriorityQueueLen parameter error, Must be > 0")
+    err(GossipSubMaxHighPriorityQueueLenCause)
   elif parameters.maxMediumPriorityQueueLen <= 0:
-    err("gossipsub: maxMediumPriorityQueueLen parameter error, Must be > 0")
+    err(GossipSubMaxMediumPriorityQueueLenCause)
   elif parameters.maxLowPriorityQueueLen <= 0:
-    err("gossipsub: maxLowPriorityQueueLen parameter error, Must be > 0")
+    err(GossipSubMaxLowPriorityQueueLenCause)
   elif parameters.maxIWantsPerMessage <= 0:
-    err("gossipsub: maxIWantsPerMessage parameter error, Must be > 0")
+    err(GossipSubMaxIWantsPerMessageCause)
   elif parameters.maxConcurrentValidations <= 0:
-    err("gossipsub: maxConcurrentValidations parameter error, Must be > 0")
+    err(GossipSubMaxConcurrentValidationsCause)
   elif parameters.maxOutboundQueueBytes <= 0:
-    err("gossipsub: maxOutboundQueueBytes parameter error, Must be > 0")
+    err(GossipSubMaxOutboundQueueBytesCause)
   else:
     validateOverheadRateLimit(parameters)
 
 proc validateParameters*(parameters: TopicParams): Result[void, cstring] =
   if parameters.timeInMeshWeight <= 0.0 or parameters.timeInMeshWeight > 1.0:
-    err("gossipsub: timeInMeshWeight parameter error, Must be a small positive value")
+    err(GossipSubTimeInMeshWeightCause)
   elif parameters.timeInMeshCap <= 0.0:
-    err("gossipsub: timeInMeshCap parameter error, Should be a positive value")
+    err(GossipSubTimeInMeshCapCause)
   elif parameters.firstMessageDeliveriesWeight <= 0.0:
-    err(
-      "gossipsub: firstMessageDeliveriesWeight parameter error, Should be a positive value"
-    )
+    err(GossipSubFirstMessageDeliveriesWeightCause)
   elif parameters.meshMessageDeliveriesWeight >= 0.0:
-    err(
-      "gossipsub: meshMessageDeliveriesWeight parameter error, Should be a negative value"
-    )
+    err(GossipSubMeshMessageDeliveriesWeightCause)
   elif parameters.meshMessageDeliveriesThreshold <= 0.0:
-    err(
-      "gossipsub: meshMessageDeliveriesThreshold parameter error, Should be a positive value"
-    )
+    err(GossipSubMeshMessageDeliveriesThresholdCause)
   elif parameters.meshMessageDeliveriesCap < parameters.meshMessageDeliveriesThreshold:
-    err(
-      "gossipsub: meshMessageDeliveriesCap parameter error, Should be >= meshMessageDeliveriesThreshold"
-    )
+    err(GossipSubMeshMessageDeliveriesCapCause)
   elif parameters.meshFailurePenaltyWeight >= 0.0:
-    err(
-      "gossipsub: meshFailurePenaltyWeight parameter error, Should be a negative value"
-    )
+    err(GossipSubMeshFailurePenaltyWeightCause)
   elif parameters.invalidMessageDeliveriesWeight >= 0.0:
-    err(
-      "gossipsub: invalidMessageDeliveriesWeight parameter error, Should be a negative value"
-    )
+    err(GossipSubInvalidMessageDeliveriesWeightCause)
   else:
     ok()
 
@@ -402,12 +455,9 @@ method unsubscribePeer*(g: GossipSub, peer: PeerId) =
     trace "no peer to unsubscribe", peer
     return
 
-  # remove from peer IPs collection too
-  pubSubPeer.address.ifValue(address):
-    g.peersInIP.withValue(address, s):
-      s[].excl(pubSubPeer.peerId)
-      if s[].len == 0:
-        g.peersInIP.del(address)
+  pubSubPeer.colocationAddress.ifValue(address):
+    g.releasePeerIP(pubSubPeer.peerId, address)
+    pubSubPeer.colocationAddress = Opt.none(MultiAddress)
 
   for t in toSeq(g.mesh.keys):
     trace "pruning unsubscribing peer", pubSubPeer, score = pubSubPeer.score
@@ -585,10 +635,13 @@ proc acquireValidationSlot(
 proc releaseValidationSlot(g: GossipSub, peer: PubSubPeer, saltedId: SaltedId) =
   g.validationSeen.del(saltedId)
   libp2p_gossipsub_pending_validations.dec()
-  try:
-    peer.validationSlots.release()
-  except AsyncSemaphoreError:
-    raiseAssert "validation slot released without acquire"
+  when compiles(peer.validationSlots.release2()):
+    peer.validationSlots.release2()
+  else:
+    try:
+      peer.validationSlots.release()
+    except AsyncSemaphoreError:
+      raiseAssert "validation slot released without acquire"
 
 proc validateAndRelay(
     g: GossipSub, msg: Message, msgId: MessageId, saltedId: SaltedId, peer: PubSubPeer
@@ -1076,18 +1129,15 @@ method publish*(
     warn "Empty topic, skipping publish"
     return 0
 
-  let msg =
-    if g.anonymize:
-      Message.init(Opt.none(PeerInfo), data, topic, Opt.none(uint64))
-    else:
-      inc g.msgSeqno
-      var message =
-        Message.init(g.localPeerInfo.peerId, data, topic, Opt.some(g.msgSeqno))
-      if g.sign:
-        message.signMessage(g.localPeerInfo.privateKey).isOkOr:
-          error "Failed to sign pubsub message", error = error
-          return 0
-      message
+  if not g.anonymize:
+    inc g.msgSeqno
+
+  var msg =
+    Message.init(g.localPeerInfo.peerId, data, topic, g.msgSeqno).anonymize(g.anonymize)
+  if g.sign and not g.anonymize:
+    msg.signMessage(g.localPeerInfo.privateKey).isOkOr:
+      error "Failed to sign pubsub message", error = error
+      return 0
 
   # Application-published messages are never split - reject oversized messages
   # up front so the caller can handle the error before any dedup/cache side

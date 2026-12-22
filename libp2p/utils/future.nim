@@ -41,7 +41,7 @@ proc anyCompleted*[T](
 
   while true:
     try:
-      var raceFut = await one(requests)
+      var raceFut = await race(requests)
       if raceFut.completed:
         return raceFut
       requests.del(requests.find(raceFut))

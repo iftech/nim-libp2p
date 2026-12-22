@@ -18,9 +18,8 @@ when supported(PKScheme.MLDSA):
     proc mldsaMessage(): Message =
       let
         key = PrivateKey.random(PKScheme.MLDSA, rng()).expect("a key")
-        peer = PeerInfo.new(key)
-      var message =
-        Message.init(Opt.some(peer), "hello".toBytes(), topic, Opt.some(1'u64))
+        peer = PeerInfo.newUnsignedPeerInfo(key).get()
+      var message = Message.init(peer.peerId, "hello".toBytes(), topic, 1'u64)
       message.signMessage(key).expect("sign message")
       message
 

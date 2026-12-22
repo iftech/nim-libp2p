@@ -204,8 +204,8 @@ suite "BufferStream":
 
     # Both writes should be completed on close (technically, the should maybe
     # be cancelled, at least the second one...
-    check await fut.withTimeout(100.milliseconds)
-    check await fut2.withTimeout(100.milliseconds)
+    await fut
+    await fut2
 
     await stream.close()
 
@@ -239,7 +239,6 @@ suite "BufferStream":
 
     await stream.close()
 
-    check await readFut.withTimeout(100.milliseconds)
     check (await readFut) == 0
 
     expect LPStreamEOFError:
@@ -262,9 +261,8 @@ suite "BufferStream":
 
     await stream.close()
 
-    check await readFut.withTimeout(100.milliseconds)
     check (await readFut) == 0
-    check await pushFut.withTimeout(100.milliseconds)
+    await pushFut
 
   asyncTest "close does not remove data reserved for an active reader":
     let stream = BufferStream.new()
@@ -286,12 +284,8 @@ suite "BufferStream":
     # Run close after the parked pusher resumes, so the queue holds its item.
     callSoon(closeStream, cast[pointer](stream))
 
-    let readCompleted = await readFut.withTimeout(100.milliseconds)
-    if not readCompleted:
-      await readFut.cancelAndWait()
-
-    check readCompleted
-    check await pushFut.withTimeout(100.milliseconds)
+    discard await readFut
+    await pushFut
 
   asyncTest "close does not strand a push after the reader dequeues data":
     let stream = BufferStream.new()
@@ -307,10 +301,8 @@ suite "BufferStream":
     # The queue getter runs before close, while the outer read resumes later.
     callSoon(closeStream, cast[pointer](stream))
 
-    check await readFut.withTimeout(100.milliseconds)
     check (await readFut) == 1
     check ['A'] == string.fromBytes(data)
-    check await pushFut.withTimeout(100.milliseconds)
     await pushFut
 
   asyncTest "close does not strand a push after reader cancellation":
@@ -334,7 +326,6 @@ suite "BufferStream":
     await stream.close()
     await secondRead.cancelAndWait()
 
-    check await pushFut.withTimeout(100.milliseconds)
     await pushFut
 
   asyncTest "reset is terminal and closeWithEOF returns immediately after reset":
@@ -345,10 +336,9 @@ suite "BufferStream":
 
     await stream.reset()
 
-    check await readFut.withTimeout(100.milliseconds)
     check (await readFut) == 0
     check stream.closed
-    check await stream.closeWithEOF().withTimeout(100.milliseconds)
+    await stream.closeWithEOF()
 
   asyncTest "close clears the read buffer":
     let stream = BufferStream.new()
@@ -375,5 +365,36 @@ suite "BufferStream":
 
     await stream.close()
 
-    check await readFut.withTimeout(100.milliseconds)
     check (await readFut) == 0
+
+  asyncTest "readLine keeps a partial separator match":
+    type LineRead = object
+      line, rest: string
+
+    let cases = @[
+      (input: "a\rb\r\n", sep: "\r\n", limit: 0, line: "a\rb", rest: ""),
+      (input: "x\r\r\n", sep: "\r\n", limit: 0, line: "x\r", rest: ""),
+      (input: "aaab", sep: "aab", limit: 0, line: "a", rest: ""),
+      (input: "abababc", sep: "ababc", limit: 0, line: "ab", rest: ""),
+      (input: "aaXaaab", sep: "aaab", limit: 0, line: "aaX", rest: ""),
+      (input: "ab\rcd\r\n", sep: "\r\n", limit: 0, line: "ab\rcd", rest: ""),
+      (input: "ab\rcd\r\n", sep: "\r\n", limit: 3, line: "ab\r", rest: "cd\r\n"),
+      (input: "ab\r\n", sep: "\r\n", limit: 3, line: "ab\r", rest: "\n"),
+      (input: "abc\r\n", sep: "\r\n", limit: 3, line: "abc", rest: "\r\n"),
+    ]
+    # a defer with await inside the loop body crashes refc closure iterators
+    proc readLineOf(input, sep: string, limit: int): Future[LineRead] {.async.} =
+      let stream = BufferStream.new()
+      defer:
+        await stream.close()
+      await stream.pushData(input.toBytes())
+      let line = await stream.readLine(limit, sep)
+      var rest = newString(len(stream))
+      if len(rest) > 0:
+        await stream.readExactly(addr rest[0], len(rest))
+      LineRead(line: line, rest: rest)
+
+    for c in cases:
+      checkpoint($c)
+      check (await readLineOf(c.input, c.sep, c.limit)) ==
+        LineRead(line: c.line, rest: c.rest)

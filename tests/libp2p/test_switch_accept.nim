@@ -164,8 +164,8 @@ suite "Switch accept-loop failure handling":
       server.acceptFuts[0].finished
 
     # but the TCP transport still accepts connections
-    let tcpAddrs = server.peerInfo.addrs.filterIt(TCP.match(it))
-    await client.connect(server.peerInfo.peerId, tcpAddrs)
+    let tcpAddrs = server.peerAddrs.filterIt(TCP.match(it))
+    await client.connect(server.peerId, tcpAddrs)
     check client.isConnected(server)
 
   asyncTest "accepts and registered upgrades drain before slow protocol teardown":
@@ -195,7 +195,7 @@ suite "Switch accept-loop failure handling":
       server.pendingUpgrades == 1
       server.pendingUpgradesBySource.len == 0
     await connecting
-    let conn = server.connManager.selectMuxer(client.peerInfo.peerId).connection
+    let conn = server.connManager.selectMuxer(client.peerId).connection
     check not conn.closed
 
     let stopped = server.stop()
@@ -227,7 +227,7 @@ suite "Pending inbound upgrades":
       for socket in sockets:
         await socket.closeWait()
     for _ in 0 ..< MaxPendingUpgradesPerSource + 4:
-      sockets.add(await wire.connect(server.peerInfo.addrs[0]))
+      sockets.add(await wire.connect(server.peerAddrs[0]))
     check len(await sockets[^1].read()) == 0
     checkUntilTimeout:
       server.pendingUpgrades == MaxPendingUpgradesPerSource
@@ -280,7 +280,7 @@ suite "Pending inbound upgrades":
       for conn in connections:
         await conn.close()
     for _ in sources:
-      connections.add(await peer.transports[0].dial("", server.peerInfo.addrs[0]))
+      connections.add(await peer.transports[0].dial("", server.peerAddrs[0]))
       checkUntilTimeout:
         SourceAddressTransport(server.transports[0]).accepted == connections.len
     checkUntilTimeout:
@@ -304,12 +304,12 @@ suite "Pending inbound upgrades":
       for conn in connections:
         await conn.close()
     for _ in 0 ..< 10:
-      connections.add(await peer.transports[0].dial("", server.peerInfo.addrs[0]))
+      connections.add(await peer.transports[0].dial("", server.peerAddrs[0]))
       await idleAsync()
     checkUntilTimeout:
       server.pendingUpgrades == 10
     check server.pendingUpgradesBySource.len == 0
-    let rejected = await peer.transports[0].dial("", server.peerInfo.addrs[0])
+    let rejected = await peer.transports[0].dial("", server.peerAddrs[0])
     connections.add(rejected)
     var buffer: byte
     check (await rejected.readOnce(addr buffer, 1)) == 0
@@ -326,8 +326,8 @@ suite "Pending inbound upgrades":
       .build()
     let peer = makeStandardSwitch(MemoryAutoAddress())
     startAndDeferStop(@[server, peer])
-    let memoryAddr = server.peerInfo.addrs.filterIt(Memory.match(it))[0]
-    let tcpAddr = server.peerInfo.addrs.filterIt(TCP.match(it))[0]
+    let memoryAddr = server.peerAddrs.filterIt(Memory.match(it))[0]
+    let tcpAddr = server.peerAddrs.filterIt(TCP.match(it))[0]
     let first = await peer.transports[0].dial("", memoryAddr)
     defer:
       await first.close()
@@ -344,7 +344,7 @@ suite "Pending inbound upgrades":
   asyncTest "idle upgrades expire before the full upgrade deadline":
     let server = makeStandardSwitch(TcpAutoAddress)
     startAndDeferStop(@[server])
-    let socket = await wire.connect(server.peerInfo.addrs[0])
+    let socket = await wire.connect(server.peerAddrs[0])
     defer:
       await socket.closeWait()
     checkUntilTimeout:
@@ -358,7 +358,7 @@ suite "Pending inbound upgrades":
   asyncTest "stop cancels pending upgrades and restart restores their budget":
     let server = makeStandardSwitch(TcpAutoAddress)
     startAndDeferStop(@[server])
-    let socket = await wire.connect(server.peerInfo.addrs[0])
+    let socket = await wire.connect(server.peerAddrs[0])
     defer:
       await socket.closeWait()
     checkUntilTimeout:

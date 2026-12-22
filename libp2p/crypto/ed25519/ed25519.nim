@@ -2351,23 +2351,21 @@ proc validPublicKey(data: openArray[byte]): bool =
   verify32(encoded, identity) == 0
 
 proc init*(key: var EdPublicKey, data: openArray[byte]): bool =
-  ## Initialize ED25519 `public key` ``key`` from raw binary
-  ## representation ``data``.
+  ## Initialize ED25519 `public key` ``key`` from exactly ``EdPublicKeySize`` bytes.
   ##
   ## Procedure returns ``true`` on success.
   let length = EdPublicKeySize
-  if len(data) >= length and validPublicKey(data):
+  if len(data) == length and validPublicKey(data):
     copyMem(addr key.data[0], addr data[0], length)
     return true
   false
 
 proc init*(sig: var EdSignature, data: openArray[byte]): bool =
-  ## Initialize ED25519 `signature` ``sig`` from raw binary
-  ## representation ``data``.
+  ## Initialize ED25519 `signature` ``sig`` from exactly ``EdSignatureSize`` bytes.
   ##
   ## Procedure returns ``true`` on success.
   let length = EdSignatureSize
-  if len(data) >= length:
+  if len(data) == length:
     copyMem(addr sig.data[0], addr data[0], length)
     return true
   false

@@ -20,6 +20,19 @@ const
   LetsEncryptStagingDirectoryURL* =
     parseUri("https://acme-staging-v02.api.letsencrypt.org/directory")
 
+  AcmeUrlOriginCause = "ACME URL is not on the directory origin"
+  AcmeApiRequestFailedCause = "API request failed"
+  AcmeConnectFailedCause = "Failed to connect to ACME server"
+  AcmeReadResponseFailedCause = "Failed to read response from ACME server"
+  AcmeEmptyAuthorizationsCause = "Authorizations field is empty"
+  AcmeDecodeChallengesCause = "Failed to decode challenges"
+  AcmeNoChallengesCause = "No challenges received"
+  AcmeNoDns01ChallengeCause = "Could not find supported DNS challenge type (dns-01)"
+  AcmeNoAuthorizationsCause = "No authorizations to request"
+  AcmeInvalidOrderStatusCause = "Invalid new order status"
+  AcmeChallengeCompletionCause = "Failed challenge completion"
+  AcmeCertFinalizationCause = "Failed certificate finalization"
+
 type Authorization* = string
 type Domain* = string
 type Kid* = string
@@ -183,10 +196,7 @@ func origin(uri: Uri): string =
 func checkOrigin*(self: ACMEApi, uri: Uri): Result[void, LPResultError] =
   ## The directory is the only URL the caller chooses; the rest come from the server.
   if uri.origin != self.directoryURL.origin:
-    return err(
-      fmt"{uri}, origin {self.directoryURL.origin}",
-      "ACME URL is not on the directory origin",
-    )
+    return err(fmt"{uri}, origin {self.directoryURL.origin}", AcmeUrlOriginCause)
   ok()
 
 func checkAPIError(resp: HTTPResponse): Result[void, LPResultError] =
@@ -197,7 +207,7 @@ func checkAPIError(resp: HTTPResponse): Result[void, LPResultError] =
   let detail = resp.body{"detail"}.getStr()
   if respType == ACMEAccountDoesNotExist:
     return err(detail, ACMEAccountDoesNotExist)
-  err(fmt"type: {respType}, detail: {detail}", "API request failed")
+  err(fmt"type: {respType}, detail: {detail}", AcmeApiRequestFailedCause)
 
 proc toHTTPResponse(
     raw: HttpClientResponseRef
@@ -215,7 +225,7 @@ proc trySend(
   try:
     ok(await request.send())
   except HttpError as e:
-    err(e, "Failed to connect to ACME server")
+    err(e, AcmeConnectFailedCause)
 
 proc tryGetBodyBytes(
     response: HttpClientResponseRef
@@ -223,7 +233,7 @@ proc tryGetBodyBytes(
   try:
     ok(await response.getBodyBytes())
   except HttpError as e:
-    err(e, "Failed to read response from ACME server")
+    err(e, AcmeReadResponseFailedCause)
 
 method post*(
   self: ACMEApi, uri: Uri, payload: string
@@ -358,7 +368,7 @@ func parseRegister(resp: HTTPResponse): Result[ACMERegisterResponse, LPResultErr
 func parseNewOrder(resp: HTTPResponse): Result[ACMEChallengeResponse, LPResultError] =
   let body = ?resp.body.tryTo(ACMEChallengeResponseBody)
   if body.authorizations.len == 0:
-    return err("Authorizations field is empty")
+    return err(AcmeEmptyAuthorizationsCause)
 
   let order = ?resp.headers.header("location")
   ok(
@@ -384,15 +394,15 @@ func parseAuthorizations(
   if challenges.len > 0:
     return ok(ACMEAuthorizationsResponse(challenges: challenges))
   if decodeErrors.len > 0:
-    return err(decodeErrors.join("; "), "Failed to decode challenges")
-  err("No challenges received")
+    return err(decodeErrors.join("; "), AcmeDecodeChallengesCause)
+  err(AcmeNoChallengesCause)
 
 func dns01Challenge(
     order: ACMEChallengeResponse, auth: ACMEAuthorizationsResponse
 ): Result[ACMEChallengeDns01Response, LPResultError] =
   let challenges = auth.challenges.filterIt(it.`type` == ACMEChallengeType.DNS01)
   if challenges.len == 0:
-    return err("Could not find supported DNS challenge type (dns-01)")
+    return err(AcmeNoDns01ChallengeCause)
 
   ok(
     ACMEChallengeDns01Response(
@@ -473,7 +483,7 @@ proc requestAuthorizations*(
     async: (raises: [CancelledError])
 .} =
   if authorizations.len == 0:
-    return err("No authorizations to request")
+    return err(AcmeNoAuthorizationsCause)
 
   let acmeResponse = ?(await self.postAsGet(parseUri(authorizations[0]), key, kid))
   acmeResponse.parseAuthorizations()
@@ -485,7 +495,7 @@ proc requestChallenge*(
 .} =
   let orderResp = ?(await self.requestNewOrder(domains, key, kid))
   if orderResp.status notin [ACMEOrderStatus.PENDING, ACMEOrderStatus.READY]:
-    return err($orderResp.status, "Invalid new order status")
+    return err($orderResp.status, AcmeInvalidOrderStatusCause)
 
   let authResp = ?(await self.requestAuthorizations(orderResp.authorizations, key, kid))
   dns01Challenge(orderResp, authResp)
@@ -522,7 +532,7 @@ proc checkChallengeCompleted*(
     of ACMEChallengeStatus.VALID:
       return ok(true)
     else:
-      return err($checkResponse.chalStatus, "Failed challenge completion")
+      return err($checkResponse.chalStatus, AcmeChallengeCompletionCause)
   ok(false)
 
 proc completeChallenge*(
@@ -567,7 +577,7 @@ proc checkCertFinalized*(
     of ACMEOrderStatus.PROCESSING:
       await sleepAsync(checkResponse.retryAfter) # try again after some delay
     else:
-      return err($checkResponse.orderStatus, "Failed certificate finalization")
+      return err($checkResponse.orderStatus, AcmeCertFinalizationCause)
   ok(false)
 
 proc certificateFinalized*(

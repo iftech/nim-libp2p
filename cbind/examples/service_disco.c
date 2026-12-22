@@ -54,7 +54,7 @@ static void copyServiceData(const ExtendedPeerRecordEntry *r, char *dst,
                             size_t cap, bool *found) {
   for (size_t i = 0; i < r->services.len; i++) {
     const ServiceInfoEntry *s = &r->services.data[i];
-    if (!s->id.data || strcmp(s->id.data, ServiceId) != 0)
+    if (!s->id || strcmp(s->id, ServiceId) != 0)
       continue;
     *found = true;
     if (s->data.data)
@@ -71,8 +71,8 @@ static void on_records(int ec, const ExtendedRecordsResponse *reply,
     w->n = reply->records.len < MAX_RECORDS ? reply->records.len : MAX_RECORDS;
     for (size_t i = 0; i < w->n; i++) {
       const ExtendedPeerRecordEntry *r = &reply->records.data[i];
-      if (r->peerId.data)
-        snprintf(w->peerIds[i], sizeof(w->peerIds[i]), "%s", r->peerId.data);
+      if (r->peerId)
+        snprintf(w->peerIds[i], sizeof(w->peerIds[i]), "%s", r->peerId);
       if (r->signedRecord.data && r->signedRecord.len <= MAX_XPR_SIZE) {
         memcpy(w->signedRecord[i], r->signedRecord.data, r->signedRecord.len);
         w->signedLen[i] = r->signedRecord.len;
@@ -88,7 +88,7 @@ static void on_records(int ec, const ExtendedRecordsResponse *reply,
 
 static LibP2PCtx *discoNode(const char *listenAddr, const char *label,
                             const PeerInfoWaiter *boot) {
-  NimFfiStr addrSlot = nimffi_str(listenAddr);
+  const char *addrSlot = listenAddr;
   Libp2pConfig cfg;
   memset(&cfg, 0, sizeof(cfg));
   cfg.serviceDiscovery.mount = true;
@@ -98,12 +98,12 @@ static LibP2PCtx *discoNode(const char *listenAddr, const char *label,
   cfg.muxer = MUXER_TYPE_MPLEX;
   cfg.transports = TRANSPORT_TCP;
 
-  NimFfiStr bootAddrs[MAX_ADDRS];
+  const char *bootAddrs[MAX_ADDRS];
   BootstrapNode bootNode;
   if (boot) {
     for (size_t i = 0; i < boot->naddrs; i++)
-      bootAddrs[i] = nimffi_str(boot->addrs[i]);
-    bootNode.peerId = nimffi_str(boot->peerId);
+      bootAddrs[i] = boot->addrs[i];
+    bootNode.peerId = boot->peerId;
     bootNode.multiaddrs.data = bootAddrs;
     bootNode.multiaddrs.len = boot->naddrs;
     cfg.bootstrapNodes.data = &bootNode;
@@ -116,7 +116,7 @@ static LibP2PCtx *discoNode(const char *listenAddr, const char *label,
 #define LOOKUP_ATTEMPTS 30
 static bool lookupProvider(LibP2PCtx *seeker, const char *providerId,
                            const XprWaiter *advertised) {
-  LookupRequest req = {nimffi_str(ServiceId), {NULL, 0}};
+  LookupRequest req = {ServiceId, {NULL, 0}, 0};
   for (int attempt = 0; attempt < LOOKUP_ATTEMPTS; attempt++) {
     RecordsWaiter rw;
     memset(&rw, 0, sizeof(rw));
@@ -171,7 +171,7 @@ int main(void) {
       !await_connect(seeker, &providerInfo))
     goto cleanup_seeker;
 
-  ServiceInfoEntry svc = {nimffi_str(ServiceId),
+  ServiceInfoEntry svc = {ServiceId,
                           {(uint8_t *)ServiceData, strlen(ServiceData)}};
   CreateXprRequest xprReq = {{NULL, 0}, {&svc, 1}, 0};
   XprWaiter xw;
@@ -184,7 +184,7 @@ int main(void) {
   }
 
   StartAdvertisingRequest adReq = {
-      nimffi_str(ServiceId),
+      ServiceId,
       {(uint8_t *)ServiceData, strlen(ServiceData)},
       {xw.xpr, xw.len}};
   if (!AWAIT_BOOL(bw,

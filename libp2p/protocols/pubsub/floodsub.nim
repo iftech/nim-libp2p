@@ -28,6 +28,12 @@ logScope:
 const
   FloodSubCodec* = ProtoCodec("/floodsub/1.0.0") ## Protocol id of FloodSub.
   FloodSubSeenMaxSize* = 1_000_000 # ~112 bytes per entry, so a ~120 MB ceiling
+  FloodSubDisconnectPeerAboveRateLimitCause =
+    "floodsub: disconnectPeerAboveRateLimit parameter error, Requires overheadRateLimit"
+  FloodSubOverheadRateLimitBytesCause =
+    "floodsub: overheadRateLimit.bytes parameter error, Must be > 0"
+  FloodSubOverheadRateLimitIntervalCause =
+    "floodsub: overheadRateLimit.interval parameter error, Must be > 0"
 
 type FloodSub* = ref object of PubSub
   floodsub*: PeerTable # topic to remote peer map
@@ -221,18 +227,15 @@ method publish*(
     debug "Empty topic, skipping publish", topic
     return 0
 
-  let msg =
-    if f.anonymize:
-      Message.init(Opt.none(PeerInfo), data, topic, Opt.none(uint64))
-    else:
-      inc f.msgSeqno
-      var message =
-        Message.init(f.localPeerInfo.peerId, data, topic, Opt.some(f.msgSeqno))
-      if f.sign:
-        message.signMessage(f.localPeerInfo.privateKey).isOkOr:
-          error "Failed to sign pubsub message", error = error
-          return 0
-      message
+  if not f.anonymize:
+    inc f.msgSeqno
+
+  var msg =
+    Message.init(f.localPeerInfo.peerId, data, topic, f.msgSeqno).anonymize(f.anonymize)
+  if f.sign and not f.anonymize:
+    msg.signMessage(f.localPeerInfo.privateKey).isOkOr:
+      error "Failed to sign pubsub message", error = error
+      return 0
 
   # Application-published messages are never split - reject oversized messages
   # up front so the caller can handle the error before any dedup side effects
@@ -284,14 +287,12 @@ method publish*(
 func validateOverheadRateLimit(f: FloodSub): Result[void, cstring] =
   let limit = f.overheadRateLimit.valueOr:
     if f.disconnectPeerAboveRateLimit:
-      return err(
-        "floodsub: disconnectPeerAboveRateLimit parameter error, Requires overheadRateLimit"
-      )
+      return err(FloodSubDisconnectPeerAboveRateLimitCause)
     return ok()
   if limit.bytes <= 0:
-    return err("floodsub: overheadRateLimit.bytes parameter error, Must be > 0")
+    return err(FloodSubOverheadRateLimitBytesCause)
   if limit.interval <= ZeroDuration:
-    return err("floodsub: overheadRateLimit.interval parameter error, Must be > 0")
+    return err(FloodSubOverheadRateLimitIntervalCause)
   ok()
 
 method getOrCreatePeer*(

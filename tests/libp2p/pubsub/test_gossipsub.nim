@@ -3,12 +3,14 @@
 
 {.used.}
 
+import std/[sets, tables]
 import chronos, chronos/rateLimit, stew/byteutils, utils, sequtils, strutils
 import ../../../libp2p/[muxers/muxer, connmanager, switch]
 import ../../../libp2p/stream/[bufferstream, connection]
 import ../../../libp2p/utils/future
 import ../../../libp2p/utils/protobuf_metrics
 import ../../tools/metrics_utils
+import ../../tools/stall_stream
 import
   ../../../libp2p/protocols/pubsub/[
     floodsub,
@@ -20,6 +22,7 @@ import
     pubsubpeer,
     rpc/message,
     rpc/protobuf,
+    rpc_send,
     timedcache,
   ]
 import ../../tools/[unittest, bufferstream, crypto, switch_builder, multiaddress]
@@ -307,21 +310,51 @@ suite "GossipSub":
       await teardownGossipSub(gossipSub, conns)
 
     # And peer has an address and is in peersInIP
-    let testAddress = TcpAutoAddress
+    let
+      testAddress = TcpAutoAddress
+      testIP = testAddress.getIp().get()
     peer.address = Opt.some(testAddress)
-    gossipSub.peersInIP[testAddress] = initHashSet[PeerId]()
-    gossipSub.peersInIP[testAddress].incl(peerId)
+    gossipSub.updateScores()
 
     # And verify peer is initially in peersInIP
     check:
-      peerId in gossipSub.peersInIP[testAddress]
+      peerId in gossipSub.peersInIP[testIP]
 
     # When unsubscribePeer is called
     gossipSub.unsubscribePeer(peerId)
 
     # Then peer is removed from peersInIP
     check:
-      testAddress notin gossipSub.peersInIP
+      testIP notin gossipSub.peersInIP
+
+  asyncTest "unsubscribePeer - removes peer from peersInIP after its address changed":
+    let
+      (gossipSub, conns, peers) = setupGossipSubWithPeers(1, topic)
+      peer = peers[0]
+      oldAddress = ma("/ip4/203.0.113.7/tcp/9000")
+      newAddress = ma("/ip6/2001:db8::7/tcp/40000")
+    defer:
+      await teardownGossipSub(gossipSub, conns)
+
+    peer.address = Opt.some(oldAddress)
+    gossipSub.updateScores()
+
+    peer.address = Opt.some(newAddress)
+    gossipSub.updateScores()
+    check:
+      gossipSub.peersInIP.len == 1
+      oldAddress.getIp().get() notin gossipSub.peersInIP
+      peer.peerId in gossipSub.peersInIP[newAddress.getIp().get()]
+
+    peer.address = Opt.none(MultiAddress)
+    gossipSub.updateScores()
+    check gossipSub.peersInIP.len == 0
+
+    peer.address = Opt.some(oldAddress)
+    gossipSub.updateScores()
+    peer.address = Opt.some(newAddress)
+    gossipSub.unsubscribePeer(peer.peerId)
+    check gossipSub.peersInIP.len == 0
 
   asyncTest "handleSubscribe via rpcHandler - subscribe and unsubscribe with direct peer":
     # Given a GossipSub instance with one peer
@@ -397,7 +430,7 @@ suite "GossipSub":
     var streams: seq[TestBufferStream]
     for peer in peers:
       for i in 0 ..< MaxInboundStreamsPerPeer + 1:
-        let stream = TestBufferStream.new(noop)
+        let stream = TestBufferStream.new()
         stream.peerId = peer.peerId
         streams.add(stream)
         readers.add(gossipSub.handleConn(stream, GossipSubCodec_12))
@@ -427,7 +460,7 @@ suite "GossipSub":
       handled = data == @[byte 0]
 
     let
-      stream = TestBufferStream.new(noop)
+      stream = TestBufferStream.new()
       peer = PubSubPeer.new(
         PeerId.random(), nil, nil, GossipSubCodec_12, 1024 * 1024, handler = handler
       )
@@ -441,6 +474,66 @@ suite "GossipSub":
     await handleFut
 
     check handled
+
+  asyncTest "heartbeat IHAVE RPCs stay within 128 KiB of control":
+    let topics =
+      (0 ..< 64).toSeq.mapIt("/eth2/00000000/beacon_attestation_" & $it & "/ssz_snappy")
+    let (gossipSub, conns, peers) =
+      setupGossipSubWithPeers(1, topics, populateGossipsub = true)
+    gossipSub.fanout.clear()
+    let peer = peers[0]
+    let stream = peer.stallSendStream(stallCount = 0)
+    defer:
+      await peer.stopTasks()
+      await stream.close()
+      await teardownGossipSub(gossipSub, conns)
+
+    var expected: Table[string, HashSet[MessageId]]
+    for t, topic in topics:
+      # Backoff keeps this peer outside every mesh and eligible for gossip.
+      gossipSub.backingOff.mgetOrPut(topic)[peer.peerId] = Moment.now() + 1.hours
+      for i in 0 ..< 100:
+        let id = @[byte t, byte i] & newSeq[byte](18)
+        expected.mgetOrPut(topic).incl(id)
+        gossipSub.mcache.put(id, Message(topic: topic))
+
+    let heartbeat = gossipSub.heartbeat()
+    await heartbeat.cancelAndWait()
+    var received: Table[string, HashSet[MessageId]]
+    check stream.writes.len > 1
+    for body in stream.writes:
+      let rpc = RPCMsg.decode(body).tryGet()
+      check:
+        body.len <= 128 * 1024
+        rpc.subscriptions.len == 0
+        rpc.messages.len == 0
+      for ihave in rpc.control.get().ihave:
+        for id in ihave.messageIDs:
+          check id notin received.getOrDefault(ihave.topicID)
+          received.mgetOrPut(ihave.topicID).incl(id)
+    check received == expected
+
+  asyncTest "broadcastResponse splits oversized control":
+    let (gossipSub, conns, peers) = setupGossipSubWithPeers(1, topic)
+    let stream = peers[0].stallSendStream(stallCount = 0)
+    defer:
+      await peers[0].stopTasks()
+      await stream.close()
+      await teardownGossipSub(gossipSub, conns)
+    let ids = @[newSeq[byte](70000), @[1.byte] & newSeq[byte](70000)]
+    gossipSub.broadcastResponse(
+      peers,
+      RPCMsg.withControl(ControlMessage(iwant: @[ControlIWant(messageIDs: ids)])),
+      MessagePriority.High,
+    )
+    var received: seq[MessageId]
+    check stream.writes.len == 2
+    for body in stream.writes:
+      check body.len <= 128 * 1024
+      let rpc = RPCMsg.decode(body).tryGet()
+      for entry in rpc.control.get().iwant:
+        received.add(entry.messageIDs)
+    check received == ids
 
   asyncTest "subscribe and unsubscribeAll":
     let (gossipSub, conns, _) =
@@ -475,8 +568,7 @@ suite "GossipSub":
       let conn = conns[i]
       let peer = peers[i]
       inc seqno
-      let msg =
-        Message.init(conn.peerId, ("bar" & $i).toBytes(), topic, Opt.some(seqno))
+      let msg = Message.init(conn.peerId, ("bar" & $i).toBytes(), topic, seqno)
       let msgId = gossipSub.salt(gossipSub.msgIdProvider(msg).get())
       await gossipSub.rpcHandler(peer, RPCMsg.withMessages(msg).encode(false))
       check msgId notin gossipSub.seen
@@ -493,7 +585,7 @@ suite "GossipSub":
     let
       sender = peers[0]
       announcer = peers[1]
-      msg = Message.init(conns[0].peerId, "bar".toBytes(), topic, Opt.some(1'u64))
+      msg = Message.init(conns[0].peerId, "bar".toBytes(), topic, 1'u64)
       msgId = gossipSub.msgIdProvider(msg).get()
       ihave = ControlIHave(topicID: topic, messageIDs: @[msgId])
 
@@ -519,7 +611,7 @@ suite "GossipSub":
       sender = peers[0]
       announcer = peers[1]
       otherAnnouncer = peers[2]
-      msg = Message.init(conns[0].peerId, "bar".toBytes(), topic, Opt.some(1'u64))
+      msg = Message.init(conns[0].peerId, "bar".toBytes(), topic, 1'u64)
       msgId = gossipSub.msgIdProvider(msg).get()
       ihave = ControlIHave(topicID: topic, messageIDs: @[msgId])
 
@@ -617,7 +709,7 @@ suite "GossipSub":
       tooManyTopics &= topic & $i
     let lotOfSubs = RPCMsg.withSubs(tooManyTopics, true)
 
-    let conn = TestBufferStream.new(noop)
+    let conn = TestBufferStream.new()
     let peerId = PeerId.random()
     conn.peerId = peerId
     let peer = gossipSub.getPubSubPeer(peerId)
@@ -634,7 +726,7 @@ suite "GossipSub":
     let gossipSub = TestGossipSub.init(makeStandardSwitch(), rng = rng())
     gossipSub.topicsHigh = 10
 
-    let conn = TestBufferStream.new(noop)
+    let conn = TestBufferStream.new()
     let peerId = PeerId.random()
     conn.peerId = peerId
     let peer = gossipSub.getPubSubPeer(peerId)
@@ -815,7 +907,7 @@ suite "GossipSub":
     peer.overheadRateLimitOpt = Opt.some(TokenBucket.new(bytes, interval))
 
     # And a message is created that will exceed the overhead rate limit
-    var msg = Message.init(peer.peerId, ("bar").toBytes(), topic, Opt.some(1'u64))
+    var msg = Message.init(peer.peerId, ("bar").toBytes(), topic, 1'u64)
 
     # When the GossipSub processes the message
     # Then it throws an exception due to peer disconnection
@@ -921,7 +1013,7 @@ suite "GossipSub":
     gossipSub.verifySignature = false
 
     # And a message is created
-    let msg = Message.init(peer.peerId, "bar".toBytes, topic, Opt.some(1'u64))
+    let msg = Message.init(peer.peerId, "bar".toBytes, topic, 1'u64)
     let data = RPCMsg.withMessages(msg).encode(false)
 
     # And the message ID is marked as already seen
@@ -949,7 +1041,7 @@ suite "GossipSub":
     gossipSub.verifySignature = false
 
     # And a message is created with invalid sequence number
-    var msg = Message.init(peer.peerId, ("bar").toBytes(), topic, Opt.some(1'u64))
+    var msg = Message.init(peer.peerId, ("bar").toBytes(), topic, 1'u64)
     msg.seqno = ("1").toBytes()
 
     # When the GossipSub processes the message
@@ -976,7 +1068,7 @@ suite "GossipSub":
     gossipSub.msgIdProvider = customMsgIdProvider
 
     # And a message is created
-    var msg = Message.init(peer.peerId, ("bar").toBytes(), topic, Opt.some(1'u64))
+    var msg = Message.init(peer.peerId, ("bar").toBytes(), topic, 1'u64)
 
     # When the GossipSub processes the message
     await gossipSub.rpcHandler(peer, RPCMsg.withMessages(msg).encode(false))
@@ -997,7 +1089,7 @@ suite "GossipSub":
     gossipSub.verifySignature = true
 
     # And a message without signature is created
-    var msg = Message.init(peer.peerId, ("bar").toBytes(), topic, Opt.some(1'u64))
+    var msg = Message.init(peer.peerId, ("bar").toBytes(), topic, 1'u64)
 
     # When the GossipSub processes the message
     await gossipSub.rpcHandler(peer, RPCMsg.withMessages(msg).encode(false))
@@ -1012,7 +1104,7 @@ suite "GossipSub":
       await teardownGossipSub(gossipSub, conns)
     gossipSub.verifySignature = false
     let peer = peers[0]
-    let msg = Message.init(peer.peerId, "bar".toBytes(), topic, Opt.some(1'u64))
+    let msg = Message.init(peer.peerId, "bar".toBytes(), topic, 1'u64)
     let msgId = gossipSub.msgIdProvider(msg).get()
     let data = RPCMsg.withMessages(msg).encode(false)
     peer.validationSlots = newAsyncSemaphore(1)
@@ -1022,7 +1114,10 @@ suite "GossipSub":
       gossipSub.hasSeen(gossipSub.salt(msgId))
       not receiving.finished()
     await receiving.cancelAndWait()
-    peer.validationSlots.release()
+    when compiles(peer.validationSlots.release2()):
+      peer.validationSlots.release2()
+    else:
+      peer.validationSlots.release()
     await gossipSub.rpcHandler(peer, data)
     checkUntilTimeout:
       gossipSub.mcache.get(msgId).isSome
@@ -1048,7 +1143,7 @@ suite "GossipSub":
     gossipSub.addValidator(topic, rejectingValidator)
 
     # And a message is created
-    var msg = Message.init(peer.peerId, ("bar").toBytes(), topic, Opt.some(1'u64))
+    var msg = Message.init(peer.peerId, ("bar").toBytes(), topic, 1'u64)
 
     # When the GossipSub processes the message
     await gossipSub.rpcHandler(peer, RPCMsg.withMessages(msg).encode(false))
@@ -1077,7 +1172,7 @@ suite "GossipSub":
     gossipSub.addValidator(topic, ignoringValidator)
 
     # And a message is created
-    let msg = Message.init(peer.peerId, ("bar").toBytes(), topic, Opt.some(1'u64))
+    let msg = Message.init(peer.peerId, ("bar").toBytes(), topic, 1'u64)
     let msgId = gossipSub.msgIdProvider(msg).tryGet()
 
     # When the message is processed via rpcHandler
@@ -1112,7 +1207,7 @@ suite "GossipSub":
     gossipSub.addValidator(topic, acceptingValidator)
 
     # And a message is created
-    let msg = Message.init(peer.peerId, ("bar").toBytes(), topic, Opt.some(1'u64))
+    let msg = Message.init(peer.peerId, ("bar").toBytes(), topic, 1'u64)
     let msgId = gossipSub.msgIdProvider(msg).tryGet()
 
     # When the message is processed via rpcHandler

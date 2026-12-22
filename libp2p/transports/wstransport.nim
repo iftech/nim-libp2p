@@ -31,6 +31,13 @@ logScope:
 export transport, websock, results
 
 const
+  WsAutotlsNoCertCause =
+    "autotls certificate was not available before the certificate deadline"
+  WsAutotlsNotStartedCause =
+    "autotls service did not start before the certificate deadline"
+  WsListenCause = "WsTransport.start failed to listen on"
+
+const
   DefaultHeadersTimeout = 3.seconds
   DefaultConcurrentAccepts = 200
   DefaultAcceptFailureBackoff = 100.millis
@@ -197,10 +204,13 @@ proc notifyAcceptClosed(self: WsTransport) {.raises: [].} =
     trace "Queue is full"
 
 proc releaseAcceptSlot(self: WsTransport) {.raises: [].} =
-  try:
-    self.acceptSem.release()
-  except AsyncSemaphoreError as e:
-    trace "WebSocket accept slot release failed", err = e.msg
+  when compiles(self.acceptSem.release2()):
+    self.acceptSem.release2()
+  else:
+    try:
+      self.acceptSem.release()
+    except AsyncSemaphoreError as e:
+      trace "WebSocket accept slot release failed", err = e.msg
 
 proc closeHttpStream(stream: AsyncStream) {.async: (raises: []).} =
   try:
@@ -271,7 +281,7 @@ proc wsAcceptDispatcher(self: WsTransport) {.async: (raises: []).} =
 
         let finished =
           try:
-            await one(acceptFuts)
+            await race(acceptFuts)
           except ValueError:
             raiseAssert("accept futures should not be empty")
 
@@ -374,7 +384,7 @@ proc listen(
         else:
           HttpServer.create(addrsTa[i], headersTimeout = self.headersTimeout)
       except TransportOsError as e:
-        return err(e, fmt"WsTransport.start failed to listen on {addrsTa[i]}")
+        return err(fmt"{addrsTa[i]}: {e.msg}", WsListenCause)
     self.httpservers &= httpserver
 
     let codec =
@@ -401,7 +411,7 @@ proc loadAutotlsCertificate(
   try:
     await runningFut.wait(deadlineFut)
   except AsyncTimeoutError:
-    return err("autotls service did not start before the certificate deadline")
+    return err(WsAutotlsNotStartedCause)
 
   trace "Waiting for autotls certificate"
   let certFut = autotls.getCertWhenReady()
@@ -410,7 +420,7 @@ proc loadAutotlsCertificate(
   try:
     return await certFut.wait(deadlineFut)
   except AsyncTimeoutError:
-    return err("autotls certificate was not available before the certificate deadline")
+    return err(WsAutotlsNoCertCause)
 
 proc updateAutotlsCertificate(
     self: WsTransport, autotls: AutotlsService

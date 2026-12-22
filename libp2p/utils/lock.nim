@@ -10,7 +10,10 @@ template withLock*(a: AsyncLock, body: untyped) =
   try:
     body
   finally:
-    try:
-      a.release()
-    except AsyncLockError as exc:
-      raiseAssert "AsyncLock release failed: " & exc.msg
+    when compiles(a.release2()):
+      a.release2()
+    else:
+      try:
+        a.release()
+      except AsyncLockError as exc:
+        raiseAssert "AsyncLock release failed: " & exc.msg

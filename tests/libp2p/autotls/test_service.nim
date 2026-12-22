@@ -365,7 +365,7 @@ suite "AutoTLS certificate issuance and renewal":
     # Nothing signals a round that ended, so wait out a three retries window.
     await sleepAsync(50.milliseconds)
 
-    let baseDomain = encodePeerId(switch.peerInfo.peerId).get() & "." & DomainSuffix
+    let baseDomain = encodePeerId(switch.peerId).get() & "." & DomainSuffix
     check:
       # One round is 8 requests, so more would be a second attempt.
       acmeApi.requestedUris.len == 8
@@ -409,7 +409,7 @@ suite "AutoTLS certificate issuance and renewal":
     # The fixed HTTP response cannot sign the issuance CSR. Replace its test
     # certificate and key with a matching pair before exercising restoration.
     let storageKey = AutotlsStorageKey(
-      peerLabel: encodePeerId(switch.peerInfo.peerId).get(),
+      peerLabel: encodePeerId(switch.peerId).get(),
       acmeDirectoryURL: config.acmeDirectoryURL,
       domainSuffix: config.domainSuffix,
     )
@@ -449,7 +449,7 @@ suite "AutoTLS certificate issuance and renewal":
       issueRetries = 0,
     )
     let storageKey = AutotlsStorageKey(
-      peerLabel: encodePeerId(switch.peerInfo.peerId).get(),
+      peerLabel: encodePeerId(switch.peerId).get(),
       acmeDirectoryURL: config.acmeDirectoryURL,
       domainSuffix: config.domainSuffix,
     )
@@ -493,7 +493,7 @@ suite "AutoTLS certificate issuance and renewal":
     await service.start(switch)
     check (await service.getCertWhenReady()).isErr()
     let storageKey = AutotlsStorageKey(
-      peerLabel: encodePeerId(switch.peerInfo.peerId).get(),
+      peerLabel: encodePeerId(switch.peerId).get(),
       acmeDirectoryURL: config.acmeDirectoryURL,
       domainSuffix: config.domainSuffix,
     )
@@ -510,7 +510,7 @@ suite "AutoTLS certificate issuance and renewal":
     await service.start(switch)
     check (await service.getCertWhenReady()).isErr()
     let storageKey = AutotlsStorageKey(
-      peerLabel: encodePeerId(switch.peerInfo.peerId).get(),
+      peerLabel: encodePeerId(switch.peerId).get(),
       acmeDirectoryURL: config.acmeDirectoryURL,
       domainSuffix: config.domainSuffix,
     )

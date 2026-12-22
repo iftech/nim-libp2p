@@ -674,7 +674,6 @@ template streamTransportTest*(
     # Sequential execution would have only 4 transitions [0,0,0,1,1,1,3,3,3,2,2,2,4,4,4]
     # We expect at least 50%
     check countTransitions(serverReadOrder) >= (numStreams * chunkCount) div 2
-    echo serverReadOrder
 
   asyncTest "server with multiple parallel connections":
     const chunkSize = 64
@@ -785,4 +784,3 @@ template streamTransportTest*(
     # TODO: nim-libp2p#1859 Tor transport: Server with multiple connections processes data sequentially in the tests
     if not (isTorTransport(addressIP4)):
       check countTransitions(serverReadOrder) >= (numConnections * chunkCount) div 2
-    echo serverReadOrder

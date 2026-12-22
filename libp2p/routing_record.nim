@@ -12,6 +12,10 @@ import protobuf_serialization, utils/protobuf
 
 export peerid, multiaddress, signed_envelope
 
+const
+  RoutingRecordAddressCause = "invalid address"
+  RoutingRecordMissingPeerIdCause = "missing peer id"
+
 type
   AddressInfo* {.proto3.} = object
     address* {.fieldNumber: 1, ext.}: MultiAddress
@@ -27,12 +31,12 @@ proc getIPs*(addrsInfos: seq[AddressInfo]): seq[IpAddress] =
 proc checkAddresses*(addresses: seq[AddressInfo]): LPResult[void] =
   for ai in addresses:
     if ai.address.data.buffer.len == 0 or not ai.address.validate():
-      return err("invalid address")
+      return err(RoutingRecordAddressCause)
   ok()
 
 proc validateDecoded(T: typedesc[PeerRecord], record: PeerRecord): LPResult[void] =
   if record.peerId.len == 0:
-    return err("missing peer id")
+    return err(RoutingRecordMissingPeerIdCause)
 
   record.addresses.checkAddresses()
 

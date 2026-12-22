@@ -139,7 +139,7 @@ suite "AutonatV2 verifier":
     await allFuturesRaising(pair.start(), second.start(), third.start())
     await pair.dialPeer()
     check (await pair.verifier.verify(address)).isNone()
-    check pair.client.peers == @[pair.peer.peerInfo.peerId]
+    check pair.client.peers == @[pair.peer.peerId]
 
     pair.client.peers.setLen(0)
     await pair.switch.connect(second)
@@ -158,9 +158,7 @@ suite "AutonatV2 verifier":
       pair.client.verdicts = verdicts
       check (await pair.verifier.verify(address)) == expected
       check pair.client.peers.sorted(cmp) ==
-        @[pair.peer.peerInfo.peerId, second.peerInfo.peerId, third.peerInfo.peerId].sorted(
-          cmp
-        )
+        @[pair.peer.peerId, second.peerId, third.peerId].sorted(cmp)
     check:
       pair.client.dials == 12
       pair.client.finished.finished()

@@ -8,6 +8,10 @@ import ../../../utils/[protobuf]
 import ../../../[peerid]
 import messages
 
+const
+  PubSubMessageDecodeCause = "failed to decode Message from protobuf bytes"
+  PubSubRpcDecodeCause = "failed to decode RPCMsg from protobuf bytes"
+
 proc encode*(msg: Message, anonymize: bool): seq[byte] =
   encode(Protobuf, msg.anonymize(anonymize))
 
@@ -18,7 +22,7 @@ proc decode*(_: type Message, buf: seq[byte]): LPResult[Message] =
   try:
     ok(decodeMessage(buf))
   except SerializationError as e:
-    err(e, "failed to decode Message from protobuf bytes")
+    err(e, PubSubMessageDecodeCause)
 
 proc encode*(msg: RPCMsg, anonymize: bool): seq[byte] =
   let encoded = encode(Protobuf, msg.anonymize(anonymize))
@@ -35,7 +39,7 @@ proc decode*(_: type RPCMsg, buf: seq[byte]): LPResult[RPCMsg] =
     ?msg.validate()
     ok(msg)
   except SerializationError as e:
-    err(e, "failed to decode RPCMsg from protobuf bytes")
+    err(e, PubSubRpcDecodeCause)
 
 proc encodedSize*(rpc: RPCMsg): int =
   Protobuf.computeSize(rpc)

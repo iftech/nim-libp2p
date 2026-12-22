@@ -9,7 +9,9 @@ import
     [protocols/kademlia, switch, builders, multicodec, multihash, cid, varint]
 import ../../../libp2p/protocols/kademlia/memory_store
 import ../../../libp2p/local_peer_info
-import ../../tools/[lifecycle, topology, unittest, multiaddress, metrics_utils, crypto]
+import
+  ../../tools/
+    [bufferstream, lifecycle, topology, unittest, multiaddress, metrics_utils, crypto]
 import ./[mock_kademlia, utils]
 
 proc setupOptimisticHub(): seq[KadDHT] =
@@ -32,7 +34,7 @@ proc mineKeyWithTwoReceiversWithin(
   for _ in 0 ..< 10000:
     let key = randomServiceId()
     let closest = receivers
-      .mapIt((normedDistance(xorDistance(it.switch.peerInfo.peerId, key, hasher)), it))
+      .mapIt((normedDistance(xorDistance(it.switch.peerId, key, hasher)), it))
       .sortedByIt(it[0])
     if closest[1][0] < maxDistance:
       return (key, closest[0 .. 1].mapIt(it[1]))
@@ -58,7 +60,7 @@ suite "KadDHT - Add Provider":
     # kads[0] has kads[1] in its providermanager after adding provider
     checkUntilTimeout:
       kads[0].providerCount() == 1
-      kads[0].hasProvider(key.toCid().toKey(), kads[1].switch.peerInfo.peerId)
+      kads[0].hasProvider(key.toCid().toKey(), kads[1].switch.peerId)
 
   asyncTest "Provider expired":
     let kads = setupKadSwitches(2)
@@ -120,7 +122,7 @@ suite "KadDHT - Add Provider":
 
     kads[0].backdateExpiry()
     let
-      providerId = kads[1].switch.peerInfo.peerId
+      providerId = kads[1].switch.peerId
       storedKey1 = key1.toCid().toKey()
       storedKey2 = key2.toCid().toKey()
       originalExpiresAt1 = kads[0].providerExpiry(storedKey1, providerId)
@@ -136,7 +138,9 @@ suite "KadDHT - Add Provider":
       kads[0].providerExpiry(storedKey2, providerId) > originalExpiresAt2
 
   asyncTest "Start/stop providing":
-    let kads = setupKadSwitches(2, republishProvidedKeysInterval = 2.secs)
+    let kads = setupKadSwitches(
+      2, republishProvidedKeysInterval = TestProviderExpirationInterval div 2
+    )
     startAndDeferStop(kads)
 
     await connect(kads[0], kads[1])
@@ -220,9 +224,15 @@ suite "KadDHT - Add Provider":
       kads[1].providerCount() == 0
 
   asyncTest "Provider limits":
-    var senderConfig = testKadConfig(republishProvidedKeysInterval = chronos.hours(1))
+    var senderConfig = testKadConfig(
+      republishProvidedKeysInterval = chronos.hours(1),
+      providerExpirationInterval = DefaultProviderExpirationInterval,
+    )
     senderConfig.storeLimits.maxProvided = Opt.some(2)
-    var receiverConfig = testKadConfig(republishProvidedKeysInterval = chronos.hours(1))
+    var receiverConfig = testKadConfig(
+      republishProvidedKeysInterval = chronos.hours(1),
+      providerExpirationInterval = DefaultProviderExpirationInterval,
+    )
     receiverConfig.storeLimits.maxProviders = Opt.some(1)
     let kads = @[setupKad(senderConfig), setupKad(receiverConfig)]
     startAndDeferStop(kads)
@@ -313,9 +323,7 @@ suite "KadDHT - Add Provider":
 
     checkUntilTimeout:
       receiverKad.providerCount() == 1
-      receiverKad.hasProvider(
-        targetKey.toCid().toKey(), senderKad.switch.peerInfo.peerId
-      )
+      receiverKad.hasProvider(targetKey.toCid().toKey(), senderKad.switch.peerId)
 
   asyncTest "Add provider accepts a non-multihash key within length bound":
     # Interop parity: go/js/py/dotnet advertise raw, non-multihash provider keys
@@ -416,11 +424,10 @@ suite "KadDHT - Add Provider":
     # Provider record should be stored with multihash as key
     checkUntilTimeout:
       kads[0].providerCount() == 1
-      kads[0].hasProvider(expectedKey, kads[1].switch.peerInfo.peerId)
+      kads[0].hasProvider(expectedKey, kads[1].switch.peerId)
 
     kads[0].backdateExpiry()
-    let originalExpiresAt =
-      kads[0].providerExpiry(expectedKey, kads[1].switch.peerInfo.peerId)
+    let originalExpiresAt = kads[0].providerExpiry(expectedKey, kads[1].switch.peerId)
 
     # Add provider using CIDv1 raw with same multihash - should update same key
     await kads[1].addProvider(cidRaw)
@@ -428,8 +435,7 @@ suite "KadDHT - Add Provider":
     # Should still have one record (same key) with refreshed expiration
     checkUntilTimeout:
       kads[0].providerCount() == 1
-      kads[0].providerExpiry(expectedKey, kads[1].switch.peerInfo.peerId) >
-        originalExpiresAt
+      kads[0].providerExpiry(expectedKey, kads[1].switch.peerId) > originalExpiresAt
 
   asyncTest "Multiple providers for same CID":
     let kads = setupKadSwitches(3)
@@ -457,8 +463,8 @@ suite "KadDHT - Add Provider":
 
     check:
       kads[0].providerCount(targetCid.toKey()) == 2
-      kads[0].hasProvider(targetCid.toKey(), kads[1].switch.peerInfo.peerId)
-      kads[0].hasProvider(targetCid.toKey(), kads[2].switch.peerInfo.peerId)
+      kads[0].hasProvider(targetCid.toKey(), kads[1].switch.peerId)
+      kads[0].hasProvider(targetCid.toKey(), kads[2].switch.peerId)
 
   asyncTest "Provider address storage policy - addresses may be omitted":
     let kads = setupKadSwitches(1)
@@ -476,7 +482,7 @@ suite "KadDHT - Add Provider":
       targetKey = senderKad.rtable.selfId
       # Provider with empty addresses
       providerWithNoAddrs = Peer(
-        id: senderKad.switch.peerInfo.peerId.getBytes(),
+        id: senderKad.switch.peerId.getBytes(),
         addrs: @[],
         connection: ConnectionStatus.connected,
       )
@@ -492,8 +498,8 @@ suite "KadDHT - Add Provider":
     # Provider should be stored even without addresses
     checkUntilTimeout:
       receiverKad.providerCount() == 1
-      receiverKad.hasProvider(targetKey, senderKad.switch.peerInfo.peerId)
-      receiverKad.providerAddrs(targetKey, senderKad.switch.peerInfo.peerId).len == 0
+      receiverKad.hasProvider(targetKey, senderKad.switch.peerId)
+      receiverKad.providerAddrs(targetKey, senderKad.switch.peerId).len == 0
 
   asyncTest "Add provider keeps at most MaxProviderAddrs addresses":
     let kads = setupKadSwitches(2)
@@ -509,7 +515,7 @@ suite "KadDHT - Add Provider":
         ma("/ip4/10.0." & $(it div 256) & "." & $(it mod 256) & "/tcp/4001")
       )
       provider = Peer(
-        id: kads[1].switch.peerInfo.peerId.getBytes(),
+        id: kads[1].switch.peerId.getBytes(),
         addrs: shortAddrs,
         connection: ConnectionStatus.connected,
       )
@@ -525,7 +531,7 @@ suite "KadDHT - Add Provider":
 
     check:
       kads[0].providerCount() == 1
-      kads[0].providerAddrs(kads[1].rtable.selfId, kads[1].switch.peerInfo.peerId) ==
+      kads[0].providerAddrs(kads[1].rtable.selfId, kads[1].switch.peerId) ==
         shortAddrs[0 ..< MaxProviderAddrs]
 
   asyncTest "Add provider includes local multiaddresses":
@@ -557,10 +563,10 @@ suite "KadDHT - Add Provider":
 
     let
       storedKey = key.toCid().toKey()
-      providerId = kads[1].switch.peerInfo.peerId
+      providerId = kads[1].switch.peerId
     check:
       kads[0].hasProvider(storedKey, providerId)
-      kads[0].providerAddrs(storedKey, providerId) == kads[1].switch.peerInfo.addrs
+      kads[0].providerAddrs(storedKey, providerId) == kads[1].switch.peerAddrs
 
   asyncTest "Add provider completes when some peers fail":
     let kads = setupKadSwitches(3)
@@ -580,7 +586,7 @@ suite "KadDHT - Add Provider":
     # Verify provider was stored at the successful receiver
     checkUntilTimeout:
       kads[1].providerCount() == 1
-      kads[1].hasProvider(key.toCid().toKey(), kads[0].switch.peerInfo.peerId)
+      kads[1].hasProvider(key.toCid().toKey(), kads[0].switch.peerId)
 
   template optimisticProvideStores(seedEstimate: bool) =
     ## Without a seeded estimate `addProvider` takes the classic path, with one
@@ -600,9 +606,7 @@ suite "KadDHT - Add Provider":
 
     checkUntilTimeout:
       kads[0].providerCount() == 1
-      kads[0].hasProvider(
-        kads[0].rtable.selfId.toCid().toKey(), kads[1].switch.peerInfo.peerId
-      )
+      kads[0].hasProvider(kads[0].rtable.selfId.toCid().toKey(), kads[1].switch.peerId)
 
   asyncTest "Optimistic provider RPCs belong to the DHT before the lookup returns":
     var cfg = testKadConfig(timeout = 3.seconds, providerRejection = true)
@@ -641,8 +645,7 @@ suite "KadDHT - Add Provider":
     let threshold = gammaIncRegInv(k, 0.1) / float64(netSize)
 
     # Full buckets reject receivers, and the walk only reaches the hub's table.
-    let known =
-      kads[1 ..^ 1].filterIt(kads[0].hasKey(it.switch.peerInfo.peerId.toKey()))
+    let known = kads[1 ..^ 1].filterIt(kads[0].hasKey(it.switch.peerId.toKey()))
 
     let (key, receivers) =
       known.mineKeyWithTwoReceiversWithin(threshold * 0.9, kads[0].rtable.config.hasher)
@@ -781,7 +784,7 @@ suite "KadDHT - ADD_PROVIDER Rejection":
     receiverKad.backdateExpiry()
     let
       storedKey = key.toCid().toKey()
-      senderId = senderKad.switch.peerInfo.peerId
+      senderId = senderKad.switch.peerId
       originalExpiry = receiverKad.providerExpiry(storedKey, senderId)
 
     # Same sender re-advertises; knownKeys count stays ≤ maxProvidersPerKey
@@ -811,7 +814,7 @@ suite "KadDHT - ADD_PROVIDER Rejection":
     let
       key = senderKad.rtable.selfId
       storedKey = key.toCid().toKey()
-      senderId = senderKad.switch.peerInfo.peerId
+      senderId = senderKad.switch.peerId
 
     # Directly inject a record into closeKad to trigger rejection without
     # involving an extra sender (which would also discover and fill farKad).
@@ -918,8 +921,7 @@ suite "KadDHT - ADD_PROVIDER Rejection":
   proc advertiseStatus(
       kad: KadDHT, sender: PeerId, key: Key
   ): Future[AddProviderStatus] {.async.} =
-    let recording = RecordingStream.new()
-    let stream = recording.stream
+    let stream = RecordingStream.new()
     defer:
       await stream.close()
     stream.peerId = sender
@@ -933,8 +935,8 @@ suite "KadDHT - ADD_PROVIDER Rejection":
       ),
     )
 
-    check recording.replies.len == 1
-    let reply = recording.replies[0].getReply().tryGet()
+    check len(stream.writes) == 1
+    let reply = stream.writes[0].getReply().tryGet()
     return reply.providerStatus.get()
 
   asyncTest "Receiver rejects ADD_PROVIDER when per-peer limit reached":
@@ -982,7 +984,7 @@ suite "KadDHT - ADD_PROVIDER Rejection":
     let status2 =
       await peerA.sendAddProviderAndGetStatus(receiverKad, randomServiceId())
     check status2.tryGet() == AddProviderStatus.rejected
-    check receiverKad.recordsPerPeer(peerA.switch.peerInfo.peerId) == 1
+    check receiverKad.recordsPerPeer(peerA.switch.peerId) == 1
 
   asyncTest "Eviction at full capacity decrements the evicted owner's per-peer count":
     const capacity = 3

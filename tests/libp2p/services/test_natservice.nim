@@ -172,7 +172,7 @@ suite "NATService":
     let boundPort = switch.addressManager.boundAddrs[0][multiCodec("tcp")].get
     let expected = ma("/ip4/" & $explicitIp & $boundPort)
 
-    check switch.peerInfo.addrs == @[expected]
+    check switch.peerAddrs == @[expected]
 
   asyncTest "empty NATConfig is a no-op on announced addresses":
     let
@@ -185,7 +185,7 @@ suite "NATService":
 
     check switch.addressManager.announcedAddrs.len == 0
     # addrs falls back to mapper-chain output (which here is just listenAddrs).
-    check switch.peerInfo.addrs == switch.addressManager.boundAddrs
+    check switch.peerAddrs == switch.addressManager.boundAddrs
     # No reachability config, so there is nothing to subscribe to.
     let nat = findNatService(switch)
     check:
@@ -220,7 +220,7 @@ suite "NATService":
     let publicAddr = ma("/ip4/198.51.100.5/tcp/4001")
     switch.addressManager.setBoundAddrs(@[publicAddr])
     checkUntilTimeout:
-      publicAddr in switch.peerInfo.addrs
+      publicAddr in switch.peerAddrs
 
   asyncTest "Upnp preserves already-public listenAddrs alongside mapped ones":
     let mock = newMock(extPorts = @[Port(9000)])
@@ -285,7 +285,7 @@ suite "NATService":
 
     # No addressMapper installed; peerInfo.addrs falls back to listenAddrs.
     check switch.addressManager.mapperSources().len == 0
-    check switch.peerInfo.addrs == switch.addressManager.boundAddrs
+    check switch.peerAddrs == switch.addressManager.boundAddrs
 
   asyncTest "stop unmaps active mappings and closes the mapper":
     let mock = newMock(extPorts = @[Port(5555)])
@@ -461,12 +461,12 @@ suite "NATService":
     await findNatService(node).observers.notify(
       NetworkReachability.NotReachable, Opt.some(1.0)
     )
-    await node.connect(relay.peerInfo.peerId, relay.peerInfo.addrs)
+    await node.connect(relay.peerId, relay.peerAddrs)
 
     let circuitAddrs = await reserved
     check circuitAddrs.len > 0
-    await dialer.connect(node.peerInfo.peerId, circuitAddrs)
-    check dialer.isConnected(node.peerInfo.peerId)
+    await dialer.connect(node.peerId, circuitAddrs)
+    check dialer.isConnected(node.peerId)
 
   asyncTest "hole-punching uses the RelayClient given to withCircuitRelay":
     let
@@ -512,11 +512,11 @@ suite "NATService":
     await findNatService(node).observers.notify(
       NetworkReachability.NotReachable, Opt.some(1.0)
     )
-    await node.connect(relay.peerInfo.peerId, relay.peerInfo.addrs)
+    await node.connect(relay.peerId, relay.peerAddrs)
     let circuitAddrs = await reserved
     check circuitAddrs.len > 0
-    await dialer.connect(node.peerInfo.peerId, circuitAddrs)
-    check dialer.isConnected(node.peerInfo.peerId)
+    await dialer.connect(node.peerId, circuitAddrs)
+    check dialer.isConnected(node.peerId)
 
   test "default relay muxer does not change the builder's configured muxers":
     let

@@ -579,6 +579,14 @@ proc toBytes*(sig: Signature, data: var openArray[byte]): int =
     copyMem(addr data[0], addr encoded[0], blen)
   blen
 
+template isOnlyEncoding(key: typed, data: seq[byte], keyType: typedesc): bool =
+  ## RSA and ECDSA public keys require canonical DER on the wire.
+  when keyType is PublicKey:
+    let encoded = key.getBytes()
+    encoded.isOk() and encoded.get() == data
+  else:
+    true
+
 template initImpl[T: PrivateKey | PublicKey](key: var T, data: openArray[byte]): bool =
   var id: uint64
   var buffer: seq[byte]
@@ -631,7 +639,7 @@ template initImpl[T: PrivateKey | PublicKey](key: var T, data: openArray[byte]):
     case scheme
     of PKScheme.RSA:
       when supported(PKScheme.RSA):
-        if init(nkey.rsakey, buffer).isOk:
+        if init(nkey.rsakey, buffer).isOk and nkey.rsakey.isOnlyEncoding(buffer, T):
           key = nkey
           true
         else:
@@ -649,7 +657,7 @@ template initImpl[T: PrivateKey | PublicKey](key: var T, data: openArray[byte]):
         false
     of PKScheme.ECDSA:
       when supported(PKScheme.ECDSA):
-        if init(nkey.eckey, buffer).isOk:
+        if init(nkey.eckey, buffer).isOk and nkey.eckey.isOnlyEncoding(buffer, T):
           key = nkey
           true
         else:

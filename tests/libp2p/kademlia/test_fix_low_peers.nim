@@ -38,11 +38,11 @@ suite "KadDHT fixLowPeers":
   asyncTest "bootstrap nodes are re-inserted after they are evicted":
     let bootstrap = setupMockKad()
     startAndDeferStop(@[bootstrap])
-    let bootstrapId = bootstrap.switch.peerInfo.peerId
+    let bootstrapId = bootstrap.switch.peerId
 
     let kad = setupMockKad(
       testKadConfig(minRoutingTableSize = 5),
-      bootstrapNodes = @[(bootstrapId, bootstrap.switch.peerInfo.addrs)],
+      bootstrapNodes = @[(bootstrapId, bootstrap.switch.peerAddrs)],
     )
     startAndDeferStop(@[kad])
     check kad.rtable.peerCount() == 1
@@ -58,11 +58,11 @@ suite "KadDHT fixLowPeers":
     let kads = setupKadSwitches(2)
     startAndDeferStop(kads)
     let (kad, peer) = (kads[0], kads[1])
-    let peerId = peer.switch.peerInfo.peerId
+    let peerId = peer.switch.peerId
 
-    await kad.switch.connect(peerId, peer.switch.peerInfo.addrs)
+    await kad.switch.connect(peerId, peer.switch.peerAddrs)
     # Set explicitly rather than wait for identify to fill it in.
-    kad.switch.peerStore[AddressBook][peerId] = peer.switch.peerInfo.addrs
+    kad.switch.peerStore[AddressBook][peerId] = peer.switch.peerAddrs
     check kad.rtable.peerCount() == 0
 
     await kad.fixLowPeers()
@@ -74,9 +74,9 @@ suite "KadDHT fixLowPeers":
     let kads = setupKadSwitches(2)
     startAndDeferStop(kads)
     let (kad, peer) = (kads[0], kads[1])
-    let peerId = peer.switch.peerInfo.peerId
+    let peerId = peer.switch.peerId
 
-    await kad.switch.connect(peerId, peer.switch.peerInfo.addrs)
+    await kad.switch.connect(peerId, peer.switch.peerAddrs)
     discard kad.switch.peerStore[AddressBook].del(peerId)
 
     await kad.fixLowPeers()
@@ -89,13 +89,13 @@ suite "KadDHT fixLowPeers":
   asyncTest "the loop re-seeds without an explicit call":
     let bootstrap = setupMockKad()
     startAndDeferStop(@[bootstrap])
-    let bootstrapId = bootstrap.switch.peerInfo.peerId
+    let bootstrapId = bootstrap.switch.peerId
 
     let kad = setupMockKad(
       testKadConfig(
         minRoutingTableSize = 5, fixLowPeersInterval = chronos.milliseconds(50)
       ),
-      bootstrapNodes = @[(bootstrapId, bootstrap.switch.peerInfo.addrs)],
+      bootstrapNodes = @[(bootstrapId, bootstrap.switch.peerAddrs)],
     )
     startAndDeferStop(@[kad])
 

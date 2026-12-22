@@ -3,7 +3,7 @@
 
 {.push raises: [].}
 
-import std/macros, results, protobuf_serialization
+import std/macros, ../results, protobuf_serialization
 
 when defined(libp2p_protobuf_metrics):
   import ./protobuf_metrics
@@ -52,7 +52,7 @@ macro decodeFor*(
         try:
           ok(`decodeName`(buf))
         except SerializationError as e:
-          err(`decodeError` & ": " & e.msg)
+          err(e.msg, `decodeError`)
 
   stmts
 
@@ -92,13 +92,13 @@ macro serializerFor*(
           try:
             `decodeName`(buf)
           except SerializationError as e:
-            return err(`decodeError` & ": " & e.msg)
+            return err(e.msg, `decodeError`)
 
         when compiles(`T`.validateDecoded(decoded)):
           # Let types reject proto3 defaults or other invalid decoded values.
           let validation = `T`.validateDecoded(decoded)
           if validation.isErr:
-            return err(`decodeError` & ": " & $validation.error)
+            return err($validation.error, `decodeError`)
 
         ok(decoded)
 

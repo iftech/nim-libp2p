@@ -32,9 +32,9 @@ suite "GossipSub Component - Compatibility":
       node2 =
         generateNodes(1, gossip = true, codecs = @[GossipSubCodec_10]).toGossipSub()[0]
       nodes = @[node0, node1, node2]
-      node0PeerId = node0.switch.peerInfo.peerId
-      node1PeerId = node1.switch.peerInfo.peerId
-      node2PeerId = node2.switch.peerInfo.peerId
+      node0PeerId = node0.switch.peerId
+      node1PeerId = node1.switch.peerId
+      node2PeerId = node2.switch.peerId
 
     startAndDeferStop(nodes)
 

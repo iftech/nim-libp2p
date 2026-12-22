@@ -62,6 +62,10 @@ type
     # here so that the `burnMem(hs)` on every exit path covers it too.
     kemSecret: MLKEM768SharedSecret
 
+  OutboundHandshakeResult = object
+    handshake: HandshakeResult
+    remoteIdentity: RemoteIdentity
+
   NoiseHFS* = ref object of Secure
     rng: Rng
     localPrivateKey: PrivateKey
@@ -81,8 +85,9 @@ proc init(_: type[HandshakeStateHFS]): HandshakeStateHFS =
   HandshakeStateHFS(ss: SymmetricState.init(ProtocolXXHFSName))
 
 proc handshakeXXHFSOutbound(
-    p: NoiseHFS, conn: RawConn, p2pSecret: seq[byte]
-): Future[HandshakeResult] {.async: (raises: [CancelledError, LPStreamError]).} =
+    p: NoiseHFS, conn: RawConn, p2pSecret: seq[byte], expectedPeerId: Opt[PeerId]
+): Future[OutboundHandshakeResult] {.async: (raises: [CancelledError, LPStreamError]).} =
+  const initiator = true
   var hs = HandshakeStateHFS.init()
 
   try:
@@ -109,7 +114,7 @@ proc handshakeXXHFSOutbound(
       hs.ss.mixHash(hs.re)
       msg.consume(Curve25519Key.len)
 
-      hs.ss.mixKey(dh(hs.e.privateKey, hs.re)) # ee
+      hs.ss.mixKeyDh(hs.e.privateKey, hs.re) # ee
 
       let ekem1Len = MLKEM768CiphertextLen + ChaChaPolyTag.len
       if msg.len < ekem1Len:
@@ -136,18 +141,24 @@ proc handshakeXXHFSOutbound(
         hs.ss.decryptAndHash(msg.toOpenArray(0, rsLen - 1))
       msg.consume(rsLen)
 
-      hs.ss.mixKey(dh(hs.e.privateKey, hs.rs)) # es (initiator)
+      hs.ss.mixKeyDh(hs.e.privateKey, hs.rs) # es (initiator)
 
       remoteP2psecret = hs.ss.decryptAndHash(msg.data())
 
+    let remoteIdentity =
+      authenticateRemote(remoteP2psecret, hs.rs, expectedPeerId, initiator)
+
     block: # -> s, se
       let sbytes = hs.ss.encryptAndHash(hs.s.publicKey)
-      hs.ss.mixKey(dh(hs.s.privateKey, hs.re)) # se (initiator)
+      hs.ss.mixKeyDh(hs.s.privateKey, hs.re) # se (initiator)
       let hbytes = hs.ss.encryptAndHash(p2pSecret)
 
       conn.sendHSMessage(sbytes, hbytes)
 
-    return hs.ss.toHandshakeResult(remoteP2psecret, hs.rs)
+    return OutboundHandshakeResult(
+      handshake: hs.ss.toHandshakeResult(remoteP2psecret, hs.rs),
+      remoteIdentity: remoteIdentity,
+    )
   finally:
     burnMem(hs)
 
@@ -189,7 +200,7 @@ proc handshakeXXHFSInbound(
       hs.ss.mixHash(hs.e.publicKey)
       let ebytes = hs.e.publicKey.getBytes
 
-      hs.ss.mixKey(dh(hs.e.privateKey, hs.re)) # ee
+      hs.ss.mixKeyDh(hs.e.privateKey, hs.re) # ee
 
       var kemCiphertext: MLKEM768CiphertextBytes
       mlkem768.encapsulate(hs.re1, kemCiphertext, hs.kemSecret).isOkOr:
@@ -199,7 +210,7 @@ proc handshakeXXHFSInbound(
       burnMem(hs.kemSecret)
 
       let sbytes = hs.ss.encryptAndHash(hs.s.publicKey)
-      hs.ss.mixKey(dh(hs.s.privateKey, hs.re)) # es (responder)
+      hs.ss.mixKeyDh(hs.s.privateKey, hs.re) # es (responder)
       let hbytes = hs.ss.encryptAndHash(p2pSecret)
 
       conn.sendHSMessage(ebytes, ekem1bytes, sbytes, hbytes)
@@ -218,7 +229,7 @@ proc handshakeXXHFSInbound(
         hs.ss.decryptAndHash(msg.toOpenArray(0, rsLen - 1))
       msg.consume(rsLen)
 
-      hs.ss.mixKey(dh(hs.e.privateKey, hs.rs)) # se (responder)
+      hs.ss.mixKeyDh(hs.e.privateKey, hs.rs) # se (responder)
 
       remoteP2psecret = hs.ss.decryptAndHash(msg.data())
 
@@ -242,13 +253,19 @@ method handshake*(
     p.localPrivateKey, p.localPublicKey, p.noiseKeys.publicKey, p.muxers
   )
 
-  var handshakeRes =
-    if initiator:
-      await handshakeXXHFSOutbound(p, conn, payload)
-    else:
-      await handshakeXXHFSInbound(p, conn, payload)
+  var
+    handshakeRes: HandshakeResult
+    authenticatedRemote = Opt.none(RemoteIdentity)
+  if initiator:
+    var outbound = await handshakeXXHFSOutbound(p, conn, payload, peerId)
+    handshakeRes = move(outbound.handshake)
+    authenticatedRemote = Opt.some(outbound.remoteIdentity)
+  else:
+    handshakeRes = await handshakeXXHFSInbound(p, conn, payload)
 
-  let secure = newNoiseConnection(conn, handshakeRes, initiator, peerId, p.muxers)
+  let secure = newNoiseConnection(
+    conn, handshakeRes, initiator, peerId, p.muxers, authenticatedRemote
+  )
 
   trace "NoiseHFS handshake completed", initiator, peerId = secure.peerId
 

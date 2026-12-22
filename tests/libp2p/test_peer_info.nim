@@ -8,7 +8,7 @@ import ../tools/[unittest, crypto, multiaddress]
 
 suite "PeerInfo snapshot":
   test "copy preserves values and isolates mutable fields":
-    let key = PrivateKey.random(Ed25519, rng()).get()
+    let key = PrivateKey.random()
     let original = PeerInfo
       .newSignedPeerInfo(
         key, [ma("/ip4/127.0.0.1/tcp/1234")], [ProtoCodec("/first")], "v1", "agent"
@@ -49,12 +49,49 @@ suite "PeerInfo snapshot":
       original.signedPeerRecord.envelope.payloadType == PeerRecord.payloadType()
       original.signedPeerRecord.envelope.verify($multiCodec("libp2p-peer-record"))
 
+  test "constructs an unsigned peer snapshot":
+    let
+      key = PrivateKey.random()
+      peerId = PeerId.init(key).get()
+      publicKey = key.getPublicKey().get()
+      address = ma("/ip4/127.0.0.1/tcp/1234")
+      info = PeerInfo.new(
+        peerId,
+        publicKey,
+        [address],
+        [ProtoCodec("/first"), ProtoCodec("/first")],
+        "v1",
+        "agent",
+      )
+    check:
+      info.peerId == peerId
+      info.publicKey == publicKey
+      info.addrs == @[address]
+      info.protocols == @[ProtoCodec("/first")]
+      info.protoVersion == "v1"
+      info.agentVersion == "agent"
+      info.signedPeerRecord.envelope.signature.data.len == 0
+    let copied = info.copy().get()
+    check:
+      copied != info
+      copied[] == info[]
+    copied.addrs[0] = ma("/ip4/127.0.0.1/tcp/5678")
+    check info.addrs == @[address]
+
+  test "copies an unsigned peer snapshot from a private key":
+    let key = PrivateKey.random()
+    let info = PeerInfo.newUnsignedPeerInfo(key).get()
+    let copied = info.copy().get()
+    check:
+      copied != info
+      copied[] == info[]
+
   test "copy of nil remains nil":
     let original: PeerInfo = nil
     check original.copy().get().isNil
 
   test "constructs identity, metadata and unique protocols":
-    let key = PrivateKey.random(Ed25519, rng()).get()
+    let key = PrivateKey.random()
     var addresses = @[ma("/ip4/127.0.0.1/tcp/1234")]
     var protocols = @[ProtoCodec("/first"), ProtoCodec("/second"), ProtoCodec("/first")]
     let info = PeerInfo
@@ -76,7 +113,7 @@ suite "PeerInfo snapshot":
       )[]
 
   test "signing utility signs the initial addresses":
-    let key = PrivateKey.random(ECDSA, rng()).get()
+    let key = PrivateKey.random()
     let addresses = @[ma("/ip4/1.2.3.4/tcp/24"), ma("/ip4/5.6.7.8/tcp/25")]
     let peerId = PeerId.init(key).get()
     let signed = signPeerRecord(key, peerId, addresses).get()
@@ -96,7 +133,7 @@ suite "PeerInfo snapshot":
         )
 
   test "signing advances the previous sequence number and detects exhaustion":
-    let key = PrivateKey.random(Ed25519, rng()).get()
+    let key = PrivateKey.random()
     let peerId = PeerId.init(key).get()
     let signed = signPeerRecord(key, peerId, [], high(uint64) - 1).get()
     check:
@@ -107,7 +144,7 @@ suite "PeerInfo snapshot":
       )
 
   test "signing handles empty addresses and invalid keys":
-    let key = PrivateKey.random(Ed25519, rng()).get()
+    let key = PrivateKey.random()
     let peerId = PeerId.init(key).get()
     let signed = signPeerRecord(key, peerId, []).get()
     let record = PeerRecord.decode(signed.envelope.payload()).get()
@@ -119,7 +156,7 @@ suite "PeerInfo snapshot":
       )
 
   test "signing rejects malformed peer records":
-    let key = PrivateKey.random(Ed25519, rng()).get()
+    let key = PrivateKey.random()
     let peerId = PeerId.init(key).get()
     let addresses = [ma("/ip4/127.0.0.1/tcp/1234"), MultiAddress()]
     check:
@@ -130,14 +167,14 @@ suite "PeerInfo snapshot":
       )
 
   test "signing rejects a peer ID belonging to another key":
-    let key = PrivateKey.random(Ed25519, rng()).get()
-    let otherKey = PrivateKey.random(Ed25519, rng()).get()
+    let key = PrivateKey.random()
+    let otherKey = PrivateKey.random()
     check signPeerRecord(key, PeerId.init(otherKey).get(), []).isOfError(
       ErrSigningPeerRecordFailed
     )
 
   test "empty addresses still produce a signed record":
-    let key = PrivateKey.random(Ed25519, rng()).get()
+    let key = PrivateKey.random()
     let info = PeerInfo.newSignedPeerInfo(key).get()
     let record = PeerRecord.decode(info.signedPeerRecord.envelope.payload()).get()
     check:
@@ -152,9 +189,9 @@ suite "PeerInfo snapshot":
     check PeerInfo.newSignedPeerInfo(key).isOfError(ErrPeerInfoInvalidPrivateKey)
 
   test "full addresses round trip and preserve relay routes":
-    let key = PrivateKey.random(Ed25519, rng()).get()
+    let key = PrivateKey.random()
     var info = PeerInfo.newSignedPeerInfo(key).get()
-    let relay = PeerId.init(PrivateKey.random(Ed25519, rng()).get()).get()
+    let relay = PeerId.init(PrivateKey.random()).get()
     let direct = ma("/ip4/127.0.0.1/tcp/1234")
     let route = ma("/ip4/127.0.0.1/tcp/4321/p2p/" & $relay & "/p2p-circuit")
     info.addrs = @[direct, route]

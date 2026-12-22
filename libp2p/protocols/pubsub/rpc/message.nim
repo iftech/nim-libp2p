@@ -8,7 +8,6 @@ import
   ./messages,
   ./protobuf,
   ../../../peerid,
-  ../../../peerinfo,
   ../../../crypto/crypto,
   ../../../protocols/pubsub/errors
 
@@ -18,6 +17,11 @@ logScope:
   topics = "libp2p pubsub"
 
 const PubSubPrefix = toBytes("libp2p-pubsub:")
+
+const
+  PubSubSignCause = "Failed to sign pubsub message"
+  PubSubDeriveSigningKeyCause = "Failed to derive pubsub signing key"
+  PubSubEncodeSigningKeyCause = "Failed to encode pubsub signing key"
 
 declareCounter(
   libp2p_pubsub_sig_verify_success, "pubsub successfully validated messages"
@@ -36,9 +40,10 @@ proc sign*(msg: Message, privateKey: PrivateKey): CryptoResult[seq[byte]] =
 
 proc extractPublicKey(m: Message): Opt[PublicKey] =
   var pubkey: PublicKey
-  if m.fromPeer.extractPublicKey(pubkey):
-    discard
-  elif not (m.key.len > 0 and pubkey.init(m.key)):
+  if m.key.len > 0:
+    if not pubkey.init(m.key):
+      return Opt.none(PublicKey)
+  elif not m.fromPeer.extractPublicKey(pubkey):
     return Opt.none(PublicKey)
 
   let derivedPeerId = PeerId.init(pubkey).valueOr:
@@ -84,38 +89,16 @@ proc signMessage*(msg: var Message, privateKey: PrivateKey): LPResult[void] =
       unsigned.key = @[]
       sign(unsigned, privateKey)
   let signature = signingResult.valueOr:
-    return err(error, "Failed to sign pubsub message")
+    return err(error, PubSubSignCause)
   let publicKey = privateKey.getPublicKey().valueOr:
-    return err(error, "Failed to derive pubsub signing key")
+    return err(error, PubSubDeriveSigningKeyCause)
   let key = publicKey.getBytes().valueOr:
-    return err(error, "Failed to encode pubsub signing key")
+    return err(error, PubSubEncodeSigningKeyCause)
   msg.signature = signature
   msg.key = key
   ok()
 
-proc init*(
-    T: type Message,
-    peer: Opt[PeerInfo],
-    data: sink seq[byte],
-    topic: string,
-    seqno: Opt[uint64],
+func init*(
+    T: type Message, peerId: PeerId, data: sink seq[byte], topic: string, seqno: uint64
 ): Message {.gcsafe, raises: [].} =
-  var msg = Message(data: move(data), topic: topic)
-  seqno.ifValue(seqn):
-    msg.seqno = @(seqn.toBytesBE())
-  if peer.isSome():
-    msg.fromPeer = peer.get().peerId
-  msg
-
-proc init*(
-    T: type Message,
-    peerId: PeerId,
-    data: sink seq[byte],
-    topic: string,
-    seqno: Opt[uint64],
-): Message {.gcsafe, raises: [].} =
-  var msg = Message(fromPeer: peerId, data: move(data), topic: topic)
-
-  seqno.ifValue(seqn):
-    msg.seqno = @(seqn.toBytesBE())
-  msg
+  Message(fromPeer: peerId, data: move(data), topic: topic, seqno: @(seqno.toBytesBE()))

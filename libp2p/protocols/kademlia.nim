@@ -74,10 +74,13 @@ proc checkAndEvictPeer(
     kad_routing_table_liveness_probes.inc(labelValues = ["skipped"])
     return
   defer:
-    try:
-      kad.livenessSem.release()
-    except AsyncSemaphoreError:
-      raiseAssert "livenessSem released without acquire"
+    when compiles(kad.livenessSem.release2()):
+      kad.livenessSem.release2()
+    else:
+      try:
+        kad.livenessSem.release()
+      except AsyncSemaphoreError:
+        raiseAssert "livenessSem released without acquire"
 
   # Candidate list is a snapshot; by the time a slot is free the peer may have
   # been refreshed (markUseful) or removed, and stop may have begun.
@@ -198,7 +201,7 @@ proc maintainLiveness(kad: KadDHT) {.async: (raises: [CancelledError]).} =
     if launchedProbesCount > 0:
       trace "Liveness scan found replaceable peers", launchedProbesCount
 
-    # one() on a finished future completes without a yield, so the loop spins.
+    # race() on a finished future completes without a yield, so the loop spins.
     let inFlight = kad.livenessProbes.values.toSeq().filterIt(not it.finished())
     if inFlight.len == 0:
       await sleepAsync(kad.config.livenessIdleInterval)
@@ -206,7 +209,7 @@ proc maintainLiveness(kad: KadDHT) {.async: (raises: [CancelledError]).} =
 
     trace "Waiting for in-flight liveness probes", inFlight = inFlight.len
     try:
-      discard await one(inFlight)
+      discard await race(inFlight)
     except ValueError:
       raiseAssert "inFlight is not empty"
     except CancelledError as exc:

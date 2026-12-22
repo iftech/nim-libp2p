@@ -49,6 +49,13 @@ suite "Service Discovery Component - Error Handling":
   teardown:
     checkTrackers()
 
+  asyncTest "send without a message type fails before dialing":
+    let clientNode = setupServiceDiscoveryNode()
+    let res = await clientNode.send(PeerId.random(), kad_protobuf.Message())
+    check:
+      res.isErr()
+      res.error() == "outbound RPC without a message type"
+
   asyncTest "cancelling an RPC interrupts dialing":
     let stall = startStallServer()
     let clientNode = setupServiceDiscoveryNode()
@@ -89,7 +96,7 @@ suite "Service Discovery Component - Error Handling":
     startAndDeferStop(@[registrarNode, clientNode])
     await connect(registrarNode, clientNode)
     let pending = clientNode.send(
-      registrarNode.switch.peerInfo.peerId,
+      registrarNode.switch.peerId,
       kad_protobuf.Message(
         msgType: kad_protobuf.MessageType.getAds, key: makeServiceId()
       ),
@@ -111,8 +118,7 @@ suite "Service Discovery Component - Error Handling":
     let invalidMsg = @[8'u8, 99]
 
     let reply = clientSwitch.sendRawMessage(registrarNode, invalidMsg)
-    expect AsyncTimeoutError:
-      discard await reply.wait(2.seconds) #nolint
+    check await reply.isBlockedAfter(2.seconds, cancel = true)
 
   asyncTest "REGISTER without register body returns Rejected":
     let registrarNode = setupServiceDiscoveryNode()
@@ -165,9 +171,8 @@ suite "Service Discovery Component - Error Handling":
     let serviceId = makeServiceId()
     let adBytes = @[1'u8, 2, 3, 4]
 
-    let regResp = await advertiserNode.sendRegister(
-      registrarNode.switch.peerInfo.peerId, serviceId, adBytes
-    )
+    let regResp =
+      await advertiserNode.sendRegister(registrarNode.switch.peerId, serviceId, adBytes)
     require regResp.isOk()
     check:
       regResp.get().status == kad_protobuf.RegistrationStatus.Rejected
@@ -239,9 +244,9 @@ suite "Service Discovery Component - Error Handling":
     defer:
       await registrar.stop()
 
-    let registrarId = registrar.peerInfo.peerId
+    let registrarId = registrar.peerId
     disco.switch.peerStore[AddressBook].set(
-      registrarId, registrar.peerInfo.addrs, AddressConfidence.Low
+      registrarId, registrar.peerAddrs, AddressConfidence.Low
     )
 
     let reply = await disco.send(
@@ -251,7 +256,7 @@ suite "Service Discovery Component - Error Handling":
     check:
       reply.isErr()
       disco.dialFailures.len == 0
-      not disco.dialBackedOff(registrarId, registrar.peerInfo.addrs)
+      not disco.dialBackedOff(registrarId, registrar.peerAddrs)
 
   asyncTest "successful send frees the mplex client channel before the retire timeout":
     const
@@ -279,9 +284,9 @@ suite "Service Discovery Component - Error Handling":
     defer:
       await registrar.stop()
 
-    let registrarId = registrar.peerInfo.peerId
+    let registrarId = registrar.peerId
     disco.switch.peerStore[AddressBook].set(
-      registrarId, registrar.peerInfo.addrs, AddressConfidence.Low
+      registrarId, registrar.peerAddrs, AddressConfidence.Low
     )
 
     let response = await disco.send(
@@ -318,9 +323,9 @@ suite "Service Discovery Component - Error Handling":
     defer:
       await registrar.stop()
 
-    let registrarId = registrar.peerInfo.peerId
+    let registrarId = registrar.peerId
     disco.switch.peerStore[AddressBook].set(
-      registrarId, registrar.peerInfo.addrs, AddressConfidence.Low
+      registrarId, registrar.peerAddrs, AddressConfidence.Low
     )
 
     let started = Moment.now()
@@ -489,7 +494,7 @@ suite "Service Discovery Component - Error Handling":
     startAndDeferStop(@[storeNode, clientNode])
     await connect(storeNode, clientNode)
 
-    let storePeerId = storeNode.switch.peerInfo.peerId
+    let storePeerId = storeNode.switch.peerId
     let value = Value.fromBytes(makeAdvertisement().encode())
     discard await clientNode.dispatchPutVal(storePeerId, storePeerId, value)
 

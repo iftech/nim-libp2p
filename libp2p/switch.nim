@@ -97,6 +97,12 @@ method stop*(
 proc peerInfo*(s: Switch): PeerInfo =
   s.localPeerInfo.current()
 
+proc peerId*(s: Switch): PeerId =
+  s.localPeerInfo.peerId()
+
+proc peerAddrs*(s: Switch): seq[MultiAddress] =
+  s.localPeerInfo.peerAddrs()
+
 proc observedAddrManager*(
     s: Switch
 ): AddressManager {.deprecated: "use switch.addressManager".} =
@@ -287,13 +293,15 @@ proc tryMount*[T: LPProtocol](
   ## mount a protocol to the switch, or return why the protocol is invalid
 
   if proto.handler.isNil:
-    return err(MissingHandlerCause)
+    return err(LPResultError.init(MissingHandlerCause))
 
   if proto.codecs.len == 0 or proto.codec.len == 0:
-    return err(MissingCodecCause)
+    return err(LPResultError.init(MissingCodecCause))
 
   if s.started and not proto.started:
-    return err("Protocol needs to be started when mounting to started Switch")
+    return err(
+      LPResultError.init("Protocol needs to be started when mounting to started Switch")
+    )
 
   s.ms.addHandler(proto, matcher)
   if not proto.unadvertised:
@@ -408,7 +416,7 @@ proc accept(s: Switch, transport: Transport) {.async: (raises: []).} =
         s.rejectedConnCloseFuts.trackFut(conn.close())
         s.connManager.triggerTrim()
         if s.rejectedConnCloseFuts.len >= MaxRejectedConnectionCloses:
-          discard await one(s.rejectedConnCloseFuts)
+          discard await race(s.rejectedConnCloseFuts)
         continue
 
       slot.get().trackConnection(conn)
@@ -461,9 +469,8 @@ proc refreshAddresses*(s: Switch) {.async: (raises: [CancelledError]).} =
     return
   s.addressManager.invalidate()
   s.requestAddressRefresh()
-  # `one(s.addressRefreshFut)` gives each caller its own future to wait on, so cancelling refreshAddresses
-  # does not cancel the shared worker or interrupt other callers.
-  discard await one(s.addressRefreshFut)
+  # Each caller can cancel its wait independently of the shared worker.
+  discard await race(s.addressRefreshFut)
 
 proc stop*(s: Switch) {.async: (raises: [CancelledError]).} =
   ## Stop listening on every transport, and

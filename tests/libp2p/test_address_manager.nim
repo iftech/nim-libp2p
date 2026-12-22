@@ -36,12 +36,13 @@ proc makeLocalPeerInfo(
     listenAddrs: seq[MultiAddress] = @[],
     announcedAddrs: seq[MultiAddress] = @[],
     addressPolicy: PeerAddressPolicy = defaultAddressPolicy,
-): LocalPeerInfo {.raises: [LPError].} =
+): LocalPeerInfo =
   manager.setListenAddrs(listenAddrs)
   manager.setAnnouncedAddrs(announcedAddrs)
   manager.setAddressPolicy(addressPolicy)
   let key = PrivateKey.random()
-  LocalPeerInfo.new(key, PeerInfo.new(key)).expect("create local peer info")
+  let peerInfo = PeerInfo.newSignedPeerInfo(key).expect("create peer info")
+  LocalPeerInfo.new(key, peerInfo).expect("create local peer info")
 
 proc resolveAndPublish(
     manager: AddressManager, localPeerInfo: LocalPeerInfo

@@ -175,6 +175,8 @@ proc generateX509*(
 const
   InvalidCertTimeCause* = "invalid certificate time"
   CertParseCause* = "failed to parse certificate"
+  CertValidFromCause = "failed to parse certificate validFrom"
+  CertValidToCause = "failed to parse certificate validTo"
 
 proc parseCertTime(certTime: string): LPResult[DateTime] =
   if certTime.len <= 4 or not certTime.endsWith(" GMT"):
@@ -216,9 +218,9 @@ proc parse*(certificateDer: seq[byte]): LPResult[P2pCertificate] {.raises: [].} 
   let certParsed = cert_parse(certificateDer, DER.cert_format_t()).valueOr:
     return err(error, CertParseCause)
   let validFrom = parseCertTime($certParsed.validFrom).valueOr:
-    return err(error, "failed to parse certificate validFrom")
+    return err(error, CertValidFromCause)
   let validTo = parseCertTime($certParsed.validTo).valueOr:
-    return err(error, "failed to parse certificate validTo")
+    return err(error, CertValidToCause)
 
   ok(
     P2pCertificate(

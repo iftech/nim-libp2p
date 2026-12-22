@@ -51,8 +51,7 @@ suite "Identify":
 
   test "makeIdentifyMsg sends at most the cap of addresses and protocols":
     for extra in [0, 1]:
-      let pi =
-        PeerInfo.newSignedPeerInfo(PrivateKey.random()).expect("create peer snapshot")
+      let pi = PeerInfo.newUnsignedPeerInfo(PrivateKey.random()).get()
       pi.addEntries(MaxIdentifyAddrs + extra, MaxIdentifyProtos + extra)
 
       let msg = makeIdentifyMsg(pi, Opt.none(MultiAddress), sign = false)
@@ -65,7 +64,7 @@ suite "Identify":
     for extra in [0, 1]:
       let
         key = PrivateKey.random()
-        pi = PeerInfo.newSignedPeerInfo(key).expect("create peer snapshot")
+        pi = PeerInfo.newUnsignedPeerInfo(key).get()
       pi.addEntries(MaxIdentifyAddrs + extra, MaxIdentifyProtos + extra)
       let record =
         SignedPeerRecord.init(key, PeerRecord.init(pi.peerId, pi.addrs, 1)).tryGet()
@@ -258,8 +257,7 @@ suite "Identify":
       conn = await transport2.dial(transport1.addrs[0])
 
       expect IdentityNoMatchError:
-        let pi2 =
-          PeerInfo.newSignedPeerInfo(PrivateKey.random()).expect("create peer snapshot")
+        let pi2 = PeerInfo.newUnsignedPeerInfo(PrivateKey.random()).get()
         discard await msDial.select(conn, IdentifyCodec)
         discard await identifyProto2.identify(conn, pi2.peerId)
 
@@ -339,44 +337,40 @@ suite "Identify":
 
       stream = await switch2.dial(switch1, IdentifyPushCodec)
       checkUntilTimeout:
-        IdentifyPushCodec in switch1.peerStore[ProtoBook][switch2.peerInfo.peerId]
-        IdentifyPushCodec in switch2.peerStore[ProtoBook][switch1.peerInfo.peerId]
+        IdentifyPushCodec in switch1.peerStore[ProtoBook][switch2.peerId]
+        IdentifyPushCodec in switch2.peerStore[ProtoBook][switch1.peerId]
 
       check:
         # ensure both IPv4 and IPv6 addresses are used in switch.
-        countAddressesWithPattern(switch1.peerInfo.addrs, TCP_IP4) > 1
-        countAddressesWithPattern(switch1.peerInfo.addrs, TCP_IP6) > 1
-        countAddressesWithPattern(switch2.peerInfo.addrs, TCP_IP4) > 1
-        countAddressesWithPattern(switch2.peerInfo.addrs, TCP_IP6) > 1
+        countAddressesWithPattern(switch1.peerAddrs, TCP_IP4) > 1
+        countAddressesWithPattern(switch1.peerAddrs, TCP_IP6) > 1
+        countAddressesWithPattern(switch2.peerAddrs, TCP_IP4) > 1
+        countAddressesWithPattern(switch2.peerAddrs, TCP_IP6) > 1
 
         # ensure all addresses are advertized.
         # that is, peer store will have all address of other peer.
-        toHashSet(switch1.peerStore[AddressBook][switch2.peerInfo.peerId]) ==
-          toHashSet(switch2.peerInfo.addrs)
-        toHashSet(switch2.peerStore[AddressBook][switch1.peerInfo.peerId]) ==
-          toHashSet(switch1.peerInfo.addrs)
+        toHashSet(switch1.peerStore[AddressBook][switch2.peerId]) ==
+          toHashSet(switch2.peerAddrs)
+        toHashSet(switch2.peerStore[AddressBook][switch1.peerId]) ==
+          toHashSet(switch1.peerAddrs)
 
-        switch1.peerStore[KeyBook][switch2.peerInfo.peerId] == switch2.peerInfo.publicKey
-        switch2.peerStore[KeyBook][switch1.peerInfo.peerId] == switch1.peerInfo.publicKey
+        switch1.peerStore[KeyBook][switch2.peerId] == switch2.peerInfo.publicKey
+        switch2.peerStore[KeyBook][switch1.peerId] == switch1.peerInfo.publicKey
 
-        switch1.peerStore[AgentBook][switch2.peerInfo.peerId] ==
-          switch2.peerInfo.agentVersion
-        switch2.peerStore[AgentBook][switch1.peerInfo.peerId] ==
-          switch1.peerInfo.agentVersion
+        switch1.peerStore[AgentBook][switch2.peerId] == switch2.peerInfo.agentVersion
+        switch2.peerStore[AgentBook][switch1.peerId] == switch1.peerInfo.agentVersion
 
-        switch1.peerStore[ProtoVersionBook][switch2.peerInfo.peerId] ==
+        switch1.peerStore[ProtoVersionBook][switch2.peerId] ==
           switch2.peerInfo.protoVersion
-        switch2.peerStore[ProtoVersionBook][switch1.peerInfo.peerId] ==
+        switch2.peerStore[ProtoVersionBook][switch1.peerId] ==
           switch1.peerInfo.protoVersion
 
-        switch1.peerStore[ProtoBook][switch2.peerInfo.peerId] ==
-          switch2.peerInfo.protocols
-        switch2.peerStore[ProtoBook][switch1.peerInfo.peerId] ==
-          switch1.peerInfo.protocols
+        switch1.peerStore[ProtoBook][switch2.peerId] == switch2.peerInfo.protocols
+        switch2.peerStore[ProtoBook][switch1.peerId] == switch1.peerInfo.protocols
 
-        switch1.peerStore[SPRBook][switch2.peerInfo.peerId] ==
+        switch1.peerStore[SPRBook][switch2.peerId] ==
           switch2.peerInfo.signedPeerRecord.envelope
-        switch2.peerStore[SPRBook][switch1.peerInfo.peerId] ==
+        switch2.peerStore[SPRBook][switch1.peerId] ==
           switch1.peerInfo.signedPeerRecord.envelope
 
     proc closeAll() {.async.} =
@@ -387,7 +381,7 @@ suite "Identify":
 
     asyncTest "simple push identify":
       switch2.localPeerInfo.addProtocol(NewProtocolCodec)
-      let updatedAddrs = switch2.peerInfo.addrs & @[ma("/ip4/127.0.0.1/tcp/5555")]
+      let updatedAddrs = switch2.peerAddrs & @[ma("/ip4/127.0.0.1/tcp/5555")]
       discard switch2.localPeerInfo
         .publishAddresses(
           AddressResolution(
@@ -397,25 +391,23 @@ suite "Identify":
         .get()
 
       check:
-        toHashSet(switch1.peerStore[AddressBook][switch2.peerInfo.peerId]) !=
-          toHashSet(switch2.peerInfo.addrs)
-        switch1.peerStore[ProtoBook][switch2.peerInfo.peerId] !=
-          switch2.peerInfo.protocols
+        toHashSet(switch1.peerStore[AddressBook][switch2.peerId]) !=
+          toHashSet(switch2.peerAddrs)
+        switch1.peerStore[ProtoBook][switch2.peerId] != switch2.peerInfo.protocols
 
       await identifyPush2.push(switch2.peerInfo, stream)
 
       checkUntilTimeout:
-        switch1.peerStore[ProtoBook][switch2.peerInfo.peerId] ==
-          switch2.peerInfo.protocols
+        switch1.peerStore[ProtoBook][switch2.peerId] == switch2.peerInfo.protocols
       checkUntilTimeout:
-        toHashSet(switch1.peerStore[AddressBook][switch2.peerInfo.peerId]) ==
-          toHashSet(switch2.peerInfo.addrs)
+        toHashSet(switch1.peerStore[AddressBook][switch2.peerId]) ==
+          toHashSet(switch2.peerAddrs)
 
       await closeAll()
 
     asyncTest "wrong peer id push identify":
       switch2.localPeerInfo.addProtocol(NewProtocolCodec)
-      let updatedAddrs = switch2.peerInfo.addrs & @[ma("/ip4/127.0.0.1/tcp/5555")]
+      let updatedAddrs = switch2.peerAddrs & @[ma("/ip4/127.0.0.1/tcp/5555")]
       discard switch2.localPeerInfo
         .publishAddresses(
           AddressResolution(
@@ -425,14 +417,12 @@ suite "Identify":
         .get()
 
       check:
-        toHashSet(switch1.peerStore[AddressBook][switch2.peerInfo.peerId]) !=
-          toHashSet(switch2.peerInfo.addrs)
-        switch1.peerStore[ProtoBook][switch2.peerInfo.peerId] !=
-          switch2.peerInfo.protocols
+        toHashSet(switch1.peerStore[AddressBook][switch2.peerId]) !=
+          toHashSet(switch2.peerAddrs)
+        switch1.peerStore[ProtoBook][switch2.peerId] != switch2.peerInfo.protocols
 
-      let oldPeerId = switch2.peerInfo.peerId
-      let wrongPeerInfo =
-        PeerInfo.newSignedPeerInfo(PrivateKey.random()).expect("create peer snapshot")
+      let oldPeerId = switch2.peerId
+      let wrongPeerInfo = PeerInfo.newSignedPeerInfo(PrivateKey.random()).get()
 
       await identifyPush2.push(wrongPeerInfo, stream)
 
@@ -463,14 +453,14 @@ suite "Identify":
       await client.stop()
 
     check:
-      countAddressesWithPattern(server.peerInfo.addrs, TCP_IP4) == 1
-      countAddressesWithPattern(server.peerInfo.addrs, QUIC_V1) == 1
+      countAddressesWithPattern(server.peerAddrs, TCP_IP4) == 1
+      countAddressesWithPattern(server.peerAddrs, QUIC_V1) == 1
 
     # Connect and request identify
     await client.connect(server)
 
     # The client's peerStore should now have the server's info including addresses via identify
-    let storedAddrs = client.peerStore[AddressBook][server.peerInfo.peerId]
+    let storedAddrs = client.peerStore[AddressBook][server.peerId]
     check countAddressesWithPattern(storedAddrs, QUIC_V1) == 1
 
   asyncTest "outgoing identify resets when the peer answers `na`":
@@ -508,7 +498,7 @@ suite "Identify":
 
     let
       key = PrivateKey.random()
-      remoteInfo = PeerInfo.newSignedPeerInfo(key).expect("create peer snapshot")
+      remoteInfo = PeerInfo.newSignedPeerInfo(key).get()
       localInfo = LocalPeerInfo.new(key, remoteInfo).expect("create local peer info")
       peerStore = PeerStore.new(Identify.new(localInfo))
     let identifyFut = peerStore.identify(muxDialer, Direction.Out)
@@ -553,7 +543,7 @@ suite "Identify":
 
     let
       key = PrivateKey.random()
-      snapshot = PeerInfo.newSignedPeerInfo(key).expect("create peer snapshot")
+      snapshot = PeerInfo.newSignedPeerInfo(key).get()
       localInfo = LocalPeerInfo.new(key, snapshot).expect("create local peer info")
       peerStore = PeerStore.new(Identify.new(localInfo))
       ms = MultistreamSelect.new()

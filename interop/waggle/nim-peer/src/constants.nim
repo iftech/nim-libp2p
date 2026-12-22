@@ -18,4 +18,6 @@ const
   MetadataOnlyKind* = 0.byte
   PayloadKind* = 1.byte
   EmptyFieldsKind* = 2.byte
-  FixtureKinds* = [MetadataOnlyKind, PayloadKind, EmptyFieldsKind]
+  AbsentKind* = 3.byte
+  EmptyIdKind* = 4.byte
+  FixtureKinds* = MetadataOnlyKind .. EmptyIdKind

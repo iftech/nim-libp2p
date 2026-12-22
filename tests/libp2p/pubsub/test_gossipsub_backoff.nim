@@ -173,21 +173,25 @@ suite "GossipSub backoff table":
       peers[0].behaviourPenalty == 0.0
 
   asyncTest "rebalanceMesh above dHigh does not copy the backoff table":
-    # 20 mesh peers: rebalanceMesh prunes down to d and re-reads the table
-    let (gossipSub, conns, _) =
-      setupGossipSubWithPeers(20, topic, populateGossipsub = true, populateMesh = true)
-    defer:
-      await teardownGossipSub(gossipSub, conns)
-    gossipSub.addDeparted(Moment.now() + 1.minutes)
-    let before = gossipSub.mesh[topic].len
-    let rebalanced = bytesAllocated:
-      gossipSub.rebalanceMesh(topic)
+    # Keep pruning and logging work fixed while increasing the backoff table.
+    var allocated: array[2, int]
+    for i in 0 .. 1:
+      let (gossipSub, conns, _) = setupGossipSubWithPeers(
+        20, topic, populateGossipsub = true, populateMesh = true
+      )
+      defer:
+        await teardownGossipSub(gossipSub, conns)
+      if i == 1:
+        gossipSub.addDeparted(Moment.now() + 1.minutes)
+      allocated[i] = bytesAllocated:
+        gossipSub.rebalanceMesh(topic)
+
+      check gossipSub.mesh[topic].len == gossipSub.parameters.d
 
     when not defined(gcDestructors):
-      checkpoint "rebalanceMesh above dHigh " & $rebalanced & " bytes"
-      check rebalanced < copied
-    check:
-      gossipSub.mesh[topic].len < before
+      checkpoint "rebalanceMesh above dHigh: empty backoff " & $allocated[0] &
+        " bytes, large backoff " & $allocated[1] & " bytes"
+      check allocated[1] - allocated[0] < copied
 
   asyncTest "rebalanceMesh - opportunistic grafting skips just-pruned peers":
     let (gossipSub, conns, peers) =

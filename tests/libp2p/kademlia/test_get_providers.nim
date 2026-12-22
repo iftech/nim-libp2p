@@ -14,7 +14,11 @@ suite "KadDHT - Get Providers":
     checkTrackers()
 
   asyncTest "Get providers uses iterative lookup":
-    let kads = setupKadSwitches(4, republishProvidedKeysInterval = 1.seconds())
+    let kads = setupKadSwitches(
+      4,
+      republishProvidedKeysInterval = 1.seconds(),
+      providerExpirationInterval = DefaultProviderExpirationInterval,
+    )
     startAndDeferStop(kads)
 
     # topology: kads[0] <-> kads[1] <-> kads[2] <-> kads[3]
@@ -53,8 +57,11 @@ suite "KadDHT - Get Providers":
 
   asyncTest "Get providers updates routing table with closerPeers when no providers are returned":
     # kads[2] <---> kads[0] (hub) <---> kads[1]
-    let kads =
-      setupKadSwitches(3, PermissiveValidator(), CandSelector(), @[], 1.seconds)
+    let kads = setupKadSwitches(
+      3,
+      republishProvidedKeysInterval = 1.seconds,
+      providerExpirationInterval = DefaultProviderExpirationInterval,
+    )
     startAndDeferStop(kads)
 
     await connectHub(kads[0], kads[1 ..^ 1])
@@ -75,8 +82,11 @@ suite "KadDHT - Get Providers":
 
   asyncTest "Get providers updates routing table with closerPeers (with providers)":
     # kads[2] <---> kads[0] (hub) <---> kads[1]
-    let kads =
-      setupKadSwitches(3, PermissiveValidator(), CandSelector(), @[], 1.seconds)
+    let kads = setupKadSwitches(
+      3,
+      republishProvidedKeysInterval = 1.seconds,
+      providerExpirationInterval = DefaultProviderExpirationInterval,
+    )
     startAndDeferStop(kads)
 
     await connectHub(kads[0], kads[1 ..^ 1])
@@ -100,7 +110,11 @@ suite "KadDHT - Get Providers":
 
   asyncTest "Get providers uses multihash for CID convergence":
     # Long republish interval so the background heartbeat doesn't race getProviders dials.
-    let kads = setupKadSwitches(2, republishProvidedKeysInterval = chronos.hours(1))
+    let kads = setupKadSwitches(
+      2,
+      republishProvidedKeysInterval = chronos.hours(1),
+      providerExpirationInterval = DefaultProviderExpirationInterval,
+    )
     startAndDeferStop(kads)
 
     await connect(kads[0], kads[1])
@@ -130,7 +144,11 @@ suite "KadDHT - Get Providers":
 
   asyncTest "Get providers includes self when querying node is a provider":
     # Long republish interval so the background heartbeat doesn't race getProviders dials.
-    let kads = setupKadSwitches(2, republishProvidedKeysInterval = chronos.hours(1))
+    let kads = setupKadSwitches(
+      2,
+      republishProvidedKeysInterval = chronos.hours(1),
+      providerExpirationInterval = DefaultProviderExpirationInterval,
+    )
     startAndDeferStop(kads)
 
     await connect(kads[0], kads[1])
@@ -142,13 +160,20 @@ suite "KadDHT - Get Providers":
     # kads[1] is also a provider for the key
     kads[1].markProvided(key)
 
-    let providers = await kads[0].getProviders(key)
+    var received: seq[Provider]
+    let providers = await kads[0].getProviders(
+      key,
+      proc(newProviders: seq[Provider]) {.gcsafe, raises: [].} =
+        received.add(newProviders),
+    )
 
     # Both kads[0] (self) and kads[1] should be included
     check:
       providers.len() == 2
       providers.containsPeer(kads[0])
       providers.containsPeer(kads[1])
+      received.len() == providers.len()
+      received.toHashSet() == providers
 
   asyncTest "Get providers deduplicates provider entries from multiple nodes":
     # Topology: kads[0] <-> kads[1], kads[0] <-> kads[2], kads[3] provider
@@ -172,6 +197,42 @@ suite "KadDHT - Get Providers":
     check:
       providers.len() == 1
       providers.containsPeer(kads[3])
+
+  asyncTest "Get providers notifies each new provider once, in batches":
+    # Topology: kads[0] <-> kads[1], kads[0] <-> kads[2]
+    let kads = setupKadSwitches(6)
+    startAndDeferStop(kads)
+
+    await connect(kads[0], kads[1])
+    await connect(kads[0], kads[2])
+
+    let key = @[1.byte, 2, 3, 4, 5]
+    let shared = kads[3].toPeer()
+
+    # kads[1] and kads[2] both reply with kads[3], and each with one more provider
+    kads[1].seedProvider(key, shared)
+    kads[1].seedProvider(key, kads[4].toPeer())
+    kads[2].seedProvider(key, shared)
+    kads[2].seedProvider(key, kads[5].toPeer())
+
+    var received: seq[Provider]
+    var batchCount = 0
+    let providers = await kads[0].getProviders(
+      key,
+      proc(newProviders: seq[Provider]) {.gcsafe, raises: [].} =
+        batchCount.inc()
+        received.add(newProviders),
+    )
+
+    # Because kads[0] is connected to kads[1] and kads[2] we are
+    # sure that we will receive 2 batches.
+    # They reply with kads[3] + another provider, so each reply contains 2 providers.
+    # Because kads[3] is shared between kads[1] and kads[2], we should receive it once.
+    # So the total providers received should be 3.
+    check:
+      batchCount == 2
+      received.len() == 3
+      received.toHashSet() == providers
 
   asyncTest "Get providers filters out invalid provider IDs":
     let key = Key.fromBytes(@[1.byte, 2, 3, 4, 5])
@@ -198,7 +259,11 @@ suite "KadDHT - Get Providers":
       providers.containsPeer(provider)
 
   asyncTest "Get providers serves addresses only before the address TTL":
-    let kads = setupKadSwitches(4, republishProvidedKeysInterval = chronos.hours(1))
+    let kads = setupKadSwitches(
+      4,
+      republishProvidedKeysInterval = chronos.hours(1),
+      providerExpirationInterval = DefaultProviderExpirationInterval,
+    )
     startAndDeferStop(kads)
 
     await connectChain(kads[0 .. 1])
@@ -322,14 +387,13 @@ suite "KadDHT - Get Providers":
     let key = @[1.byte, 2, 3, 4, 5]
 
     # Directly call dispatchGetProviders to capture the raw response
-    let response =
-      await kads[1].dispatchGetProviders(kads[0].switch.peerInfo.peerId, key)
+    let response = await kads[1].dispatchGetProviders(kads[0].switch.peerId, key)
 
     let
       hasher = kads[0].rtable.config.hasher
       expected = kads[0]
         .getPeersFromRoutingTable()
-        .filterIt(it != kads[1].switch.peerInfo.peerId)
+        .filterIt(it != kads[1].switch.peerId)
         .sortPeers(key, hasher)[0 ..< k]
 
     # kads[0] knows more than k peers but should only return the k closest ones
@@ -341,7 +405,11 @@ suite "KadDHT - Get Providers":
     # Topology: kads[0] <-> kads[1] <-> kads[2] <-> kads[3] <-> kads[4]
     # Use a long republishProvidedKeysInterval so the background republish heartbeat
     # doesn't fire during the test and race with getProviders dials.
-    let kads = setupKadSwitches(5, republishProvidedKeysInterval = chronos.hours(1))
+    let kads = setupKadSwitches(
+      5,
+      republishProvidedKeysInterval = chronos.hours(1),
+      providerExpirationInterval = DefaultProviderExpirationInterval,
+    )
     startAndDeferStop(kads)
 
     await connectChain(kads)
@@ -370,14 +438,13 @@ suite "KadDHT - Get Providers":
     startAndDeferStop(@[a, b, c])
 
     let
-      bId = b.switch.peerInfo.peerId
-      bListenAddrs = b.switch.peerInfo.addrs
+      bId = b.switch.peerId
+      bListenAddrs = b.switch.peerAddrs
       providerKey = @[1.byte, 2, 3, 4, 5]
 
     await b.switch.connect(a.switch)
-    discard (await b.dispatchFindNode(a.switch.peerInfo.peerId, bId.toKey())).expect(
-      "FIND_NODE reply"
-    )
+    discard
+      (await b.dispatchFindNode(a.switch.peerId, bId.toKey())).expect("FIND_NODE reply")
     check a.switch.peerStore[AddressBook][bId].allIt(it in bListenAddrs)
 
     discard (await sendAddProviderAndGetStatus(b, a, providerKey)).expect(
@@ -387,8 +454,7 @@ suite "KadDHT - Get Providers":
       bListenAddrs.allIt(it in a.switch.peerStore[AddressBook][bId])
 
     await c.switch.connect(a.switch)
-    let reply =
-      (await c.dispatchGetProviders(a.switch.peerInfo.peerId, providerKey)).value()
+    let reply = (await c.dispatchGetProviders(a.switch.peerId, providerKey)).value()
     let bProvider = reply.providerPeers.filterIt(it.id == bId.getBytes())
     let bCloser = reply.closerPeers.filterIt(it.id == bId.getBytes())
     check:

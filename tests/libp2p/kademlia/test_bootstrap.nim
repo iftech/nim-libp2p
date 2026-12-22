@@ -216,8 +216,7 @@ suite "KadDHT Bootstrap Component":
     startAndDeferStop(@[hubKad])
 
     let kads = setupKadSwitches(
-      9,
-      bootstrapNodes = @[(hubKad.switch.peerInfo.peerId, hubKad.switch.peerInfo.addrs)],
+      9, bootstrapNodes = @[(hubKad.switch.peerId, hubKad.switch.peerAddrs)]
     )
 
     # The nodes bootstrap at the same instant, so the hub admits no one yet when
@@ -257,7 +256,7 @@ suite "KadDHT Bootstrap Component":
     startAndDeferStop(@[hub, leaf])
     await connect(hub, leaf)
 
-    let leafId = leaf.switch.peerInfo.peerId
+    let leafId = leaf.switch.peerId
     check hub.hasKey(leafId.toKey())
 
     # Stop the leaf so the next probe fails, then age hub's entry past grace.
@@ -276,7 +275,7 @@ suite "KadDHT Bootstrap Component":
     startAndDeferStop(@[hub, leaf])
     await connect(hub, leaf)
 
-    let leafId = leaf.switch.peerInfo.peerId
+    let leafId = leaf.switch.peerId
     check hub.hasKey(leafId.toKey())
 
     # Age past grace so a probe is required; leaf is still alive.
@@ -294,7 +293,7 @@ suite "KadDHT Bootstrap Component":
     startAndDeferStop(@[hub, leaf])
     await connect(hub, leaf)
 
-    let leafId = leaf.switch.peerInfo.peerId
+    let leafId = leaf.switch.peerId
     await leaf.stop()
     await leaf.switch.stop()
 
@@ -387,7 +386,7 @@ suite "KadDHT Bootstrap Component":
     startAndDeferStop(@[hub, leaf])
     await connect(hub, leaf)
 
-    let leafId = leaf.switch.peerInfo.peerId
+    let leafId = leaf.switch.peerId
     check hub.hasKey(leafId.toKey())
 
     await leaf.stop()
@@ -434,7 +433,7 @@ suite "KadDHT Bootstrap Component":
     startAndDeferStop(@[hub, leaf])
     await connect(hub, leaf)
 
-    let leafId = leaf.switch.peerInfo.peerId
+    let leafId = leaf.switch.peerId
     await leaf.stop()
     await leaf.switch.stop()
     agePeerPastLivenessGrace(hub.rtable, leafId.toKey())

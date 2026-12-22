@@ -96,8 +96,8 @@ suite "FloodSub Component", timeout = 120.seconds:
 
     when defined(libp2p_agents_metrics):
       let
-        agentA = nodes[0].peers[nodes[1].switch.peerInfo.peerId].shortAgent
-        agentB = nodes[1].peers[nodes[0].switch.peerInfo.peerId].shortAgent
+        agentA = nodes[0].peers[nodes[1].switch.peerId].shortAgent
+        agentB = nodes[1].peers[nodes[0].switch.peerId].shortAgent
       check:
         agentA == "nim-libp2p"
         agentB == "nim-libp2p"
@@ -327,7 +327,7 @@ suite "FloodSub Component", timeout = 120.seconds:
     waitSubscribeStar(nodes, topic)
 
     # Fires when bigNode re-opens its send stream to smallNode.
-    let smallPeer = bigNode.peers[smallNode.switch.peerInfo.peerId]
+    let smallPeer = bigNode.peers[smallNode.switch.peerId]
     let reopened = newAsyncEvent()
     let onEvent = smallPeer.onEvent
     smallPeer.onEvent = proc(
@@ -492,7 +492,7 @@ suite "FloodSub Component", timeout = 120.seconds:
     node.subscribe(topic, voidTopicHandler)
     node.msgIdProvider = failingMsgIdProvider
 
-    let msg = Message.init(peer.peerId, "bar".toBytes(), topic, Opt.some(1'u64))
+    let msg = Message.init(peer.peerId, "bar".toBytes(), topic, 1'u64)
     await node.rpcHandler(peer, RPCMsg.withMessages(msg).encode(false))
 
     let bucket = peer.overheadRateLimitOpt.get()
@@ -509,7 +509,7 @@ suite "FloodSub Component", timeout = 120.seconds:
     node.msgIdProvider = failingMsgIdProvider
     node.disconnectPeerAboveRateLimit = true
 
-    let msg = Message.init(peer.peerId, "bar".toBytes(), topic, Opt.some(1'u64))
+    let msg = Message.init(peer.peerId, "bar".toBytes(), topic, 1'u64)
 
     expect PeerRateLimitError:
       await node.rpcHandler(peer, RPCMsg.withMessages(msg).encode(false))

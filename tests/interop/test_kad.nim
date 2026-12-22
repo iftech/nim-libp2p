@@ -39,9 +39,7 @@ suite "KadDHT Interop Tests with Nim nodes":
     defer:
       await switch.stop()
 
-    check await kadInteropTest(
-      ourAddress, $switch.peerInfo.addrs[0], switch.peerInfo.peerId
-    )
+    check await kadInteropTest(ourAddress, $switch.peerAddrs[0], switch.peerId)
 
   asyncTest "Fails when peer lacks KadDHT protocol":
     # No KadDHT mounted
@@ -52,7 +50,7 @@ suite "KadDHT Interop Tests with Nim nodes":
       await switch.stop()
 
     check not await kadInteropTest(
-      ourAddress, $switch.peerInfo.addrs[0], switch.peerInfo.peerId, timeout = 3.seconds
+      ourAddress, $switch.peerAddrs[0], switch.peerId, timeout = 3.seconds
     )
 
   asyncTest "Fails when peer is unreachable":

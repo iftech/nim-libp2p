@@ -190,8 +190,8 @@ suite "Tor transport":
     serverSwitch.mount(testProto)
     await serverSwitch.start()
 
-    let serverPeerId = serverSwitch.peerInfo.peerId
-    let serverAddress = serverSwitch.peerInfo.addrs
+    let serverPeerId = serverSwitch.peerId
+    let serverAddress = serverSwitch.peerAddrs
 
     proc startClient() {.async.} =
       let clientSwitch =
