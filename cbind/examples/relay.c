@@ -72,7 +72,7 @@ static void on_reserve(int ec, const ReservationResponse *reply, const char *em,
 // The relay is a circuit-relay server; source and destination are relay clients
 // so they can reserve slots and dial /p2p-circuit addresses.
 static LibP2PCtx *createNode(const char *addr, const char *label, bool client) {
-  NimFfiStr slot = nimffi_str(addr);
+  const char *slot = addr;
   Libp2pConfig cfg;
   memset(&cfg, 0, sizeof(cfg));
   cfg.addrs.data = &slot;
@@ -100,9 +100,8 @@ int main(void) {
 
   libp2p_ctx_add_on_incoming_stream_listener(dst, onIncomingStream, NULL);
 
-  if (!AWAIT_BOOL(
-          bw, libp2p_ctx_mount_protocol(dst, nimffi_str(Proto), on_bool, &bw),
-          "mount") ||
+  if (!AWAIT_BOOL(bw, libp2p_ctx_mount_protocol(dst, Proto, on_bool, &bw),
+                  "mount") ||
       !AWAIT_BOOL(bw, libp2p_ctx_start(relay, on_bool, &bw), "start relay") ||
       !AWAIT_BOOL(bw, libp2p_ctx_start(dst, on_bool, &bw), "start dst") ||
       !AWAIT_BOOL(bw, libp2p_ctx_start(src, on_bool, &bw), "start src"))
@@ -116,15 +115,15 @@ int main(void) {
 
   // Dst connects to the relay and reserves a slot so the relay forwards circuit
   // traffic addressed to it.
-  NimFfiStr relayAddrs[MAX_ADDRS];
+  const char *relayAddrs[MAX_ADDRS];
   for (size_t i = 0; i < relayInfo.naddrs; i++)
-    relayAddrs[i] = nimffi_str(relayInfo.addrs[i]);
+    relayAddrs[i] = relayInfo.addrs[i];
   ConnectRequest connReq = {
-      nimffi_str(relayInfo.peerId), {relayAddrs, relayInfo.naddrs}, 0};
+      relayInfo.peerId, {relayAddrs, relayInfo.naddrs}, 0};
   if (!AWAIT_BOOL(bw, libp2p_ctx_connect(dst, &connReq, on_bool, &bw),
                   "dst -> relay"))
     goto cleanup;
-  CircuitRelayReserveRequest resReq = {nimffi_str(relayInfo.peerId),
+  CircuitRelayReserveRequest resReq = {relayInfo.peerId,
                                        {relayAddrs, relayInfo.naddrs}};
   if (!AWAIT_BOOL(
           bw, libp2p_ctx_circuit_relay_reserve(dst, &resReq, on_reserve, &bw),
@@ -138,8 +137,7 @@ int main(void) {
            relayInfo.addrs[0], relayInfo.peerId);
   DialWaiter dw;
   memset(&dw, 0, sizeof(dw));
-  DialCircuitRelayRequest dialReq = {nimffi_str(dstInfo.peerId),
-                                     nimffi_str(circuit), nimffi_str(Proto), 0};
+  DialCircuitRelayRequest dialReq = {dstInfo.peerId, circuit, Proto, 0};
   libp2p_ctx_dial_circuit_relay(src, &dialReq, on_dial, &dw);
   wait_done(&dw.done);
   if (dw.err_code != 0) {

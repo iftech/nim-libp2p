@@ -116,6 +116,10 @@ type
     gcsafe, async: (raises: [CancelledError])
   .}
 
+  ExpectedConnection = object
+    fut: Future[Muxer]
+    dialedBypass: bool
+
   ConnManager* = ref object of RootObj
     running: bool
     muxerStore: MuxerStore
@@ -131,7 +135,7 @@ type
     readyWaiters: Table[PeerId, int]
     readyPeers: HashSet[PeerId]
     joinedPeers: HashSet[PeerId]
-    expectedConnectionsOverLimit: Table[(PeerId, Direction), Future[Muxer]]
+    expectedConnections: Table[(PeerId, Direction), ExpectedConnection]
     peerStore*: PeerStore
     watermark: Opt[WatermarkPolicy]
     connectedAt: Table[PeerId, Moment]
@@ -445,21 +449,21 @@ proc triggerPeerEvents*(
 proc expectConnection*(
     c: ConnManager, p: PeerId, dir: Direction
 ): Future[Muxer] {.async: (raises: [AlreadyExpectingConnectionError, CancelledError]).} =
-  ## Wait for a peer to connect to us. This will bypass the `MaxConnectionsPerPeer`
+  ## Wait for the next connection of `p` in direction `dir`, also above `maxConnsPerPeer`.
   let key = (p, dir)
-  if key in c.expectedConnectionsOverLimit:
+  if key in c.expectedConnections:
     raise newException(
       AlreadyExpectingConnectionError,
       "Already expecting an incoming connection from that peer: " & shortLog(p),
     )
 
   let future = Future[Muxer].Raising([CancelledError]).init()
-  c.expectedConnectionsOverLimit[key] = future
+  c.expectedConnections[key] = ExpectedConnection(fut: future)
 
   try:
     return await future
   finally:
-    c.expectedConnectionsOverLimit.del(key)
+    c.expectedConnections.del(key)
 
 proc contains*(c: ConnManager, peerId: PeerId): bool =
   return c.muxerStore.contains(peerId)
@@ -554,9 +558,9 @@ proc startTrimLoop(c: ConnManager) =
       c.trimLoopFut = c.runTrimLoop(wm.periodicTrimInterval)
 
 proc storeMuxer*(
-    c: ConnManager, muxer: Muxer
+    c: ConnManager, muxer: Muxer, dialed = false
 ): Future[Result[void, string]] {.async: (raises: [CancelledError]).} =
-  ## store the connection and muxer
+  ## Store the muxer; a `dialed` one passes the per-peer limit once per expectation.
 
   if muxer.isNil:
     return err(ConnMgrNilMuxerCause)
@@ -573,17 +577,23 @@ proc storeMuxer*(
     peerConnsCount = c.muxerStore.count(peerId)
     isNewPeer = peerConnsCount == 0
 
-  if peerConnsCount >= c.maxConnsPerPeer:
-    let key = (peerId, dir)
-    let expectedConn = c.expectedConnectionsOverLimit.getOrDefault(key)
-    if expectedConn != nil and not expectedConn.finished:
-      expectedConn.complete(muxer)
-    else:
-      trace "Per peer connections limit reached", conns = peerConnsCount, peerId
-      return err(ConnMgrPeerLimitCause)
+  let
+    key = (peerId, dir)
+    expected = c.expectedConnections.getOrDefault(key)
+    isExpected = not expected.fut.isNil() and not expected.fut.finished()
+    overLimit = peerConnsCount >= c.maxConnsPerPeer
+  if overLimit and (not isExpected or (dialed and expected.dialedBypass)):
+    trace "Per peer connections limit reached", conns = peerConnsCount, peerId
+    return err(ConnMgrPeerLimitCause)
 
   if not c.muxerStore.add(muxer):
     return err(ConnMgrMuxerStoredCause)
+
+  if isExpected and not dialed:
+    expected.fut.complete(muxer)
+  elif isExpected and overLimit:
+    c.expectedConnections.withValue(key, entry):
+      entry.dialedBypass = true
 
   libp2p_peers.set(c.muxerStore.countPeers().int64)
   libp2p_connections_opened.inc(labelValues = [metricLabel(dir)])
@@ -935,11 +945,11 @@ proc stop*(c: ConnManager) {.async: (raises: [CancelledError]).} =
   await c.slotMonitorFuts.cancelAndWait()
   c.slotMonitorFuts = @[]
 
-  let expected = c.expectedConnectionsOverLimit
-  c.expectedConnectionsOverLimit.clear()
+  let expected = c.expectedConnections
+  c.expectedConnections.clear()
 
-  for _, fut in expected:
-    await fut.cancelAndWait()
+  for _, entry in expected:
+    await entry.fut.cancelAndWait()
 
   let readyEvents = c.readyEvents
   for _, readyEvent in readyEvents:

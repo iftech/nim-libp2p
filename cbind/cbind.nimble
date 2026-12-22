@@ -121,8 +121,8 @@ proc buildFfiLib(san = "", capacity = EventQueueCapacity, buildDir = "../build")
   exec "nim c --out:" & buildDir & "/liblibp2p." & ffiLibExt() &
     " --threads:on --app:lib --opt:size --noMain -d:metrics" & sanFlags &
     " -d:chronicles_runtime_filtering=on -d:chronicles_timestamps=RfcUtcTime" &
-    " -d:ffiThreadExitTimeoutMs=5000 -d:EventQueueCapacity=" & $capacity & ffiDepPaths() &
-    " --nimMainPrefix:liblibp2p --nimcache:" & nimcache & " libp2p.nim"
+    " -d:ffiThreadExitTimeoutMs=5000 -d:ffiEventQueueCapacity=" & $capacity &
+    ffiDepPaths() & " --nimMainPrefix:liblibp2p --nimcache:" & nimcache & " libp2p.nim"
 
 task buildffi, "Build the FFI shared library":
   buildFfiLib()

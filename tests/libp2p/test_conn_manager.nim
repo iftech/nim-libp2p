@@ -237,6 +237,48 @@ suite "Connection Manager":
 
     await allFuturesRaising(muxs.mapIt(it.close()))
 
+  asyncTest "expect connection from peer below per peer limit":
+    let connMngr = newMaxTotal(maxConnsPerPeer = 4)
+    let muxs = @[makeMuxer(peerId), makeMuxer(peerId, Out), makeMuxer(peerId)]
+
+    check (await connMngr.storeMuxer(muxs[0])).isOk()
+
+    let waitedConn = connMngr.expectConnection(peerId, In)
+    checkpoint "a muxer that fails to store does not complete the expectation"
+    check (await connMngr.storeMuxer(muxs[0])).isErr()
+    check not waitedConn.finished()
+
+    check (await connMngr.storeMuxer(muxs[1])).isOk()
+    check not waitedConn.finished()
+
+    check (await connMngr.storeMuxer(muxs[2])).isOk()
+    check (await waitedConn) == muxs[2]
+
+    await connMngr.stop()
+    await allFuturesRaising(muxs.mapIt(it.close()))
+
+  asyncTest "dialed connection bypasses per peer limit without completing expectation":
+    let connMngr = newMaxTotal(maxConnsPerPeer = 1)
+    let muxs =
+      @[makeMuxer(peerId), makeMuxer(peerId), makeMuxer(peerId), makeMuxer(peerId)]
+
+    check (await connMngr.storeMuxer(muxs[0])).isOk()
+
+    let waitedConn = connMngr.expectConnection(peerId, In)
+    # DCUtR cancels its dials when the expectation completes, which closes this dial.
+    check (await connMngr.storeMuxer(muxs[1], dialed = true)).isOk()
+    check not waitedConn.finished()
+
+    checkpoint "only one dialed muxer passes the limit per expectation"
+    check (await connMngr.storeMuxer(muxs[2], dialed = true)).isErr()
+    check not waitedConn.finished()
+
+    check (await connMngr.storeMuxer(muxs[3])).isOk()
+    check (await waitedConn) == muxs[3]
+
+    await connMngr.stop()
+    await allFuturesRaising(muxs.mapIt(it.close()))
+
   asyncTest "cleanup on connection close":
     let connMngr = newMaxTotal()
     let muxer = makeMuxer(peerId)

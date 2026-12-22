@@ -155,7 +155,7 @@ static bool openUnreleased(LibP2PCtx *client, const DialRequest *dialReq) {
 }
 
 static LibP2PCtx *createNode(const char *listenAddr, const char *label) {
-  NimFfiStr addrSlot = nimffi_str(listenAddr);
+  const char *addrSlot = listenAddr;
   Libp2pConfig cfg;
   memset(&cfg, 0, sizeof(cfg));
   cfg.addrs.data = &addrSlot;
@@ -175,8 +175,7 @@ int main(void) {
 
   BoolWaiter bw;
   if (!AWAIT_BOOL(bw,
-                  libp2p_ctx_mount_protocol(server, nimffi_str(EchoProto),
-                                            on_bool, &bw),
+                  libp2p_ctx_mount_protocol(server, EchoProto, on_bool, &bw),
                   "mount_protocol") ||
       !AWAIT_BOOL(bw, libp2p_ctx_start(server, on_bool, &bw), "start server")) {
     libp2p_ctx_destroy(server);
@@ -203,20 +202,16 @@ int main(void) {
     goto cleanup;
 
   // Addrs on the dial connect the peer and open the stream in one call.
-  NimFfiStr dialAddrs[MAX_ADDRS];
+  const char *dialAddrs[MAX_ADDRS];
   for (size_t i = 0; i < pw.naddrs; i++)
-    dialAddrs[i] = nimffi_str(pw.addrs[i]);
-  DialRequest dialWithAddrs = {nimffi_str(pw.peerId),
-                               nimffi_str(EchoProto),
-                               {dialAddrs, pw.naddrs},
-                               false,
-                               0};
+    dialAddrs[i] = pw.addrs[i];
+  DialRequest dialWithAddrs = {
+      pw.peerId, EchoProto, {dialAddrs, pw.naddrs}, false, 0};
   if (!echoRoundTrip(client, server, &dialWithAddrs, "hello from cbind echo"))
     goto cleanup;
 
   // Without addrs the dial opens a second stream over that same connection.
-  DialRequest dialConnected = {
-      nimffi_str(pw.peerId), nimffi_str(EchoProto), {NULL, 0}, false, 0};
+  DialRequest dialConnected = {pw.peerId, EchoProto, {NULL, 0}, false, 0};
   if (!echoRoundTrip(client, server, &dialConnected, "hello again"))
     goto cleanup;
 
