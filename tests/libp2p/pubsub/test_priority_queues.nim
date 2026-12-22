@@ -11,7 +11,7 @@ import ../../../libp2p/protocols/pubsub/gossipsub/types
 import ../../../libp2p/protocols/pubsub/rpc/[messages, protobuf]
 import ../../../libp2p/stream/bridgestream
 import ../../../libp2p/utils/future
-import ../../tools/[unittest, crypto, stall_stream, futures]
+import ../../tools/[unittest, crypto, stall_stream, futures, metrics_utils]
 import ./extensions/extension_recording
 import ./peer_helpers
 
@@ -382,6 +382,10 @@ suite "Priority queue behavior":
       await conn.close()
       await peer.stopTasks()
 
+    let
+      empty = metricValue(libp2p_pubsub_encoded_send_attempts_rejected, ["empty"])
+      oversized =
+        metricValue(libp2p_pubsub_encoded_send_attempts_rejected, ["oversized"])
     let emptyFut = peer.sendEncoded(newSeq[byte](0), MessagePriority.Medium)
     let oversizedFut =
       peer.sendEncoded(newSeq[byte](maxSize + 1), MessagePriority.Medium)
@@ -389,6 +393,9 @@ suite "Priority queue behavior":
     check:
       emptyFut.finished
       oversizedFut.finished
+      metricValue(libp2p_pubsub_encoded_send_attempts_rejected, ["empty"]) == empty + 1
+      metricValue(libp2p_pubsub_encoded_send_attempts_rejected, ["oversized"]) ==
+        oversized + 1
       conn.pendingWrites.len == 0
       peer.slowPeerPenalty == 0.0
       not disconnectRequestedForTest[]

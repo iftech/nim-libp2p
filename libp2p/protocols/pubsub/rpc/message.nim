@@ -26,6 +26,8 @@ const
 declareCounter(
   libp2p_pubsub_sig_verify_success, "pubsub successfully validated messages"
 )
+# Overlaps GossipSub's received_messages_dropped{reason="signature"}, but also
+# counts other callers and excludes failures to extract the public key.
 declareCounter(libp2p_pubsub_sig_verify_failure, "pubsub failed validated messages")
 
 func defaultMsgIdProvider*(m: Message): Result[MessageId, ValidationResult] =

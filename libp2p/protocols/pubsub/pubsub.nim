@@ -51,7 +51,10 @@ declareGauge(
 declareCounter(
   libp2p_pubsub_validation_success, "pubsub successfully validated messages"
 )
+# For GossipSub these overlap received_messages_dropped{reason="validation_reject"};
+# this shared counter also includes other PubSub implementations and callers.
 declareCounter(libp2p_pubsub_validation_failure, "pubsub failed validated messages")
+# Similarly overlaps received_messages_dropped{reason="validation_ignore"}.
 declareCounter(libp2p_pubsub_validation_ignore, "pubsub ignore validated messages")
 
 declarePublicCounter(

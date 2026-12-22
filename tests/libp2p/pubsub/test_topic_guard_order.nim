@@ -13,7 +13,7 @@ import
   ../../../libp2p/protocols/pubsub/[
     floodsub, gossipsub, pubsubpeer, rpc/message, rpc/messages, rpc/protobuf, timedcache
   ]
-import ../../tools/[crypto, unittest]
+import ../../tools/[crypto, metrics_utils, unittest]
 import utils
 
 const
@@ -54,9 +54,13 @@ suite "GossipSub topic guard before message id":
     gossipSub.msgIdProvider = counter.provider()
     let peer = peers[0]
 
+    let dropped =
+      metricValue(libp2p_gossipsub_received_messages_dropped, ["unsubscribed"])
     await gossipSub.rpcHandler(peer, RPCMsg.withMessages(anonMsg(other)).encode(false))
 
     check:
+      metricValue(libp2p_gossipsub_received_messages_dropped, ["unsubscribed"]) ==
+        dropped + 1
       counter.calls == 0
       gossipSub.seen.len == 0
       gossipSub.mcache.msgs.len == 0
@@ -120,12 +124,86 @@ suite "GossipSub topic guard before message id":
     gossipSub.msgIdProvider = counter.provider(fail = true)
     let peer = peers[0]
 
+    let dropped =
+      metricValue(libp2p_gossipsub_received_messages_dropped, ["message_id"])
     await gossipSub.rpcHandler(peer, RPCMsg.withMessages(anonMsg(topic)).encode(false))
 
     check:
+      metricValue(libp2p_gossipsub_received_messages_dropped, ["message_id"]) ==
+        dropped + 1
       counter.calls == 1
       gossipSub.seen.len == 0
       gossipSub.getPeerTopicInfo(peer.peerId, topic).invalidMessageDeliveries == 1.0
+
+  asyncTest "invalid signature and sequence number are counted separately":
+    let (gossipSub, conns, peers) = setupGossipSubWithPeers(1, topic)
+    defer:
+      await teardownGossipSub(gossipSub, conns)
+    gossipSub.verifySignature = false
+    gossipSub.msgIdProvider = MsgIdCounter().provider()
+    let
+      signature = metricValue(libp2p_gossipsub_received_messages_dropped, ["signature"])
+      sequence =
+        metricValue(libp2p_gossipsub_received_messages_dropped, ["sequence_number"])
+    var badSignature = anonMsg(topic)
+    badSignature.signature = @[1.byte]
+    var badSequence = anonMsg(topic)
+    badSequence.seqno = @[1.byte]
+
+    await gossipSub.rpcHandler(
+      peers[0], RPCMsg.withMessages(badSignature).encode(false)
+    )
+    await gossipSub.rpcHandler(peers[0], RPCMsg.withMessages(badSequence).encode(false))
+
+    check:
+      metricValue(libp2p_gossipsub_received_messages_dropped, ["signature"]) ==
+        signature + 1
+      metricValue(libp2p_gossipsub_received_messages_dropped, ["sequence_number"]) ==
+        sequence + 1
+
+  asyncTest "duplicates are counted per message":
+    let (gossipSub, conns, peers) = setupGossipSubWithPeers(1, topic)
+    defer:
+      await teardownGossipSub(gossipSub, conns)
+    gossipSub.verifySignature = false
+    gossipSub.msgIdProvider = MsgIdCounter().provider()
+    let
+      msg = anonMsg(topic)
+      dropped = metricValue(libp2p_gossipsub_received_messages_dropped, ["duplicate"])
+    await gossipSub.rpcHandler(peers[0], RPCMsg.withMessages(msg).encode(false))
+    await gossipSub.rpcHandler(peers[0], RPCMsg.withMessages(@[msg, msg]).encode(false))
+    check:
+      metricValue(libp2p_gossipsub_received_messages_dropped, ["duplicate"]) ==
+        dropped + 2
+
+  asyncTest "validation outcomes use their own drop reasons":
+    for outcome in [ValidationResult.Reject, ValidationResult.Ignore]:
+      let (gossipSub, conns, peers) = setupGossipSubWithPeers(1, topic)
+      gossipSub.verifySignature = false
+      gossipSub.msgIdProvider = MsgIdCounter().provider()
+      let selectedOutcome = outcome
+      proc validator(topic: string, msg: Message): Future[ValidationResult] {.async.} =
+        return selectedOutcome
+
+      gossipSub.addValidator(topic, validator)
+      let
+        reason =
+          if outcome == ValidationResult.Reject:
+            "validation_reject"
+          else:
+            "validation_ignore"
+        dropped = metricValue(libp2p_gossipsub_received_messages_dropped, [reason])
+        sequence =
+          metricValue(libp2p_gossipsub_received_messages_dropped, ["sequence_number"])
+      await gossipSub.rpcHandler(
+        peers[0], RPCMsg.withMessages(anonMsg(topic)).encode(false)
+      )
+      checkUntilTimeout:
+        metricValue(libp2p_gossipsub_received_messages_dropped, [reason]) == dropped + 1
+      check:
+        metricValue(libp2p_gossipsub_received_messages_dropped, ["sequence_number"]) ==
+          sequence
+      await teardownGossipSub(gossipSub, conns)
 
   asyncTest "mixed RPC: ids computed only for subscribed topics":
     let counter = MsgIdCounter()
@@ -142,9 +220,13 @@ suite "GossipSub topic guard before message id":
       anonMsg(other & "3"),
     ]
 
+    let dropped =
+      metricValue(libp2p_gossipsub_received_messages_dropped, ["unsubscribed"])
     await gossipSub.rpcHandler(peers[0], RPCMsg.withMessages(msgs).encode(false))
 
     check:
+      metricValue(libp2p_gossipsub_received_messages_dropped, ["unsubscribed"]) ==
+        dropped + 3
       counter.calls == 2
       gossipSub.seen.len == 2
 
