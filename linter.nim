@@ -3,9 +3,7 @@
 
 import lint
 import lint/checks
-
-import tools/linters/chronicles_linter
-import tools/linters/log_payload_linter
+import lint/checks/chronicles
 import tools/linters/completed_cancel_linter
 
 const fileHeader = """# SPDX-License-Identifier: Apache-2.0 OR MIT
@@ -62,33 +60,35 @@ runLint:
     # only for library code (disabled others)
     ignoredPatterns =
       ["./examples/**/*", "./tools/**/*", "./tests/**/*", "./interop/**/*"]
-    # messages
-    check messageEndsWithPunctuation:
+    check chronicles.messages:
       severity = error
-    check messageMaxSentences:
-      severity = error
-    # fields
-    check fieldNameLength:
+      settings:
+        allowedTrailingPunctuation = {}
+        sentencePunctuation = {'.', '!', '?'}
+        maxSentences = 1
+    check chronicles.fields:
       severity = error
       settings:
         minLength = 3
         exceptions = ["id", "ip"]
-    check errForException:
+        exceptionField = "err"
+        exceptionAliases = ["description", "error", "message", "msg"]
+    check chronicles.payloads:
       severity = error
       settings:
-        field = "err"
-        aliases = ["description", "error", "message", "msg"]
-    check noPayloadWhenElevated:
-      severity = error
-      settings:
-        levels = ["warn", "error"]
-        fields = [
+        payloadFreeLevels = ["warn", "error"]
+        elevatedFields = [
           "msg", "message", "buffer", "record", "reply", "response", "rpcMsg", "data",
           "encoded", "certificate", "ticket", "key",
         ]
-    semCheck boundedLogPayloads:
+    semCheck chronicles.bounds:
       severity = error
       settings:
+        boundingCalls = ["len", "shortLog"]
+        valueFindingMsg =
+          "Potentially unbounded log field `$field` of type `$type`: implement `chronicles.formatIt` for this type, or use `shortLog` for a one-off representation."
+        collectionFindingMsg =
+          "Potentially unbounded log field `$field` of type `$type`: implement `chronicles.formatIt` for this collection type or log its `.len`; alternatively, use `shortLog` for a one-off representation."
         ignoredTypes =
           @["Duration", "MultiAddress", "IpAddress", "GroupId", "RateLimit"]
 

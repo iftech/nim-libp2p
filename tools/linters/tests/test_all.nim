@@ -3,7 +3,6 @@
 
 {.push warning[UnusedImport]: off.}
 
-import
-  ./test_completed_cancel_linter, ./test_chronicles_linter, ./test_log_payload_linter
+import ./test_completed_cancel_linter
 
 {.pop.}
