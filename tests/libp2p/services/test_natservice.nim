@@ -38,6 +38,7 @@ type
 
   FailingReachability = ref object of Service
     fail: bool
+    stops: int
 
 method start(
     self: FailingReachability, switch: Switch
@@ -48,7 +49,7 @@ method start(
 method stop(
     self: FailingReachability, switch: Switch
 ) {.async: (raises: [CancelledError]).} =
-  discard
+  self.stops.inc()
 
 proc newMock(
     extIp = parseIpAddress("203.0.113.7"),
@@ -150,22 +151,34 @@ suite "NATService":
 
   asyncTest "failed reachability start rolls back hole punching and permits retry":
     privateAccess(NATService)
-    let node = standardBuilder(@[TcpAutoAddress]).withNAT(holePunchingConfig()).build()
-    await node.start()
-    defer:
-      await node.stop()
+    let mock = newMock()
+    let node = standardBuilder(@[TcpAutoAddress])
+      .withNAT(upnpConfig(), mapperFactory(mock))
+      .withNAT(holePunchingConfig())
+      .build()
     let nat = findNatService(node)
+    await nat.start(node)
+    defer:
+      await nat.stop(node)
     await nat.stop(node)
     let probe = FailingReachability(fail: true)
     nat.reachability = probe
 
     expect LPError:
       await nat.start(node)
-    check not dcutrMounted(node)
+    check:
+      not dcutrMounted(node)
+      node.addressManager.mapperSources().len == 0
+      nat.addressMapper.isNil()
+      nat.mapper.isNil()
+      mock.countCalls(mckClose) == 2
+      probe.stops == 1
 
     probe.fail = false
     await nat.start(node)
-    check dcutrMounted(node)
+    check:
+      dcutrMounted(node)
+      node.addressManager.mapperSources().count(AddrSource.Upnp) == 1
 
   test "explicitIpMapped preserves port and suffix; drops mismatching family":
     let

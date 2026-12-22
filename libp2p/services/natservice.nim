@@ -563,38 +563,6 @@ proc startPortMapping(self: NATService, switch: Switch) =
     if not self.addressMapper.isNil():
       switch.addressManager.addMapper(self.addressMapper, portMappingSource(pm.mode))
 
-proc startReachability(
-    self: NATService, switch: Switch
-) {.async: (raises: [CancelledError, LPError]).} =
-  if not self.holePunching.isNil():
-    await self.holePunching.start(switch)
-
-  if not self.reachability.isNil():
-    try:
-      await self.reachability.start(switch)
-    except CancelledError as e:
-      if not self.holePunching.isNil():
-        await noCancel self.holePunching.stop(switch)
-      raise e
-    except LPError as e:
-      if not self.holePunching.isNil():
-        await noCancel self.holePunching.stop(switch)
-      raise e
-
-method start*(
-    self: NATService, switch: Switch
-) {.async: (raises: [CancelledError, LPError]).} =
-  if not self.configured:
-    self.configure(switch).onErrorRaise(LPError)
-    self.configured = true
-  self.startPortMapping(switch)
-  await self.startReachability(switch)
-
-  info "NAT service started",
-    portMapping = self.config.portMapping.isSome(),
-    reachability = self.config.reachability.isSome(),
-    holePunching = self.config.holePunching.isSome()
-
 proc stopPortMapping(
     self: NATService, switch: Switch
 ) {.async: (raises: [CancelledError]).} =
@@ -624,6 +592,41 @@ proc stopReachability(
     await self.holePunching.stop(switch)
     for transport in switch.transports:
       transport.networkReachability = NetworkReachability.Unknown
+
+proc rollbackStart(
+    self: NATService, switch: Switch
+) {.async: (raises: [CancelledError]).} =
+  await self.stopReachability(switch)
+  await self.stopPortMapping(switch)
+
+proc startReachability(
+    self: NATService, switch: Switch
+) {.async: (raises: [CancelledError, LPError]).} =
+  if not self.holePunching.isNil():
+    await self.holePunching.start(switch)
+  if not self.reachability.isNil():
+    await self.reachability.start(switch)
+
+method start*(
+    self: NATService, switch: Switch
+) {.async: (raises: [CancelledError, LPError]).} =
+  if not self.configured:
+    self.configure(switch).onErrorRaise(LPError)
+    self.configured = true
+  try:
+    self.startPortMapping(switch)
+    await self.startReachability(switch)
+  except CancelledError as e:
+    await noCancel self.rollbackStart(switch)
+    raise e
+  except LPError as e:
+    await noCancel self.rollbackStart(switch)
+    raise e
+
+  info "NAT service started",
+    portMapping = self.config.portMapping.isSome(),
+    reachability = self.config.reachability.isSome(),
+    holePunching = self.config.holePunching.isSome()
 
 method stop*(self: NATService, switch: Switch) {.async: (raises: [CancelledError]).} =
   info "Stopping NATService"
