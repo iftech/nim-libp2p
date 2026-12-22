@@ -93,9 +93,6 @@ const
   NatMountAutonatV2Cause = "NATService failed to mount AutonatV2Client"
   NatHolePunchingScheduleIntervalCause =
     "NATService: holePunching scheduleInterval cannot be used with explicit reachability"
-  NatHolePunchingReachabilityCause =
-    "NATService: holePunching and reachability are mutually exclusive; " &
-    "holePunching already runs AutoNAT v1."
 
 func toProtocolFilter(mode: PortMappingMode): ProtocolFilter =
   case mode
