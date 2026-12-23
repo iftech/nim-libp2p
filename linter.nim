@@ -73,8 +73,10 @@ runLint:
     # only for library code (disabled others)
     ignoredPatterns =
       ["./examples/**/*", "./tools/**/*", "./tests/**/*", "./interop/**/*"]
+    # logging messages length and punctuation
     check chronicles.messages:
       severity = error
+    # logged fields length
     check chronicles.fields:
       severity = error
       settings:
