@@ -9,6 +9,7 @@ import
   ../../libp2p/
     [address_manager, crypto/crypto, multiaddress, multicodec, peerinfo, switch]
 import ../../libp2p/services/natservice
+import ../../libp2p/utils/future
 import ../tools/[unittest, crypto, switch_builder, multiaddress, lifecycle, futures]
 
 const VerifyInterval = 10.milliseconds
@@ -85,6 +86,13 @@ proc makeStubVerifier(
 
 func timesAsked(self: StubVerifier, address: MultiAddress): int =
   self.asked.countIt(it == address)
+
+proc waitAsked(
+    self: StubVerifier, address: MultiAddress, times: int
+) {.async: (raises: [CancelledError]).} =
+  while self.timesAsked(address) < times:
+    self.ran.clear()
+    await self.ran.wait()
 
 method verify(
     self: StubVerifier, address: MultiAddress
@@ -850,20 +858,21 @@ suite "AddressManager verification":
       manager = makeManager(verifyInterval = VerifyInterval, verifier = verifier)
 
     startAndDeferStop(manager)
-    var notified: seq[NetworkReachability]
+    let notified = newFuture[NetworkReachability]()
+    var notifications: int
     manager.onReachabilityChange = proc(
         reachability: NetworkReachability
     ) {.async: (raises: [CancelledError]).} =
-      notified.add(reachability)
+      notifications.inc()
+      notified.completeOnce(reachability)
 
     manager.add(address, AddrSource.Listen)
 
-    checkUntilTimeout:
-      notified == @[NetworkReachability.Reachable]
+    check (await notified) == NetworkReachability.Reachable
 
     # further runs repeat the same verdict, and the summary change fires no more
     await sleepAsync(VerifyInterval * 3)
-    check notified == @[NetworkReachability.Reachable]
+    check notifications == 1
 
   asyncTest "a cancelled reachability notification is not retried":
     let
@@ -943,8 +952,7 @@ suite "AddressManager verification":
     manager.add(privateAddr, AddrSource.Listen)
     manager.add(publicAddr, AddrSource.Listen)
 
-    checkUntilTimeout:
-      verifier.asked.len >= 1
+    await verifier.ran.wait()
     check verifier.asked.allIt(it == publicAddr)
 
   asyncTest "a refuted guess waits out its runs before it is asked again":
@@ -962,12 +970,10 @@ suite "AddressManager verification":
       PeerId.random(), observed, observerAddress.observerAddr()
     )
 
-    checkUntilTimeout:
-      verifier.timesAsked(directAddr) >= 3
+    await verifier.waitAsked(directAddr, 3)
     check verifier.timesAsked(observed) == 1
 
-    checkUntilTimeout:
-      verifier.timesAsked(observed) >= 2
+    await verifier.waitAsked(observed, 2)
 
   asyncTest "a refuted identify guess makes the node unreachable":
     let
@@ -1009,8 +1015,8 @@ suite "AddressManager verification":
     check manager.addObservation(
       PeerId.random(), firstIp4, observerAddress.observerAddr()
     )
-    checkUntilTimeout:
-      verifier.timesAsked(firstIp4) == 1
+    await verifier.waitAsked(firstIp4, 1)
+    check verifier.timesAsked(firstIp4) == 1
 
     # two newer refutations fill the ring of two and evict the first guess
     check manager.addObservation(
@@ -1362,7 +1368,7 @@ suite "AddressManager address mapper":
       mapper = constantMapper(@[mappedAddr])
 
     startAndDeferStop(manager)
-    var first, second: seq[NetworkReachability]
+    var first: seq[NetworkReachability]
     manager.onReachabilityChange = proc(
         reachability: NetworkReachability
     ) {.async: (raises: [CancelledError]).} =
@@ -1374,14 +1380,14 @@ suite "AddressManager address mapper":
     await resolveAndPublish(manager, peerInfo)
     check first == @[NetworkReachability.Reachable]
 
+    let second = newFuture[NetworkReachability]()
     manager.onReachabilityChange = proc(
         reachability: NetworkReachability
     ) {.async: (raises: [CancelledError]).} =
-      second.add(reachability)
+      second.completeOnce(reachability)
 
     await resolveAndPublish(manager, peerInfo)
-    checkUntilTimeout:
-      second == @[NetworkReachability.Reachable]
+    check (await second) == NetworkReachability.Reachable
     check first == @[NetworkReachability.Reachable]
 
   asyncTest "a reachability handler may update PeerInfo without deadlocking":
