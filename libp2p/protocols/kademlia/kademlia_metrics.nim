@@ -4,9 +4,8 @@
 {.push raises: [].}
 
 import metrics
-import ../../utils/linked_metrics
 
-export metrics, linked_metrics
+export metrics
 
 # Message metrics
 declarePublicCounter kad_messages_sent, "kad messages sent", ["type"]
@@ -53,31 +52,14 @@ declarePublicCounter kad_store_errors, "failed store calls, by method", ["op"]
 declarePublicGauge kad_server_mode,
   "number of Kad DHT instances serving inbound queries"
 declarePublicCounter(
-  kad_mode_transitions_total,
+  kad_mode_transitions,
   "mode changes applied, by direction (to_server, to_client)",
   labels = ["direction"],
 )
-declareCounter(
-  kad_mode_transitions_current,
-  "mode changes applied, by direction (to_server, to_client)",
-  labels = ["direction"],
-  name = "kad_mode_transitions",
-)
-let kad_mode_transitions* =
-  linkCounters(kad_mode_transitions_current, kad_mode_transitions_total)
 declarePublicCounter(
-  kad_mode_transitions_suppressed_total,
+  kad_mode_transitions_suppressed,
   "auto mode changes held back, by reason (window, cooldown, opposite)",
   labels = ["reason"],
-)
-declareCounter(
-  kad_mode_transitions_suppressed_current,
-  "auto mode changes held back, by reason (window, cooldown, opposite)",
-  labels = ["reason"],
-  name = "kad_mode_transitions_suppressed",
-)
-let kad_mode_transitions_suppressed* = linkCounters(
-  kad_mode_transitions_suppressed_current, kad_mode_transitions_suppressed_total
 )
 
 # Routing table metrics

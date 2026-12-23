@@ -25,17 +25,10 @@ logScope:
   topics = "libp2p autonat"
 
 declareCounter(
-  libp2p_autonatv2_dial_back_refusals_total,
+  libp2p_autonatv2_dial_back_refusals,
   "dial requests refused because no dial back permit was free",
 )
-declareCounter(
-  libp2p_autonatv2_dial_back_refusals_current,
-  "dial requests refused because no dial back permit was free",
-  name = "libp2p_autonatv2_dial_back_refusals",
-)
-let libp2p_autonatv2_dial_back_refusals = linkCounters(
-  libp2p_autonatv2_dial_back_refusals_current, libp2p_autonatv2_dial_back_refusals_total
-)
+declareLegacyCounter(libp2p_autonatv2_dial_back_refusals)
 
 type AutonatV2Config* = object
   dialTimeout: Duration

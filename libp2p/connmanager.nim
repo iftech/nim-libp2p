@@ -22,24 +22,10 @@ logScope:
   topics = "libp2p connection-manager"
 
 declareGauge(libp2p_peers, "total connected peers")
-declareCounter(libp2p_connmgr_trim_total, "total connection manager trim cycles")
-declareCounter(
-  libp2p_connmgr_trim_current,
-  "total connection manager trim cycles",
-  name = "libp2p_connmgr_trim",
-)
-let libp2p_connmgr_trim =
-  linkCounters(libp2p_connmgr_trim_current, libp2p_connmgr_trim_total)
-declareCounter(
-  libp2p_connmgr_pruned_peers_total, "total peers pruned by connection manager"
-)
-declareCounter(
-  libp2p_connmgr_pruned_peers_current,
-  "total peers pruned by connection manager",
-  name = "libp2p_connmgr_pruned_peers",
-)
-let libp2p_connmgr_pruned_peers =
-  linkCounters(libp2p_connmgr_pruned_peers_current, libp2p_connmgr_pruned_peers_total)
+declareCounter(libp2p_connmgr_trim, "total connection manager trim cycles")
+declareLegacyCounter(libp2p_connmgr_trim)
+declareCounter(libp2p_connmgr_pruned_peers, "total peers pruned by connection manager")
+declareLegacyCounter(libp2p_connmgr_pruned_peers)
 declarePublicCounter(
   libp2p_connections_opened, "connections opened", labels = ["direction"]
 )

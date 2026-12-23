@@ -12,20 +12,11 @@ import ../utils/[opt, linked_metrics]
 export results, protocodec
 
 declareCounter(
-  libp2p_protocol_stream_cap_rejections_total,
+  libp2p_protocol_stream_cap_rejections,
   "protocol stream budget rejections",
   labels = ["protocol", "direction", "scope"],
 )
-declareCounter(
-  libp2p_protocol_stream_cap_rejections_current,
-  "protocol stream budget rejections",
-  labels = ["protocol", "direction", "scope"],
-  name = "libp2p_protocol_stream_cap_rejections",
-)
-let libp2p_protocol_stream_cap_rejections = linkCounters(
-  libp2p_protocol_stream_cap_rejections_current,
-  libp2p_protocol_stream_cap_rejections_total,
-)
+declareLegacyCounter(libp2p_protocol_stream_cap_rejections)
 
 declareGauge(
   libp2p_protocol_streams_open,
@@ -47,8 +38,8 @@ const
 
 when defined(libp2p_testing):
   export
-    libp2p_protocol_stream_cap_rejections_total, libp2p_protocol_streams_open,
-    scopeTotal, scopePerPeer, dirIn, dirOut
+    libp2p_protocol_stream_cap_rejections, libp2p_protocol_streams_open, scopeTotal,
+    scopePerPeer, dirIn, dirOut
 
 type
   LPProtoHandler* = proc(stream: Stream, proto: ProtoCodec): Future[void] {.
