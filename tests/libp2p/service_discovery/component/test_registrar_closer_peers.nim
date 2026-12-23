@@ -20,6 +20,7 @@ import
 import ../../../../libp2p/protocols/kademlia/protobuf as kad_protobuf
 import ../../../tools/[lifecycle, unittest]
 import ../utils
+from ../../kademlia/utils import drainAdmissionProbes
 
 suite "Service Discovery Component - Registrar Closer Peers":
   teardown:
@@ -118,8 +119,8 @@ suite "Service Discovery Component - Registrar Closer Peers":
 
     let found = await discovererNode.lookup(serviceId)
     check found.isOk()
-    checkUntilTimeout:
-      discovererNode.rtable.hasPeer(serviceOnlyKey)
+    await discovererNode.drainAdmissionProbes()
+    check discovererNode.rtable.hasPeer(serviceOnlyKey)
 
   asyncTest "GET_ADS closerPeers are centred on the service when there is no RegT":
     # kRegister = fReturn = 1: the reply is one peer from the bucket nearest the
@@ -300,8 +301,8 @@ suite "Service Discovery Component - Registrar Closer Peers":
 
     let tableAfterWait = registrarNode.rtManager.getTable(serviceId)
     check tableAfterWait.isSome()
-    checkUntilTimeout:
-      tableAfterWait.get().hasPeer(waitKey)
+    await registrarNode.drainAdmissionProbes()
+    check tableAfterWait.get().hasPeer(waitKey)
 
   asyncTest "REGISTER from a node without the codec mounted seats it nowhere":
     let conf = ServiceDiscoveryConfig.new(safetyParam = 0.0)
@@ -335,8 +336,7 @@ suite "Service Discovery Component - Registrar Closer Peers":
       response.isOk()
       response.get().status == kad_protobuf.RegistrationStatus.Confirmed
 
-    checkUntilTimeout:
-      registrarNode.admissionProbes.len == 0
+    await registrarNode.drainAdmissionProbes()
     check:
       not registrarNode.hasPeerInMainTable(senderId)
       not registrarNode.hasPeerInServiceTable(serviceId, senderId)
@@ -366,8 +366,7 @@ suite "Service Discovery Component - Registrar Closer Peers":
       response.isOk()
       response.get().status == kad_protobuf.RegistrationStatus.Rejected
 
-    checkUntilTimeout:
-      registrarNode.admissionProbes.len == 0
+    await registrarNode.drainAdmissionProbes()
     check:
       not registrarNode.hasPeerInMainTable(senderId)
       not registrarNode.hasPeerInServiceTable(serviceId, senderId)
@@ -409,5 +408,5 @@ suite "Service Discovery Component - Registrar Closer Peers":
 
     let tableAfter = registrarNode.rtManager.getTable(serviceId)
     check tableAfter.isSome()
-    checkUntilTimeout:
-      tableAfter.get().hasPeer(discovererKey)
+    await registrarNode.drainAdmissionProbes()
+    check tableAfter.get().hasPeer(discovererKey)

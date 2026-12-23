@@ -19,6 +19,7 @@ import
 import ../../../../libp2p/protocols/kademlia/protobuf as kad_protobuf
 import ../../../tools/[fault_stream, lifecycle, unittest]
 import ../utils
+from ../../kademlia/utils import drainAdmissionProbes
 
 const BucketWait = 50.millis
 
@@ -331,8 +332,9 @@ suite "Service Discovery Component - Lookup Get Ads":
     check:
       found.get().len == 0
 
+    await discovererNode.drainAdmissionProbes()
     let serviceTable = discovererNode.rtManager.getTable(serviceId).get()
-    checkUntilTimeout:
+    check:
       serviceTable.hasPeer(otherKey)
       discovererNode.rtable.hasPeer(otherKey)
 
@@ -371,8 +373,9 @@ suite "Service Discovery Component - Lookup Get Ads":
     let found = await discovererNode.lookup(serviceId)
     check found.isOk()
 
+    await discovererNode.drainAdmissionProbes()
     let serviceTable = discovererNode.rtManager.getTable(serviceId).get()
-    checkUntilTimeout:
+    check:
       sharedBucketKeys.countIt(serviceTable.hasPeer(it)) == 1
       sharedBucketKeys.countIt(discovererNode.rtable.hasPeer(it)) == 1
 
