@@ -4,6 +4,7 @@
 {.used.}
 
 import std/[sequtils, strutils]
+import stew/byteutils
 import
   ../../../libp2p/[crypto/crypto, extended_peer_record, multiaddress, peerid, peerinfo]
 import ../../../libp2p/protocols/service_discovery/[connection, types]
@@ -157,3 +158,9 @@ suite "Service Discovery types":
     expect AssertionDefect:
       check ServiceDiscoveryConfig.new(occupancyExp = TooLargeP_occ).occupancyExp ==
         TooLargeP_occ
+
+  test "hashServiceId matches the spec's SHA-256 example":
+    check "/waku/store/1.0.0".hashServiceId() ==
+      ServiceId.fromBytes(
+        "313a14f48b3617b0ac87daabd61c1f1f1bf6a59126da455909b7b11155e0eb8e".hexToSeqByte()
+      )

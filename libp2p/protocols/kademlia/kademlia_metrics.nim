@@ -75,6 +75,9 @@ declarePublicCounter kad_admission_probes_backed_off,
   "admission probes skipped because the peer's last probe failed"
 declarePublicCounter kad_admission_probes_dropped,
   "admission probes skipped because no probe slot was free"
+declarePublicCounter kad_admission_probes_started, "admission probes started"
+declarePublicCounter kad_admission_probes_not_useful,
+  "admission probes skipped because the candidate could not take a seat in its bucket"
 declarePublicCounter kad_lookup_undialable_peers,
   "lookup shortlist peers dropped for having no address in the peer store"
 declarePublicCounter kad_routing_table_reseeds,
