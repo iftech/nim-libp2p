@@ -13,12 +13,10 @@ proc handler(
   discard
 
 proc rejectionCounterIn(proto: LPProtocol, scope: string): float64 =
-  metricValue(libp2p_protocol_stream_cap_rejections_total, [$proto.codec, dirIn, scope])
+  metricValue(libp2p_protocol_stream_cap_rejections, [$proto.codec, dirIn, scope])
 
 proc rejectionCounterOut(proto: LPProtocol, scope: string): float64 =
-  metricValue(
-    libp2p_protocol_stream_cap_rejections_total, [$proto.codec, dirOut, scope]
-  )
+  metricValue(libp2p_protocol_stream_cap_rejections, [$proto.codec, dirOut, scope])
 
 proc openGaugeIn(proto: LPProtocol): float64 =
   metricValue(libp2p_protocol_streams_open, [$proto.codec, dirIn])

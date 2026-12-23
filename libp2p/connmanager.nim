@@ -6,7 +6,7 @@
 import std/[algorithm, tables, sets, sequtils]
 import pkg/[chronos, chronicles, metrics, results]
 import peerinfo, peerstore, stream/connection, muxers/muxer, errors, muxer_store
-import utils/future
+import utils/[future, linked_metrics]
 
 export results
 
@@ -22,10 +22,10 @@ logScope:
   topics = "libp2p connection-manager"
 
 declareGauge(libp2p_peers, "total connected peers")
-declareCounter(libp2p_connmgr_trim_total, "total connection manager trim cycles")
-declareCounter(
-  libp2p_connmgr_pruned_peers_total, "total peers pruned by connection manager"
-)
+declareCounter(libp2p_connmgr_trim, "total connection manager trim cycles")
+declareLegacyCounter(libp2p_connmgr_trim)
+declareCounter(libp2p_connmgr_pruned_peers, "total peers pruned by connection manager")
+declareLegacyCounter(libp2p_connmgr_pruned_peers)
 declarePublicCounter(
   libp2p_connections_opened, "connections opened", labels = ["direction"]
 )
@@ -869,7 +869,7 @@ proc trimConnections(c: ConnManager) {.async: (raises: []).} =
   ## Closes peers until the total peer count is at or below `lowWater`.
   ## Skips peers within the grace period and peers that are protected.
   ## Prunes lowest-scoring peers first; uses connection age as a tiebreaker.
-  libp2p_connmgr_trim_total.inc()
+  libp2p_connmgr_trim.inc()
   let wm = c.watermark.get()
   let now = Moment.now()
   c.lastTrim = Opt.some(now)
@@ -899,7 +899,7 @@ proc trimConnections(c: ConnManager) {.async: (raises: []).} =
     if c.muxerStore.countPeers() <= wm.lowWater:
       break
     dropFuts.add(c.dropPeer(peerId))
-    libp2p_connmgr_pruned_peers_total.inc()
+    libp2p_connmgr_pruned_peers.inc()
 
   try:
     await allFutures(dropFuts)
