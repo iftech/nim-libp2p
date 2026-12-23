@@ -100,11 +100,12 @@ type Libp2pConfig {.ffi.} = object
   natReachabilityV2: bool ## Enable NAT reachability probing with AutoNAT v2.
   natReachabilityScheduleIntervalMs: int64
     ## Reachability probe interval; <= 0 disables scheduling override.
-  natHolePunching: bool ## Enable AutoNAT v1, AutoRelay, and DCUtR hole punching.
+  natHolePunching: bool
+    ## Enable AutoRelay and DCUtR with the selected AutoNAT version (default v1).
   natHolePunchingMaxNumRelays: int
     ## Relay reservation target for hole punching; <= 0 uses the core default.
   natHolePunchingScheduleIntervalMs: int64
-    ## Hole-punch reachability probe interval; <= 0 disables scheduling override.
+    ## Probe interval for implicit AutoNAT v1; incompatible with explicit reachability.
 
 type ParsedGossipsub = object
   mount: bool
@@ -367,11 +368,6 @@ proc validateNATConfig(config: Libp2pConfig): Result[void, string] =
     return err("NAT port mapping modes are mutually exclusive")
   if wantsReachabilityV1 and wantsReachabilityV2:
     return err("NAT reachability v1 and v2 are mutually exclusive")
-  if wantsReachability and config.natHolePunching:
-    return err(
-      "NAT hole punching and reachability are mutually exclusive; " &
-        "hole punching already runs AutoNAT v1"
-    )
   if config.natReachabilityScheduleIntervalMs > 0 and not wantsReachability:
     return err(
       "natReachabilityScheduleIntervalMs requires natReachabilityV1, " &
@@ -382,6 +378,11 @@ proc validateNATConfig(config: Libp2pConfig): Result[void, string] =
       return err("natHolePunchingMaxNumRelays requires natHolePunching")
     if config.natHolePunchingScheduleIntervalMs > 0:
       return err("natHolePunchingScheduleIntervalMs requires natHolePunching")
+  if config.natHolePunchingScheduleIntervalMs > 0 and wantsReachability:
+    return err(
+      "natHolePunchingScheduleIntervalMs cannot be used with explicit reachability; " &
+        "use natReachabilityScheduleIntervalMs instead"
+    )
   ok()
 
 proc parseNATConfig(config: Libp2pConfig): Result[Opt[NATConfig], string] =

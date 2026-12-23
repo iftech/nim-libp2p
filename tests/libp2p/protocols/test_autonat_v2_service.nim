@@ -9,6 +9,10 @@ import
     builders,
     switch,
     address_manager,
+    services/hpservice,
+    services/autorelayservice,
+    protocols/connectivity/relay/relay,
+    protocols/connectivity/relay/client,
     protocols/connectivity/autonatv2/types,
     protocols/connectivity/autonatv2/service,
     protocols/connectivity/autonatv2/mockclient,
@@ -18,7 +22,7 @@ import ../../tools/[unittest, futures, crypto, multiaddress]
 
 const VerifyInterval = 50.milliseconds
 
-proc createSwitch(minCount = DefaultObservedAddrMinCount): Switch =
+proc createSwitch(minCount = DefaultObservedAddrMinCount, relay: Relay = nil): Switch =
   return SwitchBuilder
     .new()
     .withRng(rng())
@@ -30,6 +34,7 @@ proc createSwitch(minCount = DefaultObservedAddrMinCount): Switch =
     .withAddressManager(
       AddressManagerConfig(verifyInterval: VerifyInterval, minCount: minCount)
     )
+    .withCircuitRelay(relay)
     .withAutonatV2Server()
     .build()
 
@@ -119,6 +124,53 @@ suite "AutonatV2 Service":
     check:
       service.networkReachability == Reachable
       switch.addressManager.confirmedAddrs().len > 0
+
+  asyncTest "v2 dial-back results withdraw and restore a live relay reservation":
+    let reservationAvailable = newAsyncEvent()
+    proc onReservation(addresses: seq[MultiAddress]) =
+      if addresses.len > 0:
+        reservationAvailable.fire()
+
+    let
+      (service, client) = newService(
+        NotReachable, config = AutonatV2ServiceConfig.new(negativeQuorum = 1)
+      )
+      relayClient = RelayClient.new()
+      node = createSwitch(relay = relayClient)
+      peer = createSwitch(relay = Relay.new())
+      autoRelay = AutoRelayService.new(1, relayClient, onReservation, rng())
+      hp = HPService.new(nil, autoRelay, service.reachabilityObservers)
+    await allFuturesRaising(startAutonatSwitch(node, service), peer.start())
+    defer:
+      await hp.stop(node)
+      await allFuturesRaising(stopAutonatSwitch(node, service), peer.stop())
+    let negative = service.awaitReachability(NotReachable)
+    await node.connect(peer)
+    await negative
+
+    # A subscriber joining after the verdict must act without another probe.
+    await hp.start(node)
+    await hp.start(node)
+    await reservationAvailable.wait()
+    check autoRelay.getAddresses()[0] in node.peerAddrs
+    let circuit = autoRelay.getAddresses()[0]
+    reservationAvailable.clear()
+    client.response = mockResponse(Reachable)
+    checkUntilTimeout:
+      service.networkReachability == Reachable
+      not autoRelay.isRunning()
+      circuit notin node.peerAddrs
+
+    client.response = mockResponse(NotReachable)
+    await reservationAvailable.wait()
+    check:
+      service.networkReachability == NotReachable
+      autoRelay.isRunning()
+      circuit in node.peerAddrs
+    await hp.stop(node)
+    check circuit notin node.peerAddrs
+    await service.reachabilityObservers.notify(NotReachable, Opt.none(float))
+    check not autoRelay.isRunning()
 
   asyncTest "three negative servers drop the public address and keep the LAN ones":
     let

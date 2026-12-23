@@ -84,6 +84,67 @@ suite "Autonat Service":
   teardown:
     checkTrackers()
 
+  asyncTest "stopping an inactive probe is a no-op and it can restart":
+    let
+      service = AutonatService.new(AutonatClient.new(), rng())
+      node = createSwitch()
+    await node.start()
+    defer:
+      await node.stop()
+
+    service.networkReachability = NetworkReachability.Reachable
+    let revision = node.addressManager.revision
+    await service.stop(node)
+    check:
+      service.networkReachability == NetworkReachability.Reachable
+      node.addressManager.revision == revision
+
+    await service.start(node)
+    await service.stop(node)
+    check service.networkReachability == NetworkReachability.Unknown
+    service.networkReachability = NetworkReachability.Reachable
+    await service.stop(node)
+    check service.networkReachability == NetworkReachability.Reachable
+    await service.start(node)
+    await service.stop(node)
+    check service.networkReachability == NetworkReachability.Unknown
+
+  asyncTest "cancelled probe start cleans up and can be retried":
+    privateAccess(AutonatService)
+    let
+      node = createSwitch()
+      service = AutonatService.new(AutonatClient.new(), rng(), Opt.some(1.hours))
+      entered = newAsyncEvent()
+      release = newAsyncEvent()
+    await node.start()
+    defer:
+      await node.stop()
+
+    let blocker = proc(
+        addrs: seq[MultiAddress]
+    ): Future[seq[MultiAddress]] {.async: (raises: [CancelledError]).} =
+      entered.fire()
+      await release.wait()
+      return addrs
+
+    node.addressManager.addMapper(blocker, AddrSource.Upnp)
+    let start = service.start(node)
+    await entered.wait()
+    start.cancelSoon()
+    release.fire()
+    expect CancelledError:
+      await start
+    check:
+      AddrSource.Autonat notin node.addressManager.mapperSources()
+      service.scheduleHandle.isNil
+
+    node.addressManager.removeMapper(blocker)
+    await service.start(node)
+    check:
+      node.addressManager.mapperSources().count(AddrSource.Autonat) == 1
+      not service.scheduleHandle.isNil
+    await service.stop(node)
+
   asyncTest "Unknown probe answers do not invalidate addresses":
     privateAccess(AutonatService)
     let client = AutonatClientStub.new(expectedDials = 1)

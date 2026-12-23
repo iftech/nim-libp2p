@@ -10,6 +10,8 @@ import ../../../libp2p/[builders, switch, multiaddress, multicodec, peerinfo, wi
 import ../../../libp2p/services/[natservice, hpservice, autorelayservice]
 import ../../../libp2p/services/nat/portmapper
 import ../../../libp2p/protocols/connectivity/dcutr/core
+import ../../../libp2p/protocols/connectivity/autonat/[client, service]
+import ../../../libp2p/protocols/connectivity/autonatv2/[client, types]
 import ../../../libp2p/protocols/connectivity/relay/[relay, client]
 import ../../../libp2p/muxers/[mplex/mplex, yamux/yamux]
 import ../../../libp2p/upgrademngrs/muxedupgrade
@@ -33,6 +35,21 @@ type
     extPortIdx: int
     mappingError: Opt[string]
     calls: seq[MockCall]
+
+  FailingReachability = ref object of Service
+    fail: bool
+    stops: int
+
+method start(
+    self: FailingReachability, switch: Switch
+) {.async: (raises: [CancelledError, LPError]).} =
+  if self.fail:
+    raise newException(LPError, "reachability start failed")
+
+method stop(
+    self: FailingReachability, switch: Switch
+) {.async: (raises: [CancelledError]).} =
+  self.stops.inc()
 
 proc newMock(
     extIp = parseIpAddress("203.0.113.7"),
@@ -128,6 +145,40 @@ proc resolveBound(
 suite "NATService":
   teardown:
     checkTrackers()
+
+  proc dcutrMounted(switch: Switch): bool =
+    switch.ms.handlers.anyIt(DcutrCodec in it.protos)
+
+  asyncTest "failed reachability start rolls back hole punching and permits retry":
+    privateAccess(NATService)
+    let mock = newMock()
+    let node = standardBuilder(@[TcpAutoAddress])
+      .withNAT(upnpConfig(), mapperFactory(mock))
+      .withNAT(holePunchingConfig())
+      .build()
+    let nat = findNatService(node)
+    await nat.start(node)
+    defer:
+      await nat.stop(node)
+    await nat.stop(node)
+    let probe = FailingReachability(fail: true)
+    nat.reachability = probe
+
+    expect LPError:
+      await nat.start(node)
+    check:
+      not dcutrMounted(node)
+      node.addressManager.mapperSources().len == 0
+      nat.addressMapper.isNil()
+      nat.mapper.isNil()
+      mock.countCalls(mckClose) == 2
+      probe.stops == 1
+
+    probe.fail = false
+    await nat.start(node)
+    check:
+      dcutrMounted(node)
+      node.addressManager.mapperSources().count(AddrSource.Upnp) == 1
 
   test "explicitIpMapped preserves port and suffix; drops mismatching family":
     let
@@ -356,9 +407,6 @@ suite "NATService":
     check res == @[ma("/ip6/fc00::1/tcp/4242")] # fall-through, no map()
     check mock.countCalls(mckMap) == 0
 
-  proc dcutrMounted(switch: Switch): bool =
-    switch.ms.handlers.anyIt(DcutrCodec in it.protos)
-
   asyncTest "autonat v1 spins up the AutonatService":
     let switch = makeSwitch(autonatConfig(AutonatV1), @[TcpAutoAddress])
     await switch.start()
@@ -396,7 +444,7 @@ suite "NATService":
     let nat = findNatService(switch)
     check:
       nat.addReachabilityHandler(noopReachabilityHandler)
-      # HPService mounts DCUtR and drives AutoNAT v1, not v2.
+      # Standalone hole punching defaults to v1.
       dcutrMounted(switch)
       nat.autonatV2Service.isNone()
       nat.networkReachability == NetworkReachability.Unknown
@@ -406,13 +454,99 @@ suite "NATService":
     expectMsgContains LPError, "maxNumRelays must be >= 1":
       discard makeSwitch(cfg, @[TcpAutoAddress])
 
-  test "hole-punching paired with AutonatV2 reachability is rejected at build":
-    # The realistic path: two withNAT calls for the conflicting concerns.
-    expectMsgContains LPError, "holePunching and reachability are mutually exclusive":
-      discard standardBuilder(@[TcpAutoAddress])
-        .withNAT(holePunchingConfig())
-        .withNAT(autonatConfig(AutonatV2))
-        .build()
+  test "hole punching interval rejects explicit reachability in either builder order":
+    for version in [AutonatV1, AutonatV2]:
+      for hpFirst in [true, false]:
+        let
+          hp = holePunchingConfig(scheduleInterval = Opt.some(1.seconds))
+          reachability = autonatConfig(version)
+        expectMsgContains LPError, "holePunching scheduleInterval cannot be used":
+          discard standardBuilder(@[TcpAutoAddress])
+            .withNAT(if hpFirst: hp else: reachability)
+            .withNAT(if hpFirst: reachability else: hp)
+            .build()
+
+  asyncTest "hole punching follows v2 address verification in either builder order":
+    privateAccess(NATService)
+    privateAccess(HPService)
+    for hpFirst in [true, false]:
+      let
+        hp = holePunchingConfig()
+        v2 = autonatConfig(AutonatV2)
+        node = standardBuilder(@[TcpAutoAddress])
+          .withNAT(if hpFirst: hp else: v2)
+          .withNAT(if hpFirst: v2 else: hp)
+          .build()
+      await node.start()
+      defer:
+        await node.stop()
+      let
+        nat = findNatService(node)
+        relay = nat.holePunching.autoRelayService
+        address = node.peerAddrs[0]
+      check:
+        dcutrMounted(node)
+        nat.autonatV2Service.isSome()
+        nat.networkReachability == NetworkReachability.Unknown
+        relay.isRunning()
+      for (state, expected, running) in [
+        (AddrState.Unreachable, NetworkReachability.NotReachable, true),
+        (AddrState.Unverified, NetworkReachability.Unknown, true),
+        (AddrState.Confirmed, NetworkReachability.Reachable, false),
+        (AddrState.Unverified, NetworkReachability.Unknown, true),
+        (AddrState.Unreachable, NetworkReachability.NotReachable, true),
+      ]:
+        let
+          expectedReachability = expected
+          expectedRunning = running
+        check node.addressManager.update(address, state)
+        await node.refreshAddresses()
+        checkUntilTimeout:
+          nat.networkReachability == expectedReachability
+          relay.isRunning() == expectedRunning
+          node.transports.allIt(it.networkReachability == expectedReachability)
+
+  asyncTest "owned AutoNAT uses observers assigned after HP construction":
+    let
+      relayClient = RelayClient.new()
+      node = standardBuilder(@[TcpAutoAddress]).withCircuitRelay(relayClient).build()
+      probe = AutonatService.new(AutonatClient.new(), rng())
+      relay = AutoRelayService.new(1, relayClient, nil, rng())
+      hp = HPService.new(probe, relay)
+      original = probe.reachabilityObservers
+      shared = ReachabilityObservers.new()
+    probe.reachabilityObservers = shared
+    check hp.reachabilityObservers() == shared
+    await node.start()
+    defer:
+      await node.stop()
+    await hp.start(node)
+    await shared.notify(NetworkReachability.NotReachable, Opt.none(float))
+    check:
+      relay.isRunning()
+      shared.len == 1
+      original.len == 0
+
+    let replacement = ReachabilityObservers.new()
+    probe.reachabilityObservers = replacement
+    check hp.reachabilityObservers() == replacement
+    await hp.stop(node)
+    check:
+      shared.len == 0
+      replacement.len == 0
+      not relay.isRunning()
+
+  asyncTest "explicit v1 reachability composes with hole punching":
+    let node = standardBuilder(@[TcpAutoAddress])
+      .withNAT(autonatConfig(AutonatV1))
+      .withNAT(holePunchingConfig())
+      .build()
+    await node.start()
+    defer:
+      await node.stop()
+    check:
+      dcutrMounted(node)
+      findNatService(node).autonatV2Service.isNone()
 
   test "hole-punching with a relay server is rejected at build":
     expectMsgContains LPError, "holePunching needs a RelayClient":
@@ -441,6 +575,43 @@ suite "NATService":
     check:
       firstClient.switch == first
       secondClient.switch == second
+
+  asyncTest "hole punching reserves a relay when AutoNAT v2 refuses a private address":
+    let reserved = newFuture[seq[MultiAddress]]()
+    proc onReservation(addresses: seq[MultiAddress]) {.gcsafe, raises: [].} =
+      if addresses.len > 0:
+        reserved.completeOnce(addresses)
+
+    # Loopback exercises the same refusal as a private LAN address
+    let
+      node = standardBuilder(@[TcpAutoAddress])
+        .withNAT(autonatConfig(AutonatV2))
+        .withNAT(holePunchingConfig(onReservation = onReservation))
+        .build()
+      relay = standardBuilder(@[TcpAutoAddress])
+        .withAutonatV2Server()
+        .withCircuitRelay(Relay.new())
+        .build()
+    await relay.start()
+    defer:
+      await relay.stop()
+    await node.start()
+    defer:
+      await node.stop()
+
+    await node.connect(relay)
+    let
+      nat = findNatService(node)
+      probe = nat.autonatV2Service.get().client
+      response = await probe.sendDialRequest(relay.peerId, node.peerAddrs)
+
+    check:
+      response.dialResp.status == ResponseStatus.EDialRefused
+      response.reachability == NetworkReachability.Unknown
+      nat.networkReachability == NetworkReachability.Unknown
+
+    # A refused probe leaves reachability unknown. The node still needs a relay
+    discard await reserved
 
   asyncTest "hole-punching node reserves a relay slot and accepts a circuit dial":
     let reserved = newFuture[seq[MultiAddress]]()
@@ -485,7 +656,7 @@ suite "NATService":
     let nat = findNatService(switch)
     check:
       nat.relayClient == client
-      HPService(nat.reachability).autoRelayService.client == client
+      nat.holePunching.autoRelayService.client == client
 
   asyncTest "QUIC-only hole-punching nodes default to Mplex and Yamux for relay circuits":
     let reserved = newFuture[seq[MultiAddress]]()
@@ -573,6 +744,24 @@ suite "NATService":
 
     await switch.stop()
     check nat.networkReachability() == NetworkReachability.Unknown
+
+  asyncTest "stopping hole punching resets transport reachability":
+    privateAccess(NATService)
+    for version in [AutonatV1, AutonatV2]:
+      let node = standardBuilder(@[TcpAutoAddress])
+        .withNAT(holePunchingConfig())
+        .withNAT(autonatConfig(version))
+        .build()
+      await node.start()
+      let nat = findNatService(node)
+      await nat.observers.notify(NetworkReachability.NotReachable, Opt.some(1.0))
+      check node.transports.len > 0
+      check node.transports.allIt(
+        it.networkReachability == NetworkReachability.NotReachable
+      )
+      await node.stop()
+      check nat.networkReachability() == NetworkReachability.Unknown
+      check node.transports.allIt(it.networkReachability == NetworkReachability.Unknown)
 
   asyncTest "autonat v2 survives stop/start cycle":
     let switch = makeSwitch(autonatConfig(AutonatV2), @[TcpAutoAddress])
