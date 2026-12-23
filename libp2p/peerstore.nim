@@ -291,7 +291,7 @@ proc addressesChanged(
 
 proc trackInactive(
     book: AddressBook, id: PeerId, entries: seq[AddressEntry], pruning: bool
-) =
+): bool =
   ## Preserve recency during pruning, otherwise move to the newest position.
   var level = AddressConfidence.Low
   for entry in entries:
@@ -300,7 +300,7 @@ proc trackInactive(
   if pruning:
     book.inactive.withValue(id, previous):
       if previous.level == level:
-        return
+        return false
       # Custom TTLs can expire a stronger address first. Preserve recency
       # even when moving the peer into a different confidence queue.
       updated = previous.updated
@@ -309,6 +309,7 @@ proc trackInactive(
   let node = newDoublyLinkedNode(id)
   book.byConfidence[level].add(node)
   book.inactive[id] = InactivePeerEntry(level: level, updated: updated, node: node)
+  true
 
 proc reorderInactive(book: AddressBook) =
   ## Restore recency after a batch of confidence changes in O(n log n).
@@ -327,7 +328,7 @@ proc reorderInactive(book: AddressBook) =
   for entry in ordered:
     book.byConfidence[entry.level].add(entry.node)
 
-proc evictionCandidate(book: AddressBook, id: PeerId, verifiedDial: bool): PeerId =
+proc evictionCandidate(book: AddressBook, id: PeerId, verifiedDial: bool): Opt[PeerId] =
   ## Select the oldest peer at the weakest confidence level.
   ## A verified dial can precede registration of the active connection.
   for queue in book.byConfidence:
@@ -335,7 +336,8 @@ proc evictionCandidate(book: AddressBook, id: PeerId, verifiedDial: bool): PeerI
       let victim = queue.head.value
       if victim == id and verifiedDial and book.inactive.len > 1:
         continue
-      return victim
+      return Opt.some(victim)
+  Opt.none(PeerId)
 
 proc storeEntries(
     book: AddressBook,
@@ -350,12 +352,15 @@ proc storeEntries(
     verifiedDial or pruning or
     book.addressesChanged(id, book.book.getOrDefault(id), entries)
   if id notin book.connectedPeers:
-    book.trackInactive(id, entries, pruning)
+    discard book.trackInactive(id, entries, pruning)
 
   let existed = id in book.book
   book.book[id] = entries
   while book.maxInactivePeers >= 0 and book.inactive.len > book.maxInactivePeers:
-    let victim = book.evictionCandidate(id, verifiedDial)
+    let victim = book.evictionCandidate(id, verifiedDial).valueOr:
+      error "AddressBook has inactive peers but no eviction candidate",
+        inactivePeers = book.inactive.len, maxInactivePeers = book.maxInactivePeers
+      break
     if victim == id:
       if verifiedDial:
         # Keep one verified dial while connection registration is pending,
@@ -370,6 +375,14 @@ proc storeEntries(
     discard book.del(victim)
   if changed:
     book.notifyChangeHandlers(id)
+
+proc releasePendingDial*(book: AddressBook, id: PeerId) =
+  ## Reapply inactive retention after an unregistered dial closes.
+  ## An independently registered connection keeps its address protection.
+  if id notin book.connectedPeers:
+    let entries = book.book.getOrDefault(id)
+    if entries.len > 0:
+      book.storeEntries(id, entries)
 
 proc refreshExpired(addressBook: AddressBook, peerId: PeerId, now = Moment.now()) =
   var entries = addressBook.book.getOrDefault(peerId)
@@ -550,10 +563,12 @@ proc pruneExpired*(addressBook: AddressBook) =
 
   # Reclassify the whole batch before notifying subscribers or evicting peers.
   # This avoids a linear ordered insertion for every confidence change.
+  var reclassified = false
   for (peerId, alive) in pending:
     if alive.len > 0:
-      addressBook.trackInactive(peerId, alive, pruning = true)
-  if pending.len > 0:
+      if addressBook.trackInactive(peerId, alive, pruning = true):
+        reclassified = true
+  if reclassified:
     addressBook.reorderInactive()
 
   for (peerId, alive) in pending:

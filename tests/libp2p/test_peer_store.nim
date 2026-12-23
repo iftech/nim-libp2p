@@ -396,6 +396,17 @@ suite "AddressBook TTL / confidence":
       check book.len == 0
       check changes[] == @[peerId2, peerId1]
 
+  test "releasing an unregistered dial restores zero inactive retention":
+    let store = PeerStore.new(nil, maxInactivePeers = 0)
+    let book = store[AddressBook]
+    book.markConnected(peerId1, addr1)
+    book.releasePendingDial(peerId1)
+    check book.len == 0
+    book.markConnected(peerId1, addr1)
+    store.markPeerConnected(peerId1)
+    book.releasePendingDial(peerId1)
+    check book[peerId1] == @[addr1]
+
   test "verified dial at zero capacity survives until connection registration":
     let store = PeerStore.new(nil, maxInactivePeers = 0)
     let book = store[AddressBook]
