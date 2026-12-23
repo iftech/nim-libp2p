@@ -2,7 +2,7 @@
 # Copyright (c) Status Research & Development GmbH
 
 when defined(metrics):
-  import std/times
+  import std/[locks, times]
   import metrics
 
   type LegacySample = ref object of Collector
@@ -21,23 +21,29 @@ when defined(metrics):
 
     alias.source.collect(forward)
 
-  proc declareLegacyCounter*(source: Counter, registry = defaultRegistry) =
+  proc declareLegacyCounter*(
+      source: Counter, registry = defaultRegistry
+  ) {.raises: [RegistrationError].} =
     ## Preserve samples from counters previously declared with a redundant _total.
     ## Metadata for the old base name would shadow the new counter's total.
     for (suffix, kind, help) in [
       ("_total", "counter", "Legacy alias for "),
       ("_created", "gauge", "Legacy creation timestamp for "),
     ]:
-      let alias = LegacySample.newCollector(
-        source.name & "_total" & suffix,
-        help & source.name,
-        source.labels,
-        registry,
-        kind,
+      # newCollector registers immediately. Build from the validated source
+      # name and labels so scrapes can only see a fully initialized alias.
+      let name = source.name & "_total" & suffix
+      let alias = LegacySample(
+        name: name,
+        help: "# HELP " & name & " " & help & source.name & "\n",
+        typ: "# TYPE " & name & " " & kind & "\n",
+        labels: source.labels,
+        source: source,
+        sampleName: source.name & suffix,
       )
-      alias.source = source
-      alias.sampleName = source.name & suffix
+      alias.lock.initLock()
+      alias.register(registry)
 
 else:
-  template declareLegacyCounter*(source: untyped) =
+  template declareLegacyCounter*(source: untyped, registry: untyped = nil) =
     discard
