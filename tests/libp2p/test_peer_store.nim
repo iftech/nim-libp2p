@@ -359,6 +359,17 @@ suite "AddressBook TTL / confidence":
     check peerId2 notin book
     check changes[] == @[peerId2, third, peerId1]
 
+  test "constructor configures inactive peer retention independently of cleanup":
+    for limit in [-1, 0, 1, 3]:
+      let store = PeerStore.new(nil, capacity = 0, maxInactivePeers = limit)
+      let book = store[AddressBook]
+      for i in 0 ..< 3:
+        book.extend(PeerId.random(), [addr1])
+      check book.len == (if limit < 0: 3 else: limit)
+      store.markPeerConnected(peerId1)
+      book.set(peerId1, [addr2])
+      check book[peerId1] == @[addr2]
+
   test "lowered capacity removes existing addresses with notification":
     for useSet in [false, true]:
       let book = AddressBook(maxInactivePeers: 2)

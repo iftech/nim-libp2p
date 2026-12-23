@@ -129,6 +129,7 @@ type
       ## Gate on an inbound peer address: storage, redistribution, hole punch, lookup.
     allowUndialableAddrs*: bool ## Local test setups store a wildcard host too.
     addressTtls*: AddressConfidenceTtls ## Per-confidence TTLs for address expiry.
+    maxInactivePeers: int = 1000
     identifyCloseTimeout: Duration ## Grace for the remote's EOF after identify.
     pruneHandle: Future[void]
 
@@ -138,11 +139,16 @@ func new*(
     capacity = 1000,
     addressTtls = AddressConfidenceTtls(),
     identifyCloseTimeout = IdentifyCloseTimeout,
+    maxInactivePeers = 1000,
 ): PeerStore =
+  ## maxInactivePeers bounds address retention for peers without active connections.
+  ## Negative values disable this limit. Zero retains only actively connected peers.
+  ## This is independent of capacity, which bounds the disconnect cleanup queue.
   # Self instead of T to avoid clashing with ifValue[T]'s type param under --lineDir:on
   Self(
     identify: identify,
     capacity: capacity,
+    maxInactivePeers: maxInactivePeers,
     addressPolicy: defaultAddressPolicy,
     addressTtls: addressTtls,
     identifyCloseTimeout: identifyCloseTimeout,
@@ -227,7 +233,7 @@ proc storeEntries(
 
   let existed = id in book.book
   book.book[id] = entries
-  while book.inactive.len > max(0, book.maxInactivePeers):
+  while book.maxInactivePeers >= 0 and book.inactive.len > book.maxInactivePeers:
     for queue in book.byConfidence:
       if queue.head != nil:
         let victim = queue.head.value
@@ -574,6 +580,7 @@ proc getOrCreateBook[T](p: PeerStore, typ: type[T]): T =
   let book = T.new()
   when T is AddressBook and AddressBook is T:
     book.ttls = p.addressTtls
+    book.maxInactivePeers = p.maxInactivePeers
   book.deletor = proc(pid: PeerId) =
     # Manual method because generic method don't work
     discard T(p.books.getOrDefault(name)).del(pid)
