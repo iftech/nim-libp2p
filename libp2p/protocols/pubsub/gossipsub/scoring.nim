@@ -17,7 +17,7 @@ logScope:
 
 declareGauge(
   libp2p_gossipsub_peers_scores,
-  "the scores of the peers in gossipsub",
+  "most recently calculated peer score for each agent",
   labels = ["agent"],
 )
 declareCounter(
@@ -27,42 +27,42 @@ declareCounter(
 )
 declareGauge(
   libp2p_gossipsub_peers_score_firstMessageDeliveries,
-  "Detailed gossipsub scoring metric",
+  "first message deliveries for the most recently evaluated peer and topic per agent",
   labels = ["agent"],
 )
 declareGauge(
   libp2p_gossipsub_peers_score_meshMessageDeliveries,
-  "Detailed gossipsub scoring metric",
+  "mesh message deliveries for the most recently evaluated peer and topic per agent",
   labels = ["agent"],
 )
 declareGauge(
   libp2p_gossipsub_peers_score_meshFailurePenalty,
-  "Detailed gossipsub scoring metric",
+  "mesh failure penalty for the most recently evaluated peer and topic per agent",
   labels = ["agent"],
 )
 declareGauge(
   libp2p_gossipsub_peers_score_invalidMessageDeliveries,
-  "Detailed gossipsub scoring metric",
+  "invalid message deliveries for the most recently evaluated peer and topic per agent",
   labels = ["agent"],
 )
 declareGauge(
   libp2p_gossipsub_peers_score_appScore,
-  "Detailed gossipsub scoring metric",
+  "application score for the most recently evaluated peer per agent",
   labels = ["agent"],
 )
 declareGauge(
   libp2p_gossipsub_peers_score_slowPeerPenalty,
-  "Detailed gossipsub scoring metric",
+  "slow peer penalty for the most recently evaluated peer per agent",
   labels = ["agent"],
 )
 declareGauge(
   libp2p_gossipsub_peers_score_behaviourPenalty,
-  "Detailed gossipsub scoring metric",
+  "behaviour penalty for the most recently evaluated peer per agent",
   labels = ["agent"],
 )
 declareGauge(
   libp2p_gossipsub_peers_score_colocationFactor,
-  "Detailed gossipsub scoring metric",
+  "IP colocation factor for the most recently evaluated peer per agent",
   labels = ["agent"],
 )
 declarePublicCounter(
@@ -237,16 +237,16 @@ proc updateScores*(g: GossipSub) = # avoid async
 
       # Score metrics
       let agent = peer.getAgent()
-      libp2p_gossipsub_peers_score_firstMessageDeliveries.inc(
+      libp2p_gossipsub_peers_score_firstMessageDeliveries.set(
         info.firstMessageDeliveries, labelValues = [agent]
       )
-      libp2p_gossipsub_peers_score_meshMessageDeliveries.inc(
+      libp2p_gossipsub_peers_score_meshMessageDeliveries.set(
         info.meshMessageDeliveries, labelValues = [agent]
       )
-      libp2p_gossipsub_peers_score_meshFailurePenalty.inc(
+      libp2p_gossipsub_peers_score_meshFailurePenalty.set(
         info.meshFailurePenalty, labelValues = [agent]
       )
-      libp2p_gossipsub_peers_score_invalidMessageDeliveries.inc(
+      libp2p_gossipsub_peers_score_invalidMessageDeliveries.set(
         info.invalidMessageDeliveries, labelValues = [agent]
       )
 
@@ -306,14 +306,14 @@ proc updateScores*(g: GossipSub) = # avoid async
       ipColocationFactorWeight = g.parameters.ipColocationFactorWeight
     # Score metrics
     let agent = peer.getAgent()
-    libp2p_gossipsub_peers_score_appScore.inc(peer.appScore, labelValues = [agent])
-    libp2p_gossipsub_peers_score_slowPeerPenalty.inc(
+    libp2p_gossipsub_peers_score_appScore.set(peer.appScore, labelValues = [agent])
+    libp2p_gossipsub_peers_score_slowPeerPenalty.set(
       peer.slowPeerPenalty, labelValues = [agent]
     )
-    libp2p_gossipsub_peers_score_behaviourPenalty.inc(
+    libp2p_gossipsub_peers_score_behaviourPenalty.set(
       peer.behaviourPenalty, labelValues = [agent]
     )
-    libp2p_gossipsub_peers_score_colocationFactor.inc(
+    libp2p_gossipsub_peers_score_colocationFactor.set(
       colocationFactor, labelValues = [agent]
     )
 
@@ -340,7 +340,7 @@ proc updateScores*(g: GossipSub) = # avoid async
       peer, peerScore = peer.score, n_topics, is_grafted
 
     g.disconnectIfBadScorePeer(peer, stats.score)
-    libp2p_gossipsub_peers_scores.inc(peer.score, labelValues = [agent])
+    libp2p_gossipsub_peers_scores.set(peer.score, labelValues = [agent])
 
   for peer in evicting:
     g.peerStats.del(peer)

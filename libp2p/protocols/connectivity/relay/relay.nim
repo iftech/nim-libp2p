@@ -445,10 +445,9 @@ proc shutdown(r: Relay) {.async: (raises: [CancelledError]).} =
     warn "Stopping relay without starting it"
     return
   r.started = false
-  await r.reservationLoop.cancelAndWait()
-  r.reservationLoop = nil
   r.rsvp.clear()
   libp2p_relay_reservations_active.set(0)
+  await (move r.reservationLoop).cancelAndWait()
 
 method stop*(r: Relay) {.async: (raises: []).} =
   await noCancel r.shutdown()

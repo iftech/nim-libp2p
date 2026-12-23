@@ -5,7 +5,7 @@
 
 {.push raises: [].}
 
-import std/sequtils
+import std/[importutils, sequtils]
 import chronos
 import ../../../libp2p/[builders, switch, wire, services/autorelayservice]
 import ../../../libp2p/services/hpservice {.all.}
@@ -37,9 +37,53 @@ proc stopHpSwitch(switch: Switch, service: HPService) {.async.} =
   finally:
     await switch.stop()
 
+proc simulateObserverCleanup(service: HPService) =
+  privateAccess(HPService)
+  discard service.subscribedObservers.remove(service.onNewStatusHandler)
+  service.subscribedObservers = nil
+
+type FailingProbe = ref object of AutonatService
+  fail: bool
+  starts, stops: int
+
+method start(
+    self: FailingProbe, switch: Switch
+) {.async: (raises: [CancelledError, LPError]).} =
+  inc self.starts
+  if self.fail:
+    raise newException(LPError, "probe failed")
+
+method stop(self: FailingProbe, switch: Switch) {.async: (raises: [CancelledError]).} =
+  inc self.stops
+
 suite "Hole Punching":
   teardown:
     checkTrackers()
+
+  asyncTest "failed probe start rolls back and can be retried":
+    let
+      relayClient = RelayClient.new()
+      node = createSwitch(relayClient)
+      relay = AutoRelayService.new(1, relayClient, nil, rng())
+      probe =
+        FailingProbe(fail: true, reachabilityObservers: ReachabilityObservers.new())
+      hp = HPService.new(probe, relay)
+
+    await node.start()
+    defer:
+      await node.stop()
+    expect LPError:
+      await hp.start(node)
+    check:
+      probe.stops == 1
+      probe.reachabilityObservers.len == 0
+    probe.fail = false
+    await hp.start(node)
+    check:
+      probe.starts == 2
+      probe.reachabilityObservers.len == 1
+    await hp.stop(node)
+    check probe.stops == 2
 
   test "HPService shares the observers of its AutonatService":
     # HPService produces no reachability of its own, so it hands out the
@@ -50,6 +94,28 @@ suite "Hole Punching":
     let hpService = HPService.new(autonatService, nil)
 
     check hpService.reachabilityObservers == autonatService.reachabilityObservers
+
+  asyncTest "stopping HPService preserves external reachability":
+    let
+      relayClient = RelayClient.new()
+      node = createSwitch(relayClient)
+      observers = ReachabilityObservers.new()
+      relay = AutoRelayService.new(1, relayClient, nil, rng())
+      hp = HPService.new(nil, relay, observers)
+
+    await node.start()
+    defer:
+      await node.stop()
+    for reachability in [
+      NetworkReachability.NotReachable, NetworkReachability.Reachable
+    ]:
+      await hp.start(node)
+      await observers.notify(reachability, Opt.none(float))
+      check node.transports.allIt(it.networkReachability == reachability)
+      await hp.stop(node)
+      check:
+        observers.len == 0
+        node.transports.allIt(it.networkReachability == reachability)
 
   asyncTest "tryStartingDirectConn filters and ranks the dials":
     type DirectCase = object
@@ -135,7 +201,7 @@ suite "Hole Punching":
         raise newException(DialFailedError, "unreachable")
 
     switch.connectStub = recordConnect
-    let hp = HPService.new(nil, nil)
+    let hp = HPService.new(nil, nil, ReachabilityObservers.new())
 
     for c in cases:
       checkpoint c.name
@@ -183,6 +249,10 @@ suite "Hole Punching":
       peerSwitch.start(),
     )
     if restart:
+      await hpservice.stop(privatePeerSwitch)
+      await hpservice.start(privatePeerSwitch)
+      # Simulate a stop cancelled after the observer was unsubscribed.
+      simulateObserverCleanup(hpservice)
       await hpservice.stop(privatePeerSwitch)
       await hpservice.start(privatePeerSwitch)
 

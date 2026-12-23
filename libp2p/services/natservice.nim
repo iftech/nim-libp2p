@@ -48,14 +48,13 @@ type
     v2ServiceConfig*: Opt[AutonatV2ServiceConfig]
 
   HolePunchingConfig* = object
-    ## DCUtR hole-punching; drives AutoNAT v1 + AutoRelay internally.
+    ## DCUtR hole-punching; uses the selected reachability service and AutoRelay.
     maxNumRelays*: int
     onReservation*: OnReservationHandler
     scheduleInterval*: Opt[Duration]
 
   NATConfig* = object
-    ## ``portMapping`` is independent; ``reachability`` and ``holePunching`` are
-    ## mutually exclusive (HP drives its own AutoNAT v1).
+    ## Hole punching defaults to AutoNAT v1 unless reachability is configured.
     portMapping*: Opt[PortMappingConfig]
     reachability*: Opt[ReachabilityConfig]
     holePunching*: Opt[HolePunchingConfig]
@@ -72,7 +71,8 @@ type
     mapper: PortMapper
     mappedPorts: seq[(Port, MapProto)]
     externalIp*: Opt[IpAddress]
-    reachability: Service # active AutoNAT v1 / v2 / HP, started/stopped polymorphically
+    reachability: Service
+    holePunching: HPService
     observers: ReachabilityObservers # shared with the active service
     configured: bool
 
@@ -91,9 +91,8 @@ const
   NatRelayClientNotMountedCause =
     "NATService: holePunching needs a RelayClient mounted on the switch"
   NatMountAutonatV2Cause = "NATService failed to mount AutonatV2Client"
-  NatHolePunchingReachabilityCause =
-    "NATService: holePunching and reachability are mutually exclusive; " &
-    "holePunching already runs AutoNAT v1."
+  NatHolePunchingScheduleIntervalCause =
+    "NATService: holePunching scheduleInterval cannot be used with explicit reachability"
 
 func toProtocolFilter(mode: PortMappingMode): ProtocolFilter =
   case mode
@@ -214,7 +213,9 @@ proc holePunchingConfig*(
     onReservation: OnReservationHandler = nil,
     scheduleInterval = Opt.none(Duration),
 ): NATConfig =
-  ## AutoNAT v1 + AutoRelay + DCUtR. Hole-punching with v2 is not supported.
+  ## AutoRelay + DCUtR. Combine with autonatConfig to select the probe service.
+  ## scheduleInterval applies only to the implicit v1 service and cannot be
+  ## combined with explicit reachability configuration.
   NATConfig(
     holePunching: Opt.some(
       HolePunchingConfig(
@@ -441,10 +442,13 @@ proc validateNATConfig*(
     if pm.mode in {Upnp, NatPmp, Auto}:
       ?validatePortMapperConfig(pm)
 
-  if config.holePunching.isSome() and config.reachability.isSome():
-    return err(NatHolePunchingReachabilityCause)
-
   config.holePunching.ifValue(hp):
+    if hp.scheduleInterval.isSome() and config.reachability.isSome():
+      return err(
+        "configure reachability scheduleInterval for AutoNAT v1 or " &
+          "v2ServiceConfig scheduleInterval for AutoNAT v2 instead",
+        NatHolePunchingScheduleIntervalCause,
+      )
     if hp.maxNumRelays < 1:
       return err(NatMaxNumRelaysCause)
     circuitRelay.ifValue(relay):
@@ -458,17 +462,9 @@ proc setupHolePunching(
   if self.relayClient.isNil() or self.relayClient.switch != switch:
     return err(NatRelayClientNotMountedCause)
 
-  let
-    autonatService = AutonatService.new(
-      AutonatClient(), self.rng, scheduleInterval = hp.scheduleInterval
-    )
-    autoRelayService = AutoRelayService.new(
-      hp.maxNumRelays, self.relayClient, hp.onReservation, self.rng
-    )
-    hpService = HPService.new(autonatService, autoRelayService)
-  # Share observers before constructing the hole-punching service.
-  autonatService.reachabilityObservers = self.observers
-  self.reachability = hpService
+  let autoRelay =
+    AutoRelayService.new(hp.maxNumRelays, self.relayClient, hp.onReservation, self.rng)
+  self.holePunching = HPService.new(nil, autoRelay, self.observers)
   ok()
 
 proc setupAutonatV1(self: NATService, switch: Switch, r: ReachabilityConfig) =
@@ -497,13 +493,14 @@ proc setupReachability(self: NATService, switch: Switch): Result[void, string] =
   if self.config.holePunching.isNone() and self.config.reachability.isNone():
     return ok()
 
-  # HP already drives its own AutoNAT v1, so pairing it with reachability is contradictory.
-  ?validateNATConfig(self.config)
-
   self.config.holePunching.ifValue(hp):
-    return self.setupHolePunching(switch, hp)
+    ?self.setupHolePunching(switch, hp)
 
-  let r = self.config.reachability.get()
+  let r = self.config.reachability.valueOr:
+    ReachabilityConfig(
+      version: AutonatV1,
+      scheduleInterval: self.config.holePunching.get().scheduleInterval,
+    )
   case r.version
   of AutonatV1:
     self.setupAutonatV1(switch, r)
@@ -566,26 +563,6 @@ proc startPortMapping(self: NATService, switch: Switch) =
     if not self.addressMapper.isNil():
       switch.addressManager.addMapper(self.addressMapper, portMappingSource(pm.mode))
 
-proc startReachability(
-    self: NATService, switch: Switch
-) {.async: (raises: [CancelledError, LPError]).} =
-  if not self.reachability.isNil():
-    await self.reachability.start(switch)
-
-method start*(
-    self: NATService, switch: Switch
-) {.async: (raises: [CancelledError, LPError]).} =
-  if not self.configured:
-    self.configure(switch).onErrorRaise(LPError)
-    self.configured = true
-  self.startPortMapping(switch)
-  await self.startReachability(switch)
-
-  info "NAT service started",
-    portMapping = self.config.portMapping.isSome(),
-    reachability = self.config.reachability.isSome(),
-    holePunching = self.config.holePunching.isSome()
-
 proc stopPortMapping(
     self: NATService, switch: Switch
 ) {.async: (raises: [CancelledError]).} =
@@ -611,6 +588,45 @@ proc stopReachability(
 ) {.async: (raises: [CancelledError]).} =
   if not self.reachability.isNil():
     await self.reachability.stop(switch)
+  if not self.holePunching.isNil():
+    await self.holePunching.stop(switch)
+    for transport in switch.transports:
+      transport.networkReachability = NetworkReachability.Unknown
+
+proc rollbackStart(
+    self: NATService, switch: Switch
+) {.async: (raises: [CancelledError]).} =
+  await self.stopReachability(switch)
+  await self.stopPortMapping(switch)
+
+proc startReachability(
+    self: NATService, switch: Switch
+) {.async: (raises: [CancelledError, LPError]).} =
+  if not self.holePunching.isNil():
+    await self.holePunching.start(switch)
+  if not self.reachability.isNil():
+    await self.reachability.start(switch)
+
+method start*(
+    self: NATService, switch: Switch
+) {.async: (raises: [CancelledError, LPError]).} =
+  if not self.configured:
+    self.configure(switch).onErrorRaise(LPError)
+    self.configured = true
+  try:
+    self.startPortMapping(switch)
+    await self.startReachability(switch)
+  except CancelledError as e:
+    await noCancel self.rollbackStart(switch)
+    raise e
+  except LPError as e:
+    await noCancel self.rollbackStart(switch)
+    raise e
+
+  info "NAT service started",
+    portMapping = self.config.portMapping.isSome(),
+    reachability = self.config.reachability.isSome(),
+    holePunching = self.config.holePunching.isSome()
 
 method stop*(self: NATService, switch: Switch) {.async: (raises: [CancelledError]).} =
   info "Stopping NATService"

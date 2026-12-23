@@ -49,10 +49,12 @@ declareGauge(
 )
 
 declareCounter(
-  libp2p_pubsub_validation_success, "pubsub successfully validated messages"
+  libp2p_pubsub_validation_success, "pubsub messages accepted by validation"
 )
-declareCounter(libp2p_pubsub_validation_failure, "pubsub failed validated messages")
-declareCounter(libp2p_pubsub_validation_ignore, "pubsub ignore validated messages")
+declareCounter(
+  libp2p_pubsub_validation_failure, "pubsub messages rejected by validation"
+)
+declareCounter(libp2p_pubsub_validation_ignore, "pubsub messages ignored by validation")
 
 declarePublicCounter(
   libp2p_pubsub_messages_published, "published messages", labels = ["topic"]
@@ -87,7 +89,7 @@ declarePublicCounter(
 )
 declarePublicCounter(
   libp2p_pubsub_received_unsubscriptions,
-  "pubsub received subscriptions",
+  "pubsub received unsubscriptions",
   labels = ["topic"],
 )
 declarePublicCounter(
@@ -106,16 +108,24 @@ declarePublicCounter(
   libp2p_pubsub_broadcast_prune, "pubsub broadcast prune", labels = ["topic"]
 )
 
-declarePublicCounter(libp2p_pubsub_received_iwant, "pubsub broadcast iwant")
+declarePublicCounter(
+  libp2p_pubsub_received_iwant, "pubsub received IWANT control entries"
+)
 
 declarePublicCounter(
-  libp2p_pubsub_received_ihave, "pubsub broadcast ihave", labels = ["topic"]
+  libp2p_pubsub_received_ihave,
+  "pubsub received IHAVE control entries",
+  labels = ["topic"],
 )
 declarePublicCounter(
-  libp2p_pubsub_received_graft, "pubsub broadcast graft", labels = ["topic"]
+  libp2p_pubsub_received_graft,
+  "pubsub received GRAFT control entries",
+  labels = ["topic"],
 )
 declarePublicCounter(
-  libp2p_pubsub_received_prune, "pubsub broadcast prune", labels = ["topic"]
+  libp2p_pubsub_received_prune,
+  "pubsub received PRUNE control entries",
+  labels = ["topic"],
 )
 
 type
