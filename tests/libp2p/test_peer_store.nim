@@ -359,6 +359,25 @@ suite "AddressBook TTL / confidence":
     check peerId2 notin book
     check changes[] == @[peerId2, third, peerId1]
 
+  test "lowered capacity removes existing addresses with notification":
+    for useSet in [false, true]:
+      let book = AddressBook(maxInactivePeers: 2)
+      book.set(peerId1, [addr1])
+      book.set(peerId2, [addr2])
+      let changes = newRecorder(book)
+      book.maxInactivePeers = 0
+      if useSet:
+        book.set(peerId1, [addr2])
+      else:
+        book.extend(peerId1, [addr2])
+      check book.len == 0
+      check changes[] == @[peerId2, peerId1]
+
+  test "verified dial with zero capacity cannot exceed the cap":
+    let book = AddressBook(maxInactivePeers: 0)
+    book.markConnected(peerId1, addr1)
+    check book.len == 0
+
   test "verified dial survives admission before connection registration":
     let store = PeerStore.new(nil)
     let book = store[AddressBook]

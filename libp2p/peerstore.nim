@@ -225,18 +225,21 @@ proc storeEntries(
       after.next = node
     book.inactive[id] = InactivePeerEntry(level: level, updated: updated, node: node)
 
+  let existed = id in book.book
   book.book[id] = entries
-  if book.inactive.len > book.maxInactivePeers:
+  while book.inactive.len > max(0, book.maxInactivePeers):
     for queue in book.byConfidence:
       if queue.head != nil:
         let victim = queue.head.value
         # A verified dial can precede registration of the active connection.
-        if victim == id and verifiedDial:
+        if victim == id and verifiedDial and book.inactive.len > 1:
           continue
         if victim == id:
           # A weaker newcomer cannot displace a stronger peer.
           book.untrack(id)
           book.book.del(id)
+          if existed:
+            book.notifyChangeHandlers(id)
           return false
         discard book.del(victim)
         break
