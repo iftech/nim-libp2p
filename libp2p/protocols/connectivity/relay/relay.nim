@@ -23,7 +23,7 @@ import
   ../../../utils/future,
   ../../../signed_envelope
 
-# TODO:
+# TODO:3628
 # * Eventually replace std/times by chronos/timer. Currently chronos/timer
 #   doesn't offer the possibility to get a datetime in UNIX UTC
 # * Eventually add an access control list in the handleReserve, handleConnect
@@ -79,7 +79,7 @@ proc createReserveResponse(
   let
     expireUnix = expire.toTime.toUnix.uint64
     v = Voucher.init(r.switch.peerInfo.peerId, pid, expireUnix)
-    sv = ?SignedVoucher.init(r.switch.peerInfo.privateKey, v)
+    sv = ?SignedVoucher.init(r.switch.localPeerInfo.privateKey, v)
     ma = ?MultiAddress.init("/p2p/" & $r.switch.peerInfo.peerId).orErr(
       CryptoError.KeyError
     )
@@ -107,6 +107,11 @@ proc isRelayed*(stream: Stream): bool =
 proc handleReserve(
     r: Relay, stream: Stream
 ) {.async: (raises: [CancelledError, LPStreamError]).} =
+  if not r.started:
+    libp2p_relay_reservation_attempts.inc(labelValues = ["not_started"])
+    trace "reservation attempt while relay is stopped", pid = stream.peerId
+    await sendHopStatus(stream, ReservationRefused)
+    return
   if stream.isRelayed():
     libp2p_relay_reservation_attempts.inc(labelValues = ["permission_denied"])
     trace "reservation attempt over relay connection", pid = stream.peerId
@@ -392,13 +397,12 @@ proc new*(
   )
 
   proc handleStream(
-      stream: Stream, proto: string
+      stream: Stream, proto: ProtoCodec
   ) {.async: (raises: [CancelledError]).} =
     try:
-      case proto
-      of RelayV2HopCodec:
+      if proto == RelayV2HopCodec:
         await r.handleHopStreamV2(stream)
-      of RelayV1Codec:
+      elif proto == RelayV1Codec:
         await r.handleStreamV1(stream)
     except CancelledError as exc:
       trace "cancelled relayv2 handler"
@@ -428,23 +432,23 @@ proc deletesReservation(r: Relay) {.async: (raises: [CancelledError]).} =
     except KeyError:
       raiseAssert "checked with in"
 
-method start*(r: Relay): Future[void] {.async: (raises: [CancelledError], raw: true).} =
-  let fut = newFutureCompleted[void]()
-  if not r.reservationLoop.isNil:
+method start*(r: Relay) {.async: (raises: [CancelledError]).} =
+  if not r.reservationLoop.isNil():
     warn "Starting relay twice"
-    return fut
+    return
   r.reservationLoop = r.deletesReservation()
   r.started = true
-  info "Circuit relay service started", protocols = r.codecs #nolint
-  fut
+  info "Circuit relay service started", protocols = r.codecs
 
-method stop*(r: Relay): Future[void] {.async: (raises: [], raw: true).} =
-  if r.reservationLoop.isNil:
+proc shutdown(r: Relay) {.async: (raises: [CancelledError]).} =
+  if r.reservationLoop.isNil():
     warn "Stopping relay without starting it"
-    return newFutureCompleted[void]()
-
+    return
   r.started = false
-  libp2p_relay_reservations_active.set(0)
-  r.reservationLoop.cancelSoon()
+  await r.reservationLoop.cancelAndWait()
   r.reservationLoop = nil
-  newFutureCompleted[void]()
+  r.rsvp.clear()
+  libp2p_relay_reservations_active.set(0)
+
+method stop*(r: Relay) {.async: (raises: []).} =
+  await noCancel r.shutdown()

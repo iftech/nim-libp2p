@@ -237,6 +237,48 @@ suite "Connection Manager":
 
     await allFuturesRaising(muxs.mapIt(it.close()))
 
+  asyncTest "expect connection from peer below per peer limit":
+    let connMngr = newMaxTotal(maxConnsPerPeer = 4)
+    let muxs = @[makeMuxer(peerId), makeMuxer(peerId, Out), makeMuxer(peerId)]
+
+    check (await connMngr.storeMuxer(muxs[0])).isOk()
+
+    let waitedConn = connMngr.expectConnection(peerId, In)
+    checkpoint "a muxer that fails to store does not complete the expectation"
+    check (await connMngr.storeMuxer(muxs[0])).isErr()
+    check not waitedConn.finished()
+
+    check (await connMngr.storeMuxer(muxs[1])).isOk()
+    check not waitedConn.finished()
+
+    check (await connMngr.storeMuxer(muxs[2])).isOk()
+    check (await waitedConn) == muxs[2]
+
+    await connMngr.stop()
+    await allFuturesRaising(muxs.mapIt(it.close()))
+
+  asyncTest "dialed connection bypasses per peer limit without completing expectation":
+    let connMngr = newMaxTotal(maxConnsPerPeer = 1)
+    let muxs =
+      @[makeMuxer(peerId), makeMuxer(peerId), makeMuxer(peerId), makeMuxer(peerId)]
+
+    check (await connMngr.storeMuxer(muxs[0])).isOk()
+
+    let waitedConn = connMngr.expectConnection(peerId, In)
+    # DCUtR cancels its dials when the expectation completes, which closes this dial.
+    check (await connMngr.storeMuxer(muxs[1], dialed = true)).isOk()
+    check not waitedConn.finished()
+
+    checkpoint "only one dialed muxer passes the limit per expectation"
+    check (await connMngr.storeMuxer(muxs[2], dialed = true)).isErr()
+    check not waitedConn.finished()
+
+    check (await connMngr.storeMuxer(muxs[3])).isOk()
+    check (await waitedConn) == muxs[3]
+
+    await connMngr.stop()
+    await allFuturesRaising(muxs.mapIt(it.close()))
+
   asyncTest "cleanup on connection close":
     let connMngr = newMaxTotal()
     let muxer = makeMuxer(peerId)
@@ -497,10 +539,10 @@ suite "Connection Manager":
     let connMngr = newMaxTotal(3)
 
     for i in 0 ..< 3:
-      check await connMngr.getIncomingSlot().withTimeout(10.millis)
+      discard await connMngr.getIncomingSlot()
 
     # should timeout adding a connection over the limit
-    check not (await connMngr.getIncomingSlot().withTimeout(10.millis))
+    check await connMngr.getIncomingSlot().isBlockedAfter(10.millis, cancel = true)
 
     await connMngr.stop()
 
@@ -535,7 +577,7 @@ suite "Connection Manager":
       check connMngr.getOutgoingSlot().isOk()
 
     # should timeout adding a connection over the limit
-    check not (await connMngr.getIncomingSlot().withTimeout(10.millis))
+    check await connMngr.getIncomingSlot().isBlockedAfter(10.millis, cancel = true)
 
     await connMngr.stop()
 
@@ -543,7 +585,7 @@ suite "Connection Manager":
     let connMngr = newMaxTotal(3)
 
     for i in 0 ..< 3:
-      check await connMngr.getIncomingSlot().withTimeout(10.millis)
+      discard await connMngr.getIncomingSlot()
 
     check connMngr.getOutgoingSlot().isErr()
 
@@ -553,9 +595,9 @@ suite "Connection Manager":
     let connMngr = newMaxInOut(3, 1)
 
     for i in 0 ..< 3:
-      check await connMngr.getIncomingSlot().withTimeout(10.millis)
+      discard await connMngr.getIncomingSlot()
 
-    check not (await connMngr.getIncomingSlot().withTimeout(10.millis))
+    check await connMngr.getIncomingSlot().isBlockedAfter(10.millis, cancel = true)
 
     await connMngr.stop()
 
@@ -575,10 +617,10 @@ suite "Connection Manager":
     for i in 0 ..< 3:
       check connMngr.getOutgoingSlot().isOk()
 
-    check await connMngr.getIncomingSlot().withTimeout(10.millis)
+    discard await connMngr.getIncomingSlot()
 
     # should timeout adding a connection over the limit
-    check not (await connMngr.getIncomingSlot().withTimeout(10.millis))
+    check await connMngr.getIncomingSlot().isBlockedAfter(10.millis, cancel = true)
 
     await connMngr.stop()
 
@@ -586,7 +628,7 @@ suite "Connection Manager":
     let connMngr = newMaxInOut(3, 1)
 
     for i in 0 ..< 3:
-      check await connMngr.getIncomingSlot().withTimeout(10.millis)
+      discard await connMngr.getIncomingSlot()
 
     check connMngr.getOutgoingSlot().isOk()
 
@@ -618,11 +660,11 @@ suite "Connection Manager":
     let incomingSlot = connMngr.getIncomingSlot()
 
     # should be full now
-    check not (await incomingSlot.withTimeout(10.millis))
+    check await incomingSlot.isBlockedAfter(10.millis)
 
     # should have slots after closing muxers
     await allFuturesRaising(muxs.mapIt(it.close()))
-    check await incomingSlot.withTimeout(10.millis)
+    discard await incomingSlot
 
     await connMngr.stop()
 
@@ -797,7 +839,7 @@ suite "Connection Manager Watermark":
     let connMngr = newWatermark(1, 5)
 
     # should return immediately without semaphore blocking
-    check await connMngr.getIncomingSlot().withTimeout(10.millis)
+    discard await connMngr.getIncomingSlot()
 
     await connMngr.stop()
 
@@ -1060,7 +1102,7 @@ suite "Connection Manager: watermark with connection limiting":
     check connMngr.getConnections().len == maxConns
 
     # all connection slots should be used, getting incoming slot must block
-    check not (await connMngr.getIncomingSlot().withTimeout(50.millis))
+    check await connMngr.getIncomingSlot().isBlockedAfter(50.millis, cancel = true)
 
     check connMngr.getOutgoingSlot().isErr()
 

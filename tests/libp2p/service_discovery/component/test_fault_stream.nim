@@ -7,26 +7,67 @@ import chronos, results
 import
   ../../../../libp2p/[
     multiaddress,
+    protocols/kademlia,
     protocols/service_discovery/connection,
+    protocols/service_discovery/dial_backoff,
+    protocols/service_discovery/discoverer,
+    protocols/service_discovery/routing_table_manager,
+    protocols/service_discovery/service_discovery_metrics,
     protocols/service_discovery/types,
     stream/connection,
     switch,
+    utils/moment,
+    varint,
   ]
 import ../../../../libp2p/protocols/kademlia/protobuf as kad_protobuf
-import ../../../tools/[fault_stream, unittest]
+import
+  ../../../tools/[
+    bufferstream, fault_stream, lifecycle, metrics_utils, multiaddress, switch_builder,
+    unittest,
+  ]
 import ../utils
+import ../../kademlia/utils as kad_utils
+
+type TypedReplyCase = object
+  replyType: Opt[kad_protobuf.MessageType]
+  adCount: int
+  dialFailures: int
+
+type MistypedRegisterCase = object
+  replyType: Opt[kad_protobuf.MessageType]
+  expectedError: string
+
+proc encodedReply(msg: kad_protobuf.Message): seq[byte] =
+  ## The message with the length prefix that readLp reads.
+  let encoded = msg.encode()
+  @(PB.toBytes(uint64(len(encoded))).toOpenArray()) & encoded
 
 proc sendOver(
-    stream: FaultStream
+    stream: FaultStream,
+    msgType = kad_protobuf.MessageType.getAds,
+    clientNode = setupServiceDiscoveryNode(),
 ): Future[LPResult[kad_protobuf.Message]] {.async: (raises: [CancelledError, LPError]).} =
-  let clientNode = setupServiceDiscoveryNode()
   clientNode.switch = FaultSwitch.new(clientNode.switch, stream)
   let peerId = PeerId.random()
   clientNode.switch.peerStore[AddressBook][peerId] = @[makeMultiAddress("127.0.0.1")]
   await clientNode.send(
     peerId,
-    kad_protobuf.Message(msgType: kad_protobuf.MessageType.getAds, key: makeServiceId()),
+    kad_protobuf.Message(msgType: Opt.some(msgType), key: Opt.some(makeServiceId())),
   )
+
+proc lookupOver(
+    stream: FaultStream,
+    serviceName: string,
+    timeout = InfiniteDuration,
+    node = setupServiceDiscoveryNode(),
+    peerId = PeerId.random(),
+): Future[LPResult[seq[Advertisement]]] {.async: (raises: [CancelledError, LPError]).} =
+  ## Lookup whose only peer answers every query on `stream`.
+  node.switch = FaultSwitch.new(node.switch, stream)
+  check node.registerInterest(serviceName)
+  node.switch.peerStore[AddressBook][peerId] = @[makeMultiAddress("127.0.0.1")]
+  check node.rtManager.getTable(serviceName.hashServiceId()).get().insert(peerId)
+  await node.lookup(serviceName.hashServiceId(), timeout)
 
 suite "Service Discovery Component - Fault Stream":
   teardown:
@@ -62,3 +103,203 @@ suite "Service Discovery Component - Fault Stream":
         "failed to decode message response"
       )
       not junkReply.wasResetLocally()
+
+  asyncTest "send records duration and message counters under the bare type":
+    const replyDelay = 25.milliseconds
+    let clientNode = setupServiceDiscoveryNode()
+    startAndDeferStop(@[clientNode])
+
+    let reply = kad_protobuf.Message(msgType: Opt.some(kad_protobuf.MessageType.getAds))
+    let replyBytes = reply.encode()
+
+    proc slowHandler(
+        stream: Connection, proto: ProtoCodec
+    ) {.async: (raises: [CancelledError]).} =
+      defer:
+        await stream.close()
+      try:
+        discard await stream.readLp(ServiceDiscoveryMaxMsgSize)
+        # Delay the reply so the round trip has a known lower bound.
+        await sleepAsync(replyDelay)
+        await stream.writeLp(replyBytes)
+      except LPStreamError as e:
+        raiseAssert "unexpected error: " & e.msg
+
+    let server = makeStandardSwitch(TcpAutoAddress)
+    server.mount(LPProtocol.new(@[clientNode.codec], slowHandler))
+    startAndDeferStop(@[server])
+
+    let msgType = kad_protobuf.MessageType.getAds
+    let label = $msgType
+    let countBefore =
+      metricValueByName(cd_message_duration_ms, "cd_message_duration_ms_count", [label])
+    let sumBefore =
+      metricValueByName(cd_message_duration_ms, "cd_message_duration_ms_sum", [label])
+    let sentBefore = metricValue(cd_messages_sent, [label])
+    let receivedBefore = metricValue(cd_messages_received, [label])
+    let bytesSentBefore = metricValue(cd_message_bytes_sent, [label])
+    let bytesReceivedBefore = metricValue(cd_message_bytes_received, [label])
+
+    let request = kad_protobuf.Message(msgType: Opt.some(msgType), key: makeServiceId())
+    clientNode.switch.peerStore[AddressBook][server.peerId] = server.peerAddrs
+    let res = await clientNode.send(server.peerId, request)
+    check res.isOk()
+
+    let countAfter =
+      metricValueByName(cd_message_duration_ms, "cd_message_duration_ms_count", [label])
+    let sumAfter =
+      metricValueByName(cd_message_duration_ms, "cd_message_duration_ms_sum", [label])
+    let observedMs = sumAfter - sumBefore
+    check:
+      countAfter == countBefore + 1.0
+      observedMs >= replyDelay.toMilliseconds()
+      observedMs < 5000.0
+      metricValue(cd_messages_sent, [label]) == sentBefore + 1.0
+      metricValue(cd_messages_received, [label]) == receivedBefore + 1.0
+      metricValue(cd_message_bytes_sent, [label]) ==
+        bytesSentBefore + float64(len(request.encode()))
+      metricValue(cd_message_bytes_received, [label]) ==
+        bytesReceivedBefore + float64(len(replyBytes))
+
+  asyncTest "answering a REGISTER or GET_ADS labels the metrics with the bare type":
+    let node = setupServiceDiscoveryNode()
+    for msgType in [kad_protobuf.MessageType.register, kad_protobuf.MessageType.getAds]:
+      let label = $msgType
+      checkpoint label
+      let receivedBefore = metricValue(cd_messages_received, [label])
+      let sentBefore = metricValue(cd_messages_sent, [label])
+      let bytesSentBefore = metricValue(cd_message_bytes_sent, [label])
+
+      let stream = RecordingStream.new()
+      defer:
+        await stream.close()
+      stream.peerId = PeerId.random()
+      await node.handleMessage(
+        stream, kad_protobuf.Message(msgType: Opt.some(msgType), key: makeServiceId())
+      )
+
+      check len(stream.writes) == 1
+      let payload = getMessage(stream.writes[0]).tryGet()
+      check:
+        metricValue(cd_messages_received, [label]) == receivedBefore + 1.0
+        metricValue(cd_messages_sent, [label]) == sentBefore + 1.0
+        metricValue(cd_message_bytes_sent, [label]) ==
+          bytesSentBefore + float64(len(payload))
+
+  asyncTest "a lookup that ends cancels its queries":
+    const LookupTimeout = 100.millis
+    let atTimeout = FaultStream.new(onWrite = Fault.Hang)
+    let cancelled = FaultStream.new(onWrite = Fault.Hang)
+    defer:
+      for stream in [atTimeout, cancelled]:
+        await stream.close()
+
+    checkpoint "timeout"
+    let node = setupServiceDiscoveryNode()
+    let peerId = PeerId.random()
+    let found =
+      await lookupOver(atTimeout, "timeout-service", LookupTimeout, node, peerId)
+    check:
+      len(found.get()) == 0
+      not node.dialBackedOff(peerId, node.switch.peerStore[AddressBook][peerId])
+      atTimeout.cancels == 1
+      atTimeout.wasResetLocally()
+
+    checkpoint "zero timeout"
+    let atZero = FaultStream.new(onWrite = Fault.Hang)
+    defer:
+      await atZero.close()
+    let started = Moment.now()
+    let empty = await lookupOver(atZero, "zero-timeout-service", ZeroDuration)
+    check:
+      len(empty.get()) == 0
+      Moment.now() - started < Default_LookupBucketWait
+      atZero.cancels == 1
+      atZero.wasResetLocally()
+
+    checkpoint "cancel"
+    let pending = lookupOver(cancelled, "cancelled-service")
+    await cancelled.hung.wait()
+    await pending.cancelAndWait()
+    check:
+      pending.cancelled()
+      cancelled.cancels == 1
+      cancelled.wasResetLocally()
+
+  asyncTest "lookup keeps a GET_ADS reply only when its type is GET_ADS":
+    let serviceName = "typed-reply-service"
+    let ad = makeAdvertisement(serviceName).encode().get()
+    let cases = [
+      TypedReplyCase(
+        replyType: Opt.some(kad_protobuf.MessageType.getAds),
+        adCount: 1,
+        dialFailures: 0,
+      ),
+      TypedReplyCase(
+        replyType: Opt.none(kad_protobuf.MessageType), adCount: 0, dialFailures: 1
+      ),
+      TypedReplyCase(
+        replyType: Opt.some(kad_protobuf.MessageType.register),
+        adCount: 0,
+        dialFailures: 1,
+      ),
+    ]
+    for tc in cases:
+      checkpoint "reply type " & $tc.replyType
+      let stream = FaultStream.new(
+        reply = encodedReply(
+          kad_protobuf.Message(
+            msgType: tc.replyType,
+            getAds: Opt.some(kad_protobuf.GetAdsMessage(advertisements: @[ad])),
+          )
+        )
+      )
+      defer:
+        await stream.close()
+      let node = setupServiceDiscoveryNode()
+
+      let found = await lookupOver(stream, serviceName, node = node)
+      check:
+        len(found.get()) == tc.adCount
+        len(node.dialFailures) == tc.dialFailures
+
+  asyncTest "a REGISTER request fails and backs the peer off when the reply type is not REGISTER":
+    let cases = [
+      MistypedRegisterCase(
+        replyType: Opt.none(kad_protobuf.MessageType),
+        expectedError:
+          "reply type does not match the request (got none(), want register)",
+      ),
+      MistypedRegisterCase(
+        replyType: Opt.some(kad_protobuf.MessageType.getAds),
+        expectedError:
+          "reply type does not match the request (got ok(getAds), want register)",
+      ),
+    ]
+    for tc in cases:
+      checkpoint "reply type " & $tc.replyType
+      let stream = FaultStream.new(
+        reply = encodedReply(kad_protobuf.Message(msgType: tc.replyType))
+      )
+      defer:
+        await stream.close()
+      let node = setupServiceDiscoveryNode()
+
+      let res = await sendOver(stream, kad_protobuf.MessageType.register, node)
+      check:
+        res.isErr()
+        $res.error() == tc.expectedError
+        len(node.dialFailures) == 1
+
+  asyncTest "a REGISTER request backs the peer off when its stream ends without a reply":
+    # The peer's stream takes the REGISTER and ends before any reply.
+    let stream = FaultStream.new()
+    defer:
+      await stream.close()
+    let node = setupServiceDiscoveryNode()
+
+    # The read of the reply fails.
+    discard await sendOver(stream, kad_protobuf.MessageType.register, node)
+
+    # The failed read put the peer in dial backoff.
+    check node.dialFailures.len == 1

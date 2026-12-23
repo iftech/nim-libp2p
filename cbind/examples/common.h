@@ -42,13 +42,14 @@ typedef struct {
   atomic_int done;
   int err_code;
   char err[256];
+  bool value;
 } BoolWaiter;
 
 static inline void on_bool(int ec, const bool *reply, const char *em,
                            void *ud) {
-  (void)reply;
   BoolWaiter *w = (BoolWaiter *)ud;
   w->err_code = ec;
+  w->value = reply && *reply;
   if (em)
     snprintf(w->err, sizeof(w->err), "%s", em);
   atomic_store(&w->done, 1);
@@ -123,13 +124,12 @@ static inline void on_peerinfo(int ec, const PeerInfoResponse *reply,
   PeerInfoWaiter *w = (PeerInfoWaiter *)ud;
   w->err_code = ec;
   if (reply) {
-    if (reply->peerId.data)
-      snprintf(w->peerId, sizeof(w->peerId), "%s", reply->peerId.data);
+    if (reply->peerId)
+      snprintf(w->peerId, sizeof(w->peerId), "%s", reply->peerId);
     w->naddrs = reply->addrs.len < MAX_ADDRS ? reply->addrs.len : MAX_ADDRS;
     for (size_t i = 0; i < w->naddrs; i++)
-      if (reply->addrs.data[i].data)
-        snprintf(w->addrs[i], sizeof(w->addrs[i]), "%s",
-                 reply->addrs.data[i].data);
+      if (reply->addrs.data[i])
+        snprintf(w->addrs[i], sizeof(w->addrs[i]), "%s", reply->addrs.data[i]);
   }
   if (em)
     snprintf(w->err, sizeof(w->err), "%s", em);
@@ -150,10 +150,10 @@ static inline bool await_peerinfo(LibP2PCtx *ctx, PeerInfoWaiter *w,
 
 // Dials `to` from `from` so identify runs and a live connection backs the RPCs.
 static inline bool await_connect(LibP2PCtx *from, const PeerInfoWaiter *to) {
-  NimFfiStr connAddrs[MAX_ADDRS];
+  const char *connAddrs[MAX_ADDRS];
   for (size_t i = 0; i < to->naddrs; i++)
-    connAddrs[i] = nimffi_str(to->addrs[i]);
-  ConnectRequest req = {nimffi_str(to->peerId), {connAddrs, to->naddrs}, 0};
+    connAddrs[i] = to->addrs[i];
+  ConnectRequest req = {to->peerId, {connAddrs, to->naddrs}, 0};
   BoolWaiter bw;
   return AWAIT_BOOL(bw, libp2p_ctx_connect(from, &req, on_bool, &bw),
                     "connect");

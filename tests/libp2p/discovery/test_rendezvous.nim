@@ -9,6 +9,7 @@ import
     protocols/rendezvous,
     protocols/rendezvous/protobuf,
     peerinfo,
+    local_peer_info,
     switch,
     routing_record,
     crypto/crypto,
@@ -46,7 +47,7 @@ proc encode*(record: CustomPeerRecord): seq[byte] =
 proc checkCustomPeerRecord(
     _: CustomPeerRecord, spr: seq[byte], peerId: PeerId
 ): LPResult[void] {.gcsafe.} =
-  if spr.len == 0:
+  if len(spr) == 0:
     return err("Empty peer record")
   let signedEnv = SignedPayload[CustomPeerRecord].decode(spr).valueOr:
     return err(error)
@@ -72,7 +73,7 @@ proc new*(
   let pr = CustomPeerRecord.init(PeerId.init(PrivateKey.random()).tryGet(), 0)
 
   proc handleStream(
-      stream: Stream, proto: string
+      stream: Stream, proto: ProtoCodec
   ) {.async: (raises: [CancelledError]).} =
     try:
       let
@@ -97,7 +98,7 @@ proc new*(
       await stream.close()
 
   rdv.handler = handleStream
-  rdv.codec = "/cust-rendezvous/1.0.0"
+  rdv.codec = ProtoCodec("/cust-rendezvous/1.0.0")
 
   return rdv
 
@@ -105,7 +106,7 @@ proc advertise*(
     rdv: CustomRendezVous, namespace: string, customPeerRecord: CustomPeerRecord
 ) {.async: (raises: [CancelledError, AdvertiseError]).} =
   let se = SignedPayload[CustomPeerRecord].init(
-    rdv.switch.peerInfo.privateKey, customPeerRecord
+    rdv.switch.localPeerInfo.privateKey, customPeerRecord
   ).valueOr:
     raise newException(AdvertiseError, "Failed to sign Custom Peer Record")
   let sprBuff = se.encode()
@@ -133,6 +134,21 @@ suite "RendezVous":
     check:
       peerRecords.len == 1
       peerRecords[0] == nodes[0].switch.peerInfo.signedPeerRecord.data
+
+  asyncTest "Advertise clamps the ttl to the config range":
+    let nodes = setupNodes(1)
+    startAndDeferStop(nodes)
+
+    const
+      tooLong = "too-long"
+      tooShort = "too-short"
+      outOfRange = 1.hours
+    let config = nodes[0].config
+    await nodes[0].advertise(tooLong, Opt.some(config.maxDuration + outOfRange))
+    await nodes[0].advertise(tooShort, Opt.some(config.minDuration - outOfRange))
+
+    let ttls = nodes[0].registered.toSeq().mapIt(it.registration.data.ttl)
+    check ttls == @[Opt.some(config.maxTTL), Opt.some(config.minTTL)]
 
   asyncTest "Unsubscribe Locally removes registered peer":
     let nodes = setupNodes(1)
@@ -173,19 +189,45 @@ suite "RendezVous":
       peerRecords.len == 1
       peerRecords[0] == peerNodes[0].switch.peerInfo.signedPeerRecord.data
 
-  asyncTest "Peer is not registered when peer record validation fails":
+  asyncTest "Request caches every remote record under its own peer id":
+    const advertiserCount = 3
+    let (rendezvousNode, peerNodes) =
+      setupRendezvousNodeWithPeerNodes(advertiserCount + 1)
+    startAndDeferStop(rendezvousNode & peerNodes)
+
+    await connectHub(rendezvousNode, peerNodes)
+
+    const namespace = "foo"
+    let advertisers = peerNodes[1 ..^ 1]
+    await allFutures(advertisers.mapIt(it.advertise(namespace)))
+    let discovered = await rendezvous.request(
+      peerNodes[0], Opt.some(namespace), Opt.none(int), Opt.none(seq[PeerId])
+    )
+    check len(discovered) == advertiserCount
+
+    let cached = rendezvous.requestLocally(peerNodes[0], namespace)
+    check:
+      len(cached) == advertiserCount
+      advertisers.allIt(it.switch.peerInfo.signedPeerRecord.data in cached)
+      peerNodes[0].countRegister(rendezvousNode.switch.peerInfo.peerId) == 0
+
+  asyncTest "Advertise rejects a peer record that fails validation":
     let (rendezvousNode, peerNodes) = setupRendezvousNodeWithPeerNodes(1)
     startAndDeferStop(rendezvousNode & peerNodes)
 
     await connect(peerNodes[0], rendezvousNode)
 
-    peerNodes[0].switch.peerInfo.signedPeerRecord =
-      createCorruptedSignedPeerRecord(peerNodes[0].switch.peerInfo.peerId)
+    peerNodes[0].switch.localPeerInfo.setTestSignedPeerRecord(
+      createCorruptedSignedPeerRecord(peerNodes[0].switch.peerId)
+    )
 
     const namespace = "foo"
-    await peerNodes[0].advertise(namespace)
+    expect AdvertiseError:
+      await peerNodes[0].advertise(namespace)
 
-    check rendezvousNode.registered.len == 0
+    check:
+      len(rendezvousNode.registered) == 0
+      len(peerNodes[0].registered) == 0
 
   asyncTest "Unsubscribe removes registered peer from remote":
     let (rendezvousNode, peerNodes) = setupRendezvousNodeWithPeerNodes(2)
@@ -424,16 +466,11 @@ suite "RendezVous":
         )
       ).len == 5
 
-    # Overwrite register timeout loop interval
+    for reg in rendezvousNode.registered.mitems:
+      reg.expiration = rendezvousNode.expiredDT
     discard rendezvousNode.deletesRegister(1.seconds)
 
-    # Overwrite expiration times
-    let now = Moment.now()
-    for reg in rendezvousNode.registered.mitems:
-      reg.expiration = now
-
-    # Wait for the deletion
-    checkUntilTimeout:
+    check:
       rendezvousNode.registered.firstId() == 10
       rendezvousNode.registered.len == 0
 
@@ -482,17 +519,16 @@ suite "RendezVous":
       rendezvousNode.namespaces.len == 2
       rendezvousNode.registered.len == 2
 
+    rendezvousNode.registered[1].expiration = rendezvousNode.expiredDT
     let deletionLoop = rendezvousNode.deletesRegister(1.seconds)
     defer:
       await deletionLoop.cancelAndWait()
 
-    rendezvousNode.registered[1].expiration = Moment.now()
-
-    checkUntilTimeout:
+    check:
       # The live entry at id 0 does not keep the expired id 1.
       rendezvousNode.registered.len == 1
       1 notin rendezvousNode.registered
-      rendezvousNode.countRegister(peerNodes[1].switch.peerInfo.peerId) == 0
+      rendezvousNode.countRegister(peerNodes[1].switch.peerId) == 0
       rendezvousNode.namespaces.len == 1
 
   asyncTest "Cookie offset is reset to end (returns empty) then new peers are discoverable":
@@ -508,9 +544,7 @@ suite "RendezVous":
     # Build and inject overflow cookie: offset past current high()+1
     let offset = rendezvousNode.registered.nextId() + 1000
     let cookie = buildProtobufCookie(offset, namespace)
-    peerNodes[0].injectCookieForPeer(
-      rendezvousNode.switch.peerInfo.peerId, namespace, cookie
-    )
+    peerNodes[0].injectCookieForPeer(rendezvousNode.switch.peerId, namespace, cookie)
 
     # First request should return empty due to clamping to high()+1
     check (
@@ -539,12 +573,11 @@ suite "RendezVous":
     await allFutures(peerNodes[0 ..< 4].mapIt(it.advertise(namespace)))
 
     # Expire all and flush to advance registered.offset
-    discard rendezvousNode.deletesRegister(1.seconds)
-    let now = Moment.now()
     for reg in rendezvousNode.registered.mitems:
-      reg.expiration = now
+      reg.expiration = rendezvousNode.expiredDT
+    discard rendezvousNode.deletesRegister(1.seconds)
 
-    checkUntilTimeout:
+    check:
       rendezvousNode.registered.len == 0
       rendezvousNode.registered.firstId() == 4
 
@@ -554,9 +587,7 @@ suite "RendezVous":
     # Build and inject underflow cookie: offset behind current low
     let offset = 0'u64
     let cookie = buildProtobufCookie(offset, namespace)
-    peerNodes[0].injectCookieForPeer(
-      rendezvousNode.switch.peerInfo.peerId, namespace, cookie
-    )
+    peerNodes[0].injectCookieForPeer(rendezvousNode.switch.peerId, namespace, cookie)
 
     check (
       await rendezvous.request(
@@ -576,9 +607,7 @@ suite "RendezVous":
     # Build and inject cookie with wrong namespace
     let offset = 10.uint64
     let cookie = buildProtobufCookie(offset, "other")
-    peerNodes[0].injectCookieForPeer(
-      rendezvousNode.switch.peerInfo.peerId, namespace, cookie
-    )
+    peerNodes[0].injectCookieForPeer(rendezvousNode.switch.peerId, namespace, cookie)
 
     check (
       await rendezvous.request(
@@ -782,7 +811,7 @@ suite "RendezVous":
     await peerNode.advertise("second")
     check:
       rendezvousNode.registered.len == 1
-      rendezvousNode.countRegister(peerNode.switch.peerInfo.peerId) == 1
+      rendezvousNode.countRegister(peerNode.switch.peerId) == 1
       "second" & rendezvousNode.salt in rendezvousNode.namespaces
 
   test "A config built with an object literal keeps the default namespace limit":
@@ -808,15 +837,11 @@ suite "RendezVous":
     await peerNode.advertise("foo0")
     check rendezvousNode.namespaces.len == 1
 
-    # Overwrite register timeout loop interval
+    for reg in rendezvousNode.registered.mitems:
+      reg.expiration = rendezvousNode.expiredDT
     discard rendezvousNode.deletesRegister(100.milliseconds)
 
-    let now = Moment.now()
-    for reg in rendezvousNode.registered.mitems:
-      reg.expiration = now
-
-    checkUntilTimeout:
-      rendezvousNode.namespaces.len == 0
+    check len(rendezvousNode.namespaces) == 0
 
     await peerNode.advertise("foo1")
     check:
@@ -835,15 +860,14 @@ suite "RendezVous":
     await peerNode.advertise("foo1")
     check rendezvousNode.namespaces.len == 2
 
-    # Overwrite register timeout loop interval
+    # Only the entry behind the live one expires
+    rendezvousNode.registered[1].expiration = rendezvousNode.expiredDT
     discard rendezvousNode.deletesRegister(100.milliseconds)
 
-    # Only the entry behind the live one expires
-    rendezvousNode.registered[1].expiration = Moment.now()
+    check:
+      len(rendezvousNode.namespaces) == 1
+      len(rendezvousNode.registered) == 1
 
-    checkUntilTimeout:
-      rendezvousNode.namespaces.len == 1
-    check rendezvousNode.registered.len == 1
   asyncTest "Registration count follows the registrations held for a peer":
     let (rendezvousNode, peerNodes) = setupRendezvousNodeWithPeerNodes(1)
     startAndDeferStop(rendezvousNode & peerNodes)
@@ -851,7 +875,7 @@ suite "RendezVous":
     await connect(peerNodes[0], rendezvousNode)
 
     const namespace = "foo"
-    let peerId = peerNodes[0].switch.peerInfo.peerId
+    let peerId = peerNodes[0].switch.peerId
 
     await peerNodes[0].advertise(namespace)
     await peerNodes[0].advertise(namespace)
@@ -869,7 +893,7 @@ suite "RendezVous":
     defer:
       await deletionLoop.cancelAndWait()
 
-    checkUntilTimeout:
+    check:
       rendezvousNode.registered.len == 0
       rendezvousNode.countRegister(peerId) == 0
 
@@ -898,7 +922,7 @@ suite "RendezVous":
 
     let
       peerRdv = peerNodes[0]
-      peerId = peerRdv.switch.peerInfo.peerId
+      peerId = peerRdv.switch.peerId
       signedPeerRecord = peerRdv.switch.peerInfo.signedPeerRecord.encode()
     await connect(peerRdv, rendezvousNode)
 
@@ -936,7 +960,8 @@ suite "RendezVous":
       "namespace-new" & rendezvousNode.salt notin rendezvousNode.namespaces
       rendezvousNode.countRegister(peerId) == RegistrationLimitPerPeer
 
-  test "Saving with update false keeps the existing entry untouched":
+  test "Saving with update false replaces only a newer record":
+    const newerSeqNo = 1'u64
     let
       rdv = RendezVous.new(rng())
       peerId = PeerId.random()
@@ -952,6 +977,15 @@ suite "RendezVous":
       rdv.countRegister(peerId) == 1
       rdv.registered[0].expiration == expiration
       rdv.registered[0].data.ttl == first.ttl
+
+    checkpoint "a newer record replaces the entry"
+    rdv.save(second.ns, peerId, second, update = false, seqNo = newerSeqNo).tryGet()
+
+    check:
+      rdv.registered.toSeq().mapIt(it.id) == @[1.RegistrationId]
+      rdv.countRegister(peerId) == 1
+      rdv.registered[1].seqNo == newerSeqNo
+      rdv.registered[1].data.ttl == second.ttl
 
   test "Re-registering after expiry adds a new id with the new TTL":
     let
@@ -1068,7 +1102,7 @@ suite "RendezVous":
     await peerNode.switch.connect(rendezvousNode.switch)
 
     const namespace = "foo"
-    let custRecord = CustomPeerRecord.init(peerNode.switch.peerInfo.peerId, 1)
+    let custRecord = CustomPeerRecord.init(peerNode.switch.peerId, 1)
     await peerNode.advertise(namespace, custRecord)
     let peerRecords = await rendezvous.request[CustomPeerRecord](
       peerNode, Opt.some(namespace), Opt.none(int), Opt.none(seq[PeerId])
@@ -1076,3 +1110,67 @@ suite "RendezVous":
     check:
       peerRecords.len == 1
       peerRecords[0] == custRecord
+
+  asyncTest "Request caches only the newest record of a peer seen at several rendezvous points":
+    const
+      namespace = "foo"
+      staleSeqNo = 1'u64
+      newestSeqNo = 2'u64
+    let
+      rendezvousPoints = @[CustomRendezVous.new(), CustomRendezVous.new()]
+      advertiser = CustomRendezVous.new()
+      requester = CustomRendezVous.new()
+      nodes = rendezvousPoints & @[advertiser, requester]
+    for node in nodes:
+      node.setup(createSwitch())
+      node.switch.mount(node)
+    startAndDeferStop(nodes)
+
+    for point in rendezvousPoints:
+      await advertiser.switch.connect(point.switch)
+      await requester.switch.connect(point.switch)
+
+    let
+      staleRecord = CustomPeerRecord.init(advertiser.switch.peerId, staleSeqNo)
+      newestRecord = CustomPeerRecord.init(advertiser.switch.peerId, newestSeqNo)
+      signedStale = SignedPayload[CustomPeerRecord]
+        .init(advertiser.switch.localPeerInfo.privateKey, staleRecord)
+        .tryGet()
+      signedNewest = SignedPayload[CustomPeerRecord]
+        .init(advertiser.switch.localPeerInfo.privateKey, newestRecord)
+        .tryGet()
+    await advertiser.advertise(
+      namespace,
+      advertiser.config.minDuration,
+      @[rendezvousPoints[0].switch.peerId],
+      signedStale.encode(),
+    )
+    await advertiser.advertise(
+      namespace,
+      advertiser.config.minDuration,
+      @[rendezvousPoints[1].switch.peerId],
+      signedNewest.encode(),
+    )
+    check:
+      rendezvousPoints[0].countRegister(advertiser.switch.peerInfo.peerId) == 1
+      rendezvousPoints[1].countRegister(advertiser.switch.peerInfo.peerId) == 1
+
+    # A stale cache entry from an earlier request must give way to a newer record.
+    check (
+      await rendezvous.request[CustomPeerRecord](
+        requester,
+        Opt.some(namespace),
+        Opt.none(int),
+        Opt.some(@[rendezvousPoints[0].switch.peerId]),
+      )
+    ) == @[staleRecord]
+    check rendezvous.requestLocally[CustomPeerRecord](requester, namespace) ==
+      @[staleRecord]
+
+    check (
+      await rendezvous.request[CustomPeerRecord](
+        requester, Opt.some(namespace), Opt.none(int), Opt.none(seq[PeerId])
+      )
+    ) == @[newestRecord]
+    check rendezvous.requestLocally[CustomPeerRecord](requester, namespace) ==
+      @[newestRecord]

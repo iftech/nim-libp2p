@@ -3,6 +3,7 @@
 
 {.push raises: [].}
 
+import ../../../protocodec
 import std/sequtils
 
 import chronos, chronicles
@@ -17,11 +18,12 @@ import
   ../../../errors,
   ../../../muxers/muxer,
   ../../../stream/connection,
-  ../../../utils/protobuf
+  ../../../utils/protobuf,
+  ../../../wire
 
 export multiaddress
 
-const DcutrCodec* = "/libp2p/dcutr"
+const DcutrCodec* = ProtoCodec("/libp2p/dcutr") ## Protocol id of DCUtR.
 
 # Implements https://github.com/libp2p/specs/blob/master/relay/DCUtR.md#rpc-messages
 
@@ -96,3 +98,10 @@ proc getHolePunchableAddrs*(
     ):
       res.add(a[0 .. 2].tryGet())
   return res
+
+proc punchTargets*(
+    addrs: seq[MultiAddress], allowPrivateAddrs: bool
+): seq[MultiAddress] {.raises: [LPError].} =
+  getHolePunchableAddrs(addrs).filterIt(
+    not DNS.matchPartial(it) and (allowPrivateAddrs or it.isPublicMA())
+  )

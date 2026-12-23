@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # Copyright (c) Status Research & Development GmbH
 
+import ../../protocodec
 import std/[math, sequtils, sets, tables, hashes, net]
 import chronicles, chronos, results, stew/byteutils
 import nimcrypto/sha2
@@ -20,7 +21,8 @@ export types
 const
   DefaultSelfSPRRereshTime* = 10.minutes
 
-  ExtendedServiceDiscoveryCodec* = "/logos/service-discovery/1.0.0"
+  ExtendedServiceDiscoveryCodec* = ProtoCodec("/logos/service-discovery/1.0.0")
+    ## Protocol id of extended service discovery.
 
   StreamRetireTimeout* = 5.seconds
     ## How long a finished client stream waits for the remote's EOF before a reset.
@@ -31,10 +33,16 @@ const
     ## GETPEERS returns one peer per bucket, so a reply stays spread across
     ## buckets instead of concentrating in whichever the responder picks.
   Default_F_lookup* = 30
+  Default_LookupBucketWait* = 1.secs
+    ## How long a lookup waits on one bucket before it queries the next one.
   Default_F_return* = 10
   Default_E* = 900.secs
   Default_C*: uint64 = 1_000
   Default_P_occ* = 10.0
+  MinOccupancyBase* = 1e-9
+    ## Floor of `1 - c/C`, so a near-full cache has a finite score.
+  MaxP_occ* = 30.0
+    ## Largest `occupancyExp` that keeps the wait in nanoseconds finite at MinOccupancyBase.
   Default_G* = 1e-7
   Default_Delta* = 1.secs
   Default_M_buckets* = 16
@@ -50,6 +58,13 @@ const
   ServiceDiscoveryMaxMsgSize* = nextPowerOfTwo(Default_F_return * ReturnSlotSize)
     ## a GET_ADS reply of Default_F_return ads and closer peers must fit
   MaxFReturn* = ServiceDiscoveryMaxMsgSize div ReturnSlotSize
+  DiscoNoRecordsCause* = "No records to choose from" ## Error cause of `select`.
+  DiscoNoValidRecordsCause* = "No valid records" ## Error cause of `select`.
+  DiscoNoDialableAddressCause* = "no dialable address to publish yet"
+    ## Error cause of `record`.
+
+static:
+  doAssert pow(MinOccupancyBase, -MaxP_occ) * high(int64).float64 < Inf
 
 type
   ServiceId* = Key
@@ -108,6 +123,7 @@ type
     kRegister*: int
     kLookup*: int
     fLookup*: int
+    lookupBucketWait*: Duration
     fReturn*: int
     advertExpiry*: Duration
     advertCacheCap*: uint64
@@ -167,6 +183,7 @@ proc new*(
     kRegister = Default_K_register,
     kLookup = Default_K_lookup,
     fLookup = Default_F_lookup,
+    lookupBucketWait = Default_LookupBucketWait,
     fReturn = Default_F_return,
     advertExpiry = Default_E,
     advertCacheCap = Default_C,
@@ -180,14 +197,18 @@ proc new*(
     maxDialFailures = Default_MaxDialFailures,
 ): T {.raises: [].} =
   doAssert advertCacheCap > 0, "advertCacheCap must be > 0"
+  doAssert occupancyExp <= MaxP_occ,
+    "occupancyExp must be <= " & $MaxP_occ & ": " & $occupancyExp
   doAssert ipSimCoefficient >= 0.0, "ipSimCoefficient must be >= 0"
   doAssert maxDialFailures > 0, "maxDialFailures must be > 0"
   doAssert dialBackoffBase > 0.nanoseconds, "dialBackoffBase must be > 0"
   doAssert dialBackoffMax > 0.nanoseconds, "dialBackoffMax must be > 0"
+  doAssert lookupBucketWait > 0.nanoseconds, "lookupBucketWait must be > 0"
   ServiceDiscoveryConfig(
     kRegister: kRegister,
     kLookup: kLookup,
     fLookup: fLookup,
+    lookupBucketWait: lookupBucketWait,
     fReturn: fReturn,
     advertExpiry: advertExpiry,
     advertCacheCap: advertCacheCap,
@@ -289,7 +310,7 @@ method select*(
     self: ExtEntrySelector, key: RecordKey, records: seq[EntryRecord]
 ): LPResult[int] {.raises: [], gcsafe.} =
   if records.len == 0:
-    return err("No records to choose from")
+    return err(DiscoNoRecordsCause)
 
   var maxSeqNo: uint64 = 0
   var bestIdx: int = -1
@@ -304,7 +325,7 @@ method select*(
       bestIdx = i
 
   if bestIdx == -1:
-    return err("No valid records")
+    return err(DiscoNoValidRecordsCause)
 
   return ok(bestIdx)
 
@@ -315,7 +336,7 @@ proc record*(disco: ServiceDiscovery): LPResult[SignedExtendedPeerRecord] =
   )
   # Before the transports bind, `addrs` still holds the raw listen address.
   if filteredAddresses.len == 0:
-    return err("no dialable address to publish yet")
+    return err(DiscoNoDialableAddressCause)
 
   let peerRecord = ExtendedPeerRecord.init(
     peerId = peerInfo.peerId,
@@ -324,7 +345,7 @@ proc record*(disco: ServiceDiscovery): LPResult[SignedExtendedPeerRecord] =
     services = disco.services.toSeq(),
   )
 
-  SignedExtendedPeerRecord.build(peerInfo.privateKey, peerRecord)
+  SignedExtendedPeerRecord.build(disco.switch.localPeerInfo.privateKey, peerRecord)
 
 proc toPeerInfos*(peers: seq[Peer]): seq[PeerInfo] =
   var peerInfos: seq[PeerInfo]

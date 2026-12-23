@@ -4,11 +4,12 @@
 ## Run blocking calls on worker threads and complete chronos futures on the
 ## event-loop thread.
 ##
-## - `T` is fixed-size plain data. Variable-size data crosses as a
-##   `ptr UncheckedArray[byte]` plus a length inside `T`: the submitter
-##   allocates it with `allocShared` and owns it. Free it after the future
-##   completes with a result, or after `stop` returns when the future was
-##   cancelled.
+## - `T` is fixed-size plain data. Variable-size data crosses as a `SharedBuf`
+##   inside `T`.
+## - The submitter owns each `SharedBuf`: it allocates the buffer before `submit`
+##   and frees it after the future completes, also on a `JobDiscarded` error. A
+##   cancelled future completes before a worker that took the job returns, so
+##   free the buffer of a cancelled job only after `stop` returns.
 ## - `work` returns true for Done and false for Discarded. Done completes the
 ##   future with the payload, Discarded completes it with a `JobDiscarded` error.
 ## - A cancel of the future flips the job to Discarded and completes the future
@@ -27,10 +28,20 @@ import std/[atomics, locks, tables, typetraits]
 import chronos, chronos/threadsync
 import ../results
 
+const
+  PoolRequestSignalCause = "Failed to create request signal"
+  PoolResponseSignalCause = "Failed to create response signal"
+  PoolSpawnWorkerCause = "Failed to spawn pool worker"
+
 const JobDiscarded* = "Pool job discarded"
   ## Error cause when `work` returned false, the pool stopped, or the job was queued at stop.
 
 type
+  SharedBuf* = object
+    ## Bytes on the shared heap. Plain data, so it can sit inside a pool payload.
+    data*: ptr UncheckedArray[byte]
+    size: int
+
   WorkProc*[T] = proc(payload: var T): bool {.nimcall, gcsafe, raises: [].}
 
   JobState {.pure.} = enum
@@ -55,10 +66,15 @@ type
 
   JobFuture[T] = Future[LPResult[T]].Raising([CancelledError])
 
+  SpawnProc[S] = proc(
+    worker: var Thread[S], entry: proc(shared: S) {.thread, nimcall.}, shared: S
+  ) {.closure, gcsafe, raises: [ResourceExhaustedError].}
+
   BlockingPoolObj[T] = object
     work: WorkProc[T]
     shared: ptr SharedState[T]
     workers: seq[Thread[ptr SharedState[T]]]
+    spawn: SpawnProc[ptr SharedState[T]]
     workerCount: int
     pending: Table[ptr Job[T], JobFuture[T]]
     dispatcherFut: Future[void].Raising([])
@@ -66,6 +82,41 @@ type
     stopped: bool
 
   BlockingPool*[T] = ref BlockingPoolObj[T]
+
+proc alloc*(_: type SharedBuf, size: Natural): SharedBuf =
+  ## Allocate `size` bytes on the shared heap; the caller must `free` them.
+  if size == 0:
+    return SharedBuf()
+  SharedBuf(data: cast[ptr UncheckedArray[byte]](allocShared(size)), size: size)
+
+func len*(buf: SharedBuf): int =
+  ## Number of bytes in `buf`.
+  buf.size
+
+proc copyFrom*(buf: var SharedBuf, src: openArray[byte]) =
+  ## Copy `src` into `buf`; `src` must have the length of `buf`.
+  doAssert len(src) == buf.size,
+    "SharedBuf size mismatch: " & $len(src) & " != " & $buf.size
+  if buf.size > 0:
+    copyMem(buf.data, unsafeAddr(src[0]), buf.size)
+
+func toSeq*(buf: SharedBuf): seq[byte] =
+  ## Copy the bytes of `buf` into a new seq.
+  var bytes = newSeq[byte](buf.size)
+  if buf.size > 0:
+    copyMem(addr(bytes[0]), buf.data, buf.size)
+  bytes
+
+proc free*(buf: var SharedBuf) =
+  ## Release the bytes of `buf`. A second call does nothing.
+  if not buf.data.isNil():
+    deallocShared(buf.data)
+  buf = SharedBuf()
+
+proc spawnThread[S](
+    worker: var Thread[S], entry: proc(shared: S) {.thread, nimcall.}, shared: S
+) {.raises: [ResourceExhaustedError].} =
+  createThread(worker, entry, shared)
 
 proc settle[T](job: ptr Job[T], state: JobState) =
   var expected = ord(JobState.Pending)
@@ -84,7 +135,9 @@ proc workerLoop[T](shared: ptr SharedState[T]) {.thread.} =
     while shared[].running.load():
       discard shared[].requestSignal.waitSync()
       while true:
-        var job: ptr Job[T]
+        var
+          job: ptr Job[T]
+          more = false
         withLock shared[].lock:
           if shared[].running.load():
             job = shared[].queueHead
@@ -92,8 +145,13 @@ proc workerLoop[T](shared: ptr SharedState[T]) {.thread.} =
               shared[].queueHead = job.next
               if shared[].queueHead.isNil:
                 shared[].queueTail = nil
+              more = not shared[].queueHead.isNil
         if job.isNil:
           break
+
+        # The eventfd coalesces fires, so hand the rest of the queue to an idle worker.
+        if more:
+          discard shared[].requestSignal.fireSync()
 
         if JobState(job.state.load()) == JobState.Pending:
           let done = shared[].work(job.payload)
@@ -157,10 +215,10 @@ proc startWorkers[T](p: BlockingPool[T]): LPResult[void] =
   shared[].work = p.work
   shared[].requestSignal = ThreadSignalPtr.new().valueOr:
     shared.destroy()
-    return err(error, "Failed to create request signal")
+    return err(error, PoolRequestSignalCause)
   shared[].responseSignal = ThreadSignalPtr.new().valueOr:
     shared.destroy()
-    return err(error, "Failed to create response signal")
+    return err(error, PoolResponseSignalCause)
 
   # createThread hands pthread the Thread address, so spawn into the final
   # storage and never resize it while threads run.
@@ -168,7 +226,7 @@ proc startWorkers[T](p: BlockingPool[T]): LPResult[void] =
   var started = 0
   try:
     for i in 0 ..< p.workers.len:
-      createThread(p.workers[i], workerLoop[T], shared)
+      p.spawn(p.workers[i], workerLoop[T], shared)
       discard shared[].workersRunning.fetchAdd(1)
       inc started
   except ResourceExhaustedError as e:
@@ -177,7 +235,7 @@ proc startWorkers[T](p: BlockingPool[T]): LPResult[void] =
     joinThreads(p.workers.toOpenArray(0, started - 1))
     p.workers = @[]
     shared.destroy()
-    return err(e, "Failed to spawn pool worker")
+    return err(e, PoolSpawnWorkerCause)
 
   p.shared = shared
   p.dispatcherFut = p.dispatchLoop()
@@ -189,7 +247,9 @@ proc new*[T](_: type BlockingPool[T], work: WorkProc[T], workers = 2): BlockingP
     {.error: "BlockingPool payload must be plain data".}
   doAssert workers >= 1
   doAssert not work.isNil
-  BlockingPool[T](work: work, workerCount: workers)
+  BlockingPool[T](
+    work: work, workerCount: workers, spawn: spawnThread[ptr SharedState[T]]
+  )
 
 func isStopped*[T](p: BlockingPool[T]): bool =
   p.stopped

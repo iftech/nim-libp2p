@@ -3,7 +3,7 @@
 
 {.used.}
 
-import ../../libp2p/multiaddress
+import ../../libp2p/[multiaddress, protocodec]
 import ../../libp2p/utils/[opt, shortlog]
 import ../tools/unittest
 
@@ -32,8 +32,15 @@ suite "Short log":
 
   test "strings preserve values through the limit and shorten longer values":
     check:
-      shortLog("012345678901") == "012345678901"
-      shortLog("0123456789012") == "012345...789012"
+      shortLog("012345678901234") == "012345678901234"
+      shortLog("0123456789012345") == "012345...012345"
+      shortLog("01234567", 8) == "01234567"
+      shortLog("012345678", 8) == "01...678"
+      shortLog("012345", 5) == "0...5"
+
+  test "string limits below five are invalid even for values that fit":
+    expect AssertionDefect:
+      discard shortLog("1234", 4)
 
   test "optional values use inner formatters, fallbacks, and unset markers":
     check:
@@ -60,3 +67,13 @@ suite "Short log":
     check shortLog(addrs) ==
       "[/ip4/127.0.0.1/tcp/1, /ip4/127.0.0.1/tcp/2, /ip4/127.0.0.1/tcp/3, " &
       "/ip4/127.0.0.1/tcp/4, /ip4/127.0.0.1/tcp/5]...(+1 more)"
+
+  test "codec collections keep full codecs and bound the item count":
+    var codecs: seq[ProtoCodec]
+    for i in 1 .. 6:
+      codecs.add(ProtoCodec("/meshsub/1.0." & $i))
+
+    check shortLog(codecs[0]) == "/meshsub/1.0.1"
+    check shortLog(codecs) ==
+      "[/meshsub/1.0.1, /meshsub/1.0.2, /meshsub/1.0.3, /meshsub/1.0.4, " &
+      "/meshsub/1.0.5]...(+1 more)"

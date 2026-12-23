@@ -22,6 +22,8 @@ logScope:
 
 const
   PlumMapperClosedCause* = "PlumMapper closed"
+  PlumUnknownMappingCause = "plum unmap: no known mapping for external port"
+  PlumExternalHostCause = "plum: cannot parse external host"
 
   # Private defaults for new(); the public NAT knobs live in natservice.
   DefaultDiscoverTimeout = 10.seconds
@@ -57,10 +59,13 @@ func toMs(d: Duration): int32 =
 
 proc safeRelease(lock: AsyncLock) =
   ## Release from a defer block; releasing without holding is a developer error.
-  try:
-    lock.release()
-  except AsyncLockError as e:
-    raiseAssert "PlumMapper lock release failed: " & e.msg
+  when compiles(lock.release2()):
+    lock.release2()
+  else:
+    try:
+      lock.release()
+    except AsyncLockError as e:
+      raiseAssert "PlumMapper lock release failed: " & e.msg
 
 proc acquirePlum(
     filter: ProtocolFilter, discoverTimeout, mappingTimeout: Duration
@@ -147,7 +152,7 @@ method map*(
       parseIpAddress(res.mapping.externalHost)
     except ValueError as e:
       destroyMapping(res.id)
-      return err(e, fmt"plum: cannot parse external host '{res.mapping.externalHost}'")
+      return err(fmt"'{res.mapping.externalHost}': {e.msg}", PlumExternalHostCause)
 
   let mapped =
     MappedPort(externalIp: externalIp, externalPort: Port(res.mapping.externalPort))
@@ -175,7 +180,7 @@ method unmap*(
       self.mappings.del(key)
       return ok()
 
-  err($externalPort.uint16, "plum unmap: no known mapping for external port")
+  err($externalPort.uint16, PlumUnknownMappingCause)
 
 method close*(self: PlumMapper) {.async: (raises: []), gcsafe.} =
   if self.closed:

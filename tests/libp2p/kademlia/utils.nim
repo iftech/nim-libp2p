@@ -9,7 +9,7 @@ import
   ]
 import ../../../libp2p/protocols/kademlia/memory_store
 import ../../../libp2p/varint
-import ../../tools/[crypto, unittest, switch_builder, multiaddress, bufferstream]
+import ../../tools/[crypto, unittest, switch_builder, multiaddress]
 import std/importutils
 import ./mock_kademlia
 
@@ -100,6 +100,8 @@ proc makeKeys*(T: typedesc[Key], count: int): seq[Key] =
     keys.add(MultiHash.digest("sha2-256", @[i.byte]).get().toKey())
   keys
 
+const TestProviderExpirationInterval* = 1.seconds ## provider TTL of the test configs
+
 proc testKadConfig*(
     validator: EntryValidator = PermissiveValidator(),
     selector: EntrySelector = CandSelector(),
@@ -110,7 +112,7 @@ proc testKadConfig*(
     timeout = 1.seconds,
     retries: int = DefaultRetries,
     providerRejection: bool = false,
-    providerExpirationInterval: Duration = 1.seconds,
+    providerExpirationInterval: Duration = TestProviderExpirationInterval,
     providerAddrTTL: Duration = DefaultProviderAddrTTL,
     recordExpirationInterval: Duration = DefaultRecordExpirationInterval,
     republishRegionBits: Opt[int] = Opt.none(int),
@@ -181,6 +183,7 @@ proc setupKadSwitches*(
     replication: int = DefaultReplication,
     beta: int = DefaultBeta,
     recordExpirationInterval: Duration = DefaultRecordExpirationInterval,
+    providerExpirationInterval: Duration = TestProviderExpirationInterval,
 ): seq[KadDHT] =
   var kads: seq[KadDHT]
   for i in 0 ..< count:
@@ -191,6 +194,7 @@ proc setupKadSwitches*(
       replication = replication,
       beta = beta,
       recordExpirationInterval = recordExpirationInterval,
+      providerExpirationInterval = providerExpirationInterval,
     )
     kads.add(setupKad(config, bootstrapNodes))
   kads
@@ -198,14 +202,12 @@ proc setupKadSwitches*(
 proc connect*(kad1, kad2: KadDHT) {.async.} =
   ## Bidirectionally connect two KadDHT instances.
   # Add to routing tables
-  discard kad1.rtable.insert(kad2.switch.peerInfo.peerId)
-  discard kad2.rtable.insert(kad1.switch.peerInfo.peerId)
+  discard kad1.rtable.insert(kad2.switch.peerId)
+  discard kad2.rtable.insert(kad1.switch.peerId)
 
   # Store addresses so nodes can dial each other
-  kad1.switch.peerStore[AddressBook][kad2.switch.peerInfo.peerId] =
-    kad2.switch.peerInfo.addrs
-  kad2.switch.peerStore[AddressBook][kad1.switch.peerInfo.peerId] =
-    kad1.switch.peerInfo.addrs
+  kad1.switch.peerStore[AddressBook][kad2.switch.peerId] = kad2.switch.peerAddrs
+  kad2.switch.peerStore[AddressBook][kad1.switch.peerId] = kad1.switch.peerAddrs
 
 proc hasKey*(kad: KadDHT, key: Key): bool =
   key in kad.rtable
@@ -394,11 +396,11 @@ proc containsNoData*(kad: KadDHT, key: RecordKey): bool =
   kad.localValue(key).isNone()
 
 proc pluckPeerIds*(kads: seq[KadDHT]): seq[PeerId] =
-  kads.mapIt(it.switch.peerInfo.peerId)
+  kads.mapIt(it.switch.peerId)
 
 proc containsPeer*(providers: HashSet[Peer], node: KadDHT): bool =
   let providerIds = providers.toSeq().filterIt(it.id.isSome).mapIt(it.id.get())
-  node.switch.peerInfo.peerId.getBytes() in providerIds
+  node.switch.peerId.getBytes() in providerIds
 
 proc toPeer*(node: KadDHT): Peer =
   node.switch.peerInfo.toPeer()
@@ -564,7 +566,7 @@ proc sendAddProviderAndGetStatus*(
   if writeRes.isErr:
     return err(writeRes.error.msg)
   let readFut = stream.readLp(MaxMsgSize)
-  if not (await readFut.withTimeout(sender.config.timeout)):
+  if not (await readFut.withTimeout(sender.config.timeout)): #nolint
     return ok(AddProviderStatus.accepted)
   let readRes = catch:
     await readFut
@@ -618,18 +620,6 @@ proc mountedKad*(switch: Switch): Opt[KadDHT] {.raises: [].} =
     if KadCodec in handler.protos and handler.protocol of KadDHT:
       return Opt.some(KadDHT(handler.protocol))
   Opt.none(KadDHT)
-
-type RecordingStream* = ref object
-  stream*: TestBufferStream
-  replies*: seq[seq[byte]]
-
-proc new*(T: typedesc[RecordingStream]): T =
-  let recording = T()
-  recording.stream = TestBufferStream.new(
-    proc(data: sink seq[byte]) {.async: (raises: [CancelledError, LPStreamError]).} =
-      recording.replies.add(data)
-  )
-  recording
 
 proc getMessage*(frame: openArray[byte]): Result[seq[byte], string] =
   var prefixLen: int

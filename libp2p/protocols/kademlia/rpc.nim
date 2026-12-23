@@ -7,7 +7,13 @@
 
 import chronos, results
 import ../../[multiaddress, peerid, switch]
+import ../../utils/moment
 import ./[protobuf, types, kademlia_metrics]
+
+const
+  KadReplyDecodeCause = "reply decode fail"
+  KadReplyTypeMismatchCause = "reply type mismatch"
+  KadRpcNoMessageTypeCause = "outbound RPC without a message type"
 
 proc countSent*[T](
     res: Result[T, SendError], msgType: MessageType, sentBytes: int64
@@ -31,17 +37,19 @@ proc dispatchRpc*(
   ## Addresses default to the peer store; `addrs` overrides them for a peer the
   ## caller learned about elsewhere.
   let msgType = msg.msgType.valueOr:
-    return err("outbound RPC without a message type")
+    return err(KadRpcNoMessageTypeCause)
 
   withRpcSlot(kad)
   var encoded = msg.encode(kad.config.hideConnectionStatus)
   let sentBytes = encoded.len.int64
 
-  var sendRes: Result[seq[byte], SendError]
-  kad_message_duration_ms.time(labelValues = [$msgType]):
-    sendRes = await kad.msgSender.sendRequest(
-      peer, addrs.valueOr(kad.dialAddrs(peer)), move encoded, kad.config.timeout
-    )
+  let started = Moment.now()
+  let sendRes = await kad.msgSender.sendRequest(
+    peer, addrs.valueOr(kad.dialAddrs(peer)), move encoded, kad.config.timeout
+  )
+  kad_message_duration_ms.observe(
+    Moment.since(started).toMilliseconds(), labelValues = [$msgType]
+  )
   sendRes.countSent(msgType, sentBytes)
 
   let replyBuf = sendRes.valueOr:
@@ -50,7 +58,7 @@ proc dispatchRpc*(
   kad_message_bytes_received.inc(replyBuf.len.int64, labelValues = [$msgType])
 
   let reply = Message.decode(replyBuf).valueOr:
-    return err(error, "reply decode fail")
+    return err(error, KadReplyDecodeCause)
 
   # Peers share one stream and the wire format carries no request ids, so a reply
   # of another type means the stream desynced. Taking it would answer this RPC
@@ -58,7 +66,7 @@ proc dispatchRpc*(
   if reply.msgType.valueOr(msgType) != msgType:
     return err(
       "expected " & $msgType & ", got " & $reply.msgType.valueOr(msgType),
-      "reply type mismatch",
+      KadReplyTypeMismatchCause,
     )
 
   if reply.closerPeers.len > 0:

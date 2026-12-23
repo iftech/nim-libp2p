@@ -30,7 +30,7 @@ import std/[sets, sequtils]
 import chronos, chronicles
 import
   ../protocols/identify,
-  ../peerinfo,
+  ../local_peer_info,
   ../peerid,
   ../peerstore,
   ../connmanager,
@@ -55,7 +55,7 @@ type
     ongoingSend: seq[PushSendFut]
     connManager: ConnManager
     peerStore: PeerStore
-    peerInfo: PeerInfo
+    localPeerInfo: LocalPeerInfo
     onIdentifiedHandler: PeerEventHandler
     onLeftHandler: PeerEventHandler
     onPeerInfoUpdated: PeerInfoObserver
@@ -64,7 +64,7 @@ proc new*(T: type IdentifyPusher, switch: Switch): T =
   T(
     connManager: switch.connManager,
     peerStore: switch.peerStore,
-    peerInfo: switch.peerInfo,
+    localPeerInfo: switch.localPeerInfo,
   )
 
 proc sendOne(p: IdentifyPusher, peerId: PeerId) {.async: (raises: [CancelledError]).} =
@@ -85,7 +85,7 @@ proc sendOne(p: IdentifyPusher, peerId: PeerId) {.async: (raises: [CancelledErro
       return
 
     if await MultistreamSelect.select(stream, IdentifyPushCodec):
-      await p.identifyPush.push(p.peerInfo, stream)
+      await p.identifyPush.push(p.localPeerInfo.current(), stream)
       pushCompleted = true
   except CancelledError as e:
     raise e
@@ -103,7 +103,7 @@ proc sendOne(p: IdentifyPusher, peerId: PeerId) {.async: (raises: [CancelledErro
         await noCancel stream.reset()
 
 proc broadcast(p: IdentifyPusher) =
-  ## Send an IdentifyPush message with our current `peerInfo` to every
+  ## Send an IdentifyPush message with our current `localPeerInfo` to every
   ## connected peer that advertises the IdentifyPush protocol.
   ## Each send runs as a background future; this proc returns immediately
   ## without blocking the caller.
@@ -130,7 +130,9 @@ proc initRuntime(p: IdentifyPusher) =
 
   p.clearRuntime() # ensure old references are cleared
 
-  p.onPeerInfoUpdated = proc(_: PeerInfo) {.gcsafe, raises: [].} =
+  p.onPeerInfoUpdated = proc(
+      _: PeerInfo, _: PeerInfoChangeKind
+  ) {.gcsafe, raises: [].} =
     p.broadcast()
 
   p.onIdentifiedHandler = proc(
@@ -170,7 +172,7 @@ method start*(
   switch.tryMount(p.identifyPush).isOkOr:
     p.clearRuntime()
     raise error.toException(LPError, "IdentifyPusher could not mount IdentifyPush")
-  p.peerInfo.addObserver(p.onPeerInfoUpdated)
+  p.localPeerInfo.addObserver(p.onPeerInfoUpdated)
   p.connManager.addPeerEventHandler(p.onIdentifiedHandler, PeerEventKind.Identified)
   p.connManager.addPeerEventHandler(p.onLeftHandler, PeerEventKind.Left)
 
@@ -185,7 +187,7 @@ method stop*(p: IdentifyPusher, switch: Switch) {.async: (raises: [CancelledErro
 
   p.connManager.removePeerEventHandler(p.onLeftHandler, PeerEventKind.Left)
   p.connManager.removePeerEventHandler(p.onIdentifiedHandler, PeerEventKind.Identified)
-  p.peerInfo.removeObserver(p.onPeerInfoUpdated)
+  p.localPeerInfo.removeObserver(p.onPeerInfoUpdated)
   discard switch.unmount(p.identifyPush)
   p.clearRuntime()
 

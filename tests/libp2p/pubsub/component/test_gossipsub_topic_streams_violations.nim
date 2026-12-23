@@ -31,10 +31,10 @@ suite "GossipSub Component - Topic streams violations and penalties":
     await connect(nodes[0], nodes[1])
     waitSubscribeStar(nodes, topic)
 
-    let peer = nodes[0].peers.getOrDefault(nodes[1].peerInfo.peerId)
+    let peer = nodes[0].peers.getOrDefault(nodes[1].switch.peerId)
     check peer.extensionsState.peerHasTopicStreams(peer.peerId)
 
-    let msg = Message.init(nodes[0].peerInfo, "invalid stream", topic, 20'u64)
+    let msg = Message.init(nodes[0].switch.peerId, "invalid stream", topic, 20'u64)
     peer.trackSend(
       peer.sendEncoded(RPCMsg.withMessages(msg).encode(false), MessagePriority.High)
     )
@@ -79,7 +79,7 @@ suite "GossipSub Component - Topic streams violations and penalties":
     let controlOpened = newFuture[void]("controlStreamOpened")
     let controlProtocol = LPProtocol(codecs: @[GossipSubCodec_13])
     controlProtocol.handler = proc(
-        stream: Stream, proto: string
+        stream: Stream, proto: ProtoCodec
     ) {.async: (raises: [CancelledError]).} =
       controlOpened.completeOnce()
       await stream.join()
@@ -101,9 +101,9 @@ suite "GossipSub Component - Topic streams violations and penalties":
     defer:
       await topicStream.close()
     await topicStream.writeLp(TopicRPCHeader(topic: topic).encode())
-    await topicStream.writeLp(
-      Message.init(peer.peerInfo, msg, topic, 1'u64).topicRPC().encode()
-    )
+    var message = Message.init(peer.peerId, msg, topic, 1'u64)
+    check message.signMessage(peer.localPeerInfo.privateKey).isOk
+    await topicStream.writeLp(message.topicRPC().encode())
     check (await handled.popFirst()) == msg
 
     let controlStream = await peer.dial(nodes[0].switch, GossipSubCodec_13)
@@ -114,7 +114,7 @@ suite "GossipSub Component - Topic streams violations and penalties":
       makeRPC(ControlExtensions(topicStreams: true, testExtension: true)).encode(false)
     )
     await negotiated
-    check nodes[0].peers.getOrDefault(peer.peerInfo.peerId).behaviourPenalty == 0.0
+    check nodes[0].peers.getOrDefault(peer.peerId).behaviourPenalty == 0.0
 
   asyncTest "peer whose control stream runs GossipSub 1.2 is disconnected when it opens a topic stream":
     let nodes = (
@@ -158,9 +158,9 @@ suite "GossipSub Component - Topic streams violations and penalties":
     defer:
       await stream.close()
     await stream.writeLp(TopicRPCHeader(topic: topic).encode())
-    await stream.writeLp(
-      Message.init(peer.peerInfo, msg, topic, 1'u64).topicRPC().encode()
-    )
+    var message = Message.init(peer.peerId, msg, topic, 1'u64)
+    check message.signMessage(peer.localPeerInfo.privateKey).isOk
+    await stream.writeLp(message.topicRPC().encode())
     check (await handled.popFirst()) == msg
 
     let control = await peer.dial(nodes[0].switch, GossipSubCodec_12)
@@ -190,7 +190,7 @@ suite "GossipSub Component - Topic streams violations and penalties":
     discard await nodes[0].publish(topic, "data")
     await received
     # nodes[1]'s end of the topic stream that nodes[0] opened to deliver the message
-    let stream = nodes[1].inboundTopicStreams(nodes[0].peerInfo.peerId)[0]
+    let stream = nodes[1].inboundTopicStreams(nodes[0].switch.peerId)[0]
     await stream.write(@[1.byte])
     checkUntilTimeout:
       not nodes[0].switch.isConnected(nodes[1].switch)
@@ -232,8 +232,8 @@ suite "GossipSub Component - Topic streams violations and penalties":
     waitSubscribeStar(nodes, topic)
 
     check:
-      nodes[0].extensionsState.peerHasTopicStreams(nodes[1].peerInfo.peerId)
-      nodes[1].extensionsState.peerHasTopicStreams(nodes[0].peerInfo.peerId)
+      nodes[0].extensionsState.peerHasTopicStreams(nodes[1].switch.peerId)
+      nodes[1].extensionsState.peerHasTopicStreams(nodes[0].switch.peerId)
 
     discard await nodes[1].publish(topic, "data")
 
@@ -259,7 +259,7 @@ suite "GossipSub Component - Topic streams violations and penalties":
       .toGossipSub()
     startAndDeferStop(nodes)
 
-    let remotePeerId = nodes[0].peerInfo.peerId
+    let remotePeerId = nodes[0].switch.peerId
     nodes[1].addObserver(
       PubSubObserver(
         onRecv: proc(peer: PubSubPeer, msg: var RPCMsg) {.gcsafe, raises: [].} =
@@ -292,8 +292,8 @@ suite "GossipSub Component - Topic streams violations and penalties":
     check nodes[1].gossipsub.getOrDefault(topic).len == 1
 
     check:
-      nodes[0].extensionsState.peerHasTopicStreams(nodes[1].peerInfo.peerId)
-      nodes[1].extensionsState.peerHasTopicStreams(nodes[0].peerInfo.peerId)
+      nodes[0].extensionsState.peerHasTopicStreams(nodes[1].switch.peerId)
+      nodes[1].extensionsState.peerHasTopicStreams(nodes[0].switch.peerId)
 
     discard await nodes[1].publish(topic, "data")
 
@@ -340,14 +340,14 @@ suite "GossipSub Component - Topic streams violations and penalties":
       await graylistedStream.close()
     await graylistedStream.writeLp(TopicRPCHeader(topic: topic).encode())
     await graylistedStream.writeLp(
-      Message.init(nodes[1].peerInfo, firstMsg, topic, 1'u64).topicRPC().encode()
+      Message.init(nodes[1].switch.peerId, firstMsg, topic, 1'u64).topicRPC().encode()
     )
     # nodes[0] drops the frame before it reads the end of the stream and ends its side
     await graylistedStream.closeWrite()
     var data: byte
-    check:
-      (await graylistedStream.readOnce(addr data, 1)) == 0
-      currentGraylistedRpcs() == ignored + 1
+    expect LPStreamResetError:
+      discard await graylistedStream.readOnce(addr data, 1)
+    check currentGraylistedRpcs() == ignored + 1
 
     nodes[0].parameters.graylistThreshold = originalGraylistThreshold
     const secondMsg = "second"
@@ -355,9 +355,9 @@ suite "GossipSub Component - Topic streams violations and penalties":
     defer:
       await stream.close()
     await stream.writeLp(TopicRPCHeader(topic: topic).encode())
-    await stream.writeLp(
-      Message.init(nodes[1].peerInfo, secondMsg, topic, 2'u64).topicRPC().encode()
-    )
+    var message = Message.init(nodes[1].switch.peerId, secondMsg, topic, 2'u64)
+    check message.signMessage(nodes[1].localPeerInfo.privateKey).isOk
+    await stream.writeLp(message.topicRPC().encode())
     check (await handled.popFirst()) == secondMsg
 
   asyncTest "peer whose topic stream header or frame exceeds maximum message size gets 0.1 behaviour penalty":
@@ -375,7 +375,7 @@ suite "GossipSub Component - Topic streams violations and penalties":
       startAndDeferStop(nodes)
 
       await connect(nodes[0], nodes[1])
-      let peer = nodes[0].peers.getOrDefault(nodes[1].peerInfo.peerId)
+      let peer = nodes[0].peers.getOrDefault(nodes[1].switch.peerId)
       check peer.behaviourPenalty == 0.0
 
       let stream = await nodes[1].switch.dial(nodes[0].switch, TopicStreamsCodec)
@@ -384,11 +384,10 @@ suite "GossipSub Component - Topic streams violations and penalties":
       for data in writes:
         await stream.writeLp(data)
       var data: byte
-      check:
-        # nodes[0] ends the stream right after it penalizes nodes[1]
-        (await stream.readOnce(addr data, 1)) == 0
-        # TODO: iftech/nim-libp2p#3307
-        peer.behaviourPenalty == 0.1
+      expect LPStreamResetError:
+        discard await stream.readOnce(addr data, 1)
+      # TODO: iftech/nim-libp2p#3307
+      check peer.behaviourPenalty == 0.1
 
     for writes in [
       # header over maxMessageSize
@@ -425,7 +424,7 @@ suite "GossipSub Component - Topic streams violations and penalties":
       nodes[0].parameters.graylistThreshold = graylistThreshold
       # never refills, so the spent budget is exactly the charge
       let bucket = TokenBucket.new(budget, ZeroDuration)
-      nodes[0].peers.getOrDefault(nodes[1].peerInfo.peerId).overheadRateLimitOpt =
+      nodes[0].peers.getOrDefault(nodes[1].switch.peerId).overheadRateLimitOpt =
         Opt.some(bucket)
 
       let stream = await nodes[1].switch.dial(nodes[0].switch, TopicStreamsCodec)
@@ -436,9 +435,9 @@ suite "GossipSub Component - Topic streams violations and penalties":
       # nodes[0] charges the frame before it reads the end of the stream and ends its side
       await stream.closeWrite()
       var data: byte
-      check:
-        (await stream.readOnce(addr data, 1)) == 0
-        bucket.getAvailableCapacity() == budget - charged
+      expect LPStreamResetError:
+        discard await stream.readOnce(addr data, 1)
+      check bucket.getAvailableCapacity() == budget - charged
 
     for (graylistThreshold, charged) in [
       # below nodes[1]'s score of 0: everything except the payload

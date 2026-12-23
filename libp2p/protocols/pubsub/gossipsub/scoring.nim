@@ -122,12 +122,26 @@ func `/`(a, b: Duration): float64 =
 func byScore*(x, y: PubSubPeer): int =
   system.cmp(x.score, y.score)
 
+proc releasePeerIP*(g: GossipSub, peerId: PeerId, address: MultiAddress) =
+  address.getIp().ifValue(ip):
+    g.peersInIP.withValue(ip, peers):
+      peers[].excl(peerId)
+      if peers[].len == 0:
+        g.peersInIP.del(ip)
+
 proc colocationFactor(g: GossipSub, peer: PubSubPeer): float64 =
+  if peer.colocationAddress != peer.address:
+    peer.colocationAddress.ifValue(countedAddress):
+      g.releasePeerIP(peer.peerId, countedAddress)
+    peer.colocationAddress = peer.address
+
   let address = peer.address.valueOr:
     return 0.0
+  let ip = address.getIp().valueOr:
+    return 0.0
 
-  g.peersInIP.mgetOrPut(address, initHashSet[PeerId]()).incl(peer.peerId)
-  let ipPeers = g.peersInIP.getOrDefault(address).len().float64
+  g.peersInIP.mgetOrPut(ip, initHashSet[PeerId]()).incl(peer.peerId)
+  let ipPeers = g.peersInIP.getOrDefault(ip).len().float64
   if ipPeers > g.parameters.ipColocationFactorThreshold:
     trace "colocationFactor over threshold", peer, address, ipPeers
     let over = ipPeers - g.parameters.ipColocationFactorThreshold
@@ -372,15 +386,11 @@ proc rewardDelivered*(
     return
 
   g.withPeerStats(peer.peerId) do(stats: var PeerStats):
-    stats.topicInfos.withValue(topic, tstats):
-      if first:
-        tstats[].firstMessageDeliveries.addCapped(
-          1, topicParams.firstMessageDeliveriesCap
-        )
+    let tstats = addr(stats.topicInfos.mgetOrPut(topic))
+    if first:
+      tstats[].firstMessageDeliveries.addCapped(
+        1, topicParams.firstMessageDeliveriesCap
+      )
 
-      if tstats[].inMesh:
-        tstats[].meshMessageDeliveries.addCapped(
-          1, topicParams.meshMessageDeliveriesCap
-        )
-    do:
-      stats.topicInfos[topic] = TopicInfo(meshMessageDeliveries: 1)
+    if tstats[].inMesh:
+      tstats[].meshMessageDeliveries.addCapped(1, topicParams.meshMessageDeliveriesCap)

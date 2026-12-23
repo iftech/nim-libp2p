@@ -20,14 +20,12 @@ import
     vbuffer,
     varint,
   ]
-import ../../tools/[unittest, trackers, futures, bufferstream, compare, multiaddress]
+import
+  ../../tools/[unittest, trackers, futures, bufferstream, compare, multiaddress, sync]
 
 privateAccess(LPChannel)
 
-proc noopWriteHandler(
-    data: sink seq[byte]
-) {.async: (raises: [CancelledError, LPStreamError]).} =
-  discard
+const StreamCount = 10
 
 proc encodeMessage(id: uint64, msgType: MessageType, data: seq[byte]): seq[byte] =
   var buf = initVBuffer()
@@ -41,44 +39,28 @@ suite "Mplex":
 
   suite "channel encoding":
     asyncTest "encode header with channel id 0":
-      proc encHandler(
-          msg: sink seq[byte]
-      ) {.async: (raises: [CancelledError, LPStreamError]).} =
-        check msg == fromHex("000873747265616d2031")
-
-      let conn = TestBufferStream.new(encHandler)
+      let conn = RecordingStream.new()
       await conn.writeMsg(0, MessageType.New, ("stream 1").toBytes)
       await conn.close()
+      check conn.writes == @[fromHex("000873747265616d2031")]
 
     asyncTest "encode header with channel id other than 0":
-      proc encHandler(
-          msg: sink seq[byte]
-      ) {.async: (raises: [CancelledError, LPStreamError]).} =
-        check msg == fromHex("88010873747265616d2031")
-
-      let conn = TestBufferStream.new(encHandler)
+      let conn = RecordingStream.new()
       await conn.writeMsg(17, MessageType.New, ("stream 1").toBytes)
       await conn.close()
+      check conn.writes == @[fromHex("88010873747265616d2031")]
 
     asyncTest "encode header and body with channel id 0":
-      proc encHandler(
-          msg: sink seq[byte]
-      ) {.async: (raises: [CancelledError, LPStreamError]).} =
-        check msg == fromHex("020873747265616d2031")
-
-      let conn = TestBufferStream.new(encHandler)
+      let conn = RecordingStream.new()
       await conn.writeMsg(0, MessageType.MsgOut, ("stream 1").toBytes)
       await conn.close()
+      check conn.writes == @[fromHex("020873747265616d2031")]
 
     asyncTest "encode header and body with channel id other than 0":
-      proc encHandler(
-          msg: sink seq[byte]
-      ) {.async: (raises: [CancelledError, LPStreamError]).} =
-        check msg == fromHex("8a010873747265616d2031")
-
-      let conn = TestBufferStream.new(encHandler)
+      let conn = RecordingStream.new()
       await conn.writeMsg(17, MessageType.MsgOut, ("stream 1").toBytes)
       await conn.close()
+      check conn.writes == @[fromHex("8a010873747265616d2031")]
 
     asyncTest "decode header with channel id 0":
       let stream = BufferStream.new()
@@ -117,7 +99,7 @@ suite "Mplex":
   suite "channel half-closed":
     asyncTest "(local close) - should close for write":
       let
-        conn = TestBufferStream.new(noopWriteHandler)
+        conn = TestBufferStream.new()
         chann = LPChannel.init(1, conn, true)
 
       await chann.close()
@@ -129,7 +111,7 @@ suite "Mplex":
 
     asyncTest "(local close) - should allow reads until remote closes":
       let
-        conn = TestBufferStream.new(noopWriteHandler)
+        conn = TestBufferStream.new()
         chann = LPChannel.init(1, conn, true)
 
       await chann.pushData(("Hello!").toBytes)
@@ -153,7 +135,7 @@ suite "Mplex":
 
     asyncTest "(remote close) - channel should close for reading by remote":
       let
-        conn = TestBufferStream.new(noopWriteHandler)
+        conn = TestBufferStream.new()
         chann = LPChannel.init(1, conn, true)
 
       await chann.pushData(("Hello!").toBytes)
@@ -173,7 +155,7 @@ suite "Mplex":
     asyncTest "(remote close) - channel should allow writing on remote close":
       let
         testData = "Hello!".toBytes
-        conn = TestBufferStream.new(noopWriteHandler)
+        conn = TestBufferStream.new()
         chann = LPChannel.init(1, conn, true)
 
       await chann.pushEof() # closing channel
@@ -185,7 +167,7 @@ suite "Mplex":
 
     asyncTest "should not allow pushing data to channel when remote end closed":
       let
-        conn = TestBufferStream.new(noopWriteHandler)
+        conn = TestBufferStream.new()
         chann = LPChannel.init(1, conn, true)
       await chann.pushEof()
       var buf: array[1, byte]
@@ -201,7 +183,7 @@ suite "Mplex":
 
     asyncTest "(connection down) - should read buffered data and EOF":
       let
-        conn = TestBufferStream.new(noopWriteHandler)
+        conn = TestBufferStream.new()
         chann = LPChannel.init(1, conn, true)
 
       await chann.pushData(("Hello!").toBytes)
@@ -220,7 +202,7 @@ suite "Mplex":
 
     asyncTest "(connection down) - canceled EOF push should not stall reads":
       let
-        conn = TestBufferStream.new(noopWriteHandler)
+        conn = TestBufferStream.new()
         chann = LPChannel.init(1, conn, true)
 
       await chann.pushData(("Hello!").toBytes)
@@ -241,7 +223,7 @@ suite "Mplex":
 
     asyncTest "(connection down) - should drain a partial read buffer":
       let
-        conn = TestBufferStream.new(noopWriteHandler)
+        conn = TestBufferStream.new()
         chann = LPChannel.init(1, conn, true)
 
       await chann.pushData(("Hello!").toBytes)
@@ -298,7 +280,7 @@ suite "Mplex":
 
     asyncTest "channel should fail reading":
       let
-        conn = TestBufferStream.new(noopWriteHandler)
+        conn = TestBufferStream.new()
         chann = LPChannel.init(1, conn, true)
 
       await chann.reset()
@@ -310,7 +292,7 @@ suite "Mplex":
 
     asyncTest "reset should complete read":
       let
-        conn = TestBufferStream.new(noopWriteHandler)
+        conn = TestBufferStream.new()
         chann = LPChannel.init(1, conn, true)
 
       var data = newSeq[byte](1)
@@ -324,7 +306,7 @@ suite "Mplex":
 
     asyncTest "reset should complete pushData":
       let
-        conn = TestBufferStream.new(noopWriteHandler)
+        conn = TestBufferStream.new()
         chann = LPChannel.init(1, conn, true)
 
       proc pushes() {.async.} = # pushes don't hang on reset
@@ -337,23 +319,23 @@ suite "Mplex":
 
       let push = pushes()
       await chann.reset()
-      check await allFutures(push).withTimeout(100.millis)
+      await allFutures(push)
       await conn.close()
 
     asyncTest "reset should complete both read and push":
       let
-        conn = TestBufferStream.new(noopWriteHandler)
+        conn = TestBufferStream.new()
         chann = LPChannel.init(1, conn, true)
 
       var data = newSeq[byte](1)
       let futs = [chann.readExactly(addr data[0], 1), chann.pushData(@[0'u8])]
       await chann.reset()
-      check await allFutures(futs).withTimeout(100.millis)
+      await allFutures(futs)
       await conn.close()
 
     asyncTest "reset should complete both read and pushes":
       let
-        conn = TestBufferStream.new(noopWriteHandler)
+        conn = TestBufferStream.new()
         chann = LPChannel.init(1, conn, true)
 
       var data = newSeq[byte](1)
@@ -372,12 +354,12 @@ suite "Mplex":
         await chann.pushData(@[0'u8])
 
       await chann.reset()
-      check await allFutures(read, pushes()).withTimeout(100.millis)
+      await allFutures(read, pushes())
       await conn.close()
 
     asyncTest "reset should complete both read and push with cancel":
       let
-        conn = TestBufferStream.new(noopWriteHandler)
+        conn = TestBufferStream.new()
         chann = LPChannel.init(1, conn, true)
 
       var data = newSeq[byte](1)
@@ -385,12 +367,12 @@ suite "Mplex":
       rfut.cancelSoon()
       let xfut = chann.reset()
 
-      check await allFutures(rfut, xfut).withTimeout(100.millis)
+      await allFutures(rfut, xfut)
       await conn.close()
 
     asyncTest "should complete both read and push after reset":
       let
-        conn = TestBufferStream.new(noopWriteHandler)
+        conn = TestBufferStream.new()
         chann = LPChannel.init(1, conn, true)
 
       var data = newSeq[byte](1)
@@ -402,34 +384,34 @@ suite "Mplex":
       let wfut = chann.pushData(@[0'u8])
       let wfut2 = chann.pushData(@[0'u8])
       await chann.reset()
-      check await allFutures(rfut, rfut2, wfut, wfut2).withTimeout(100.millis)
+      await allFutures(rfut, rfut2, wfut, wfut2)
       await conn.close()
 
     asyncTest "reset should complete ongoing push without reader":
       let
-        conn = TestBufferStream.new(noopWriteHandler)
+        conn = TestBufferStream.new()
         chann = LPChannel.init(1, conn, true)
 
       await chann.pushData(@[0'u8])
       let push1 = chann.pushData(@[0'u8])
       await chann.reset()
-      check await allFutures(push1).withTimeout(100.millis)
+      await allFutures(push1)
       await conn.close()
 
     asyncTest "reset should complete ongoing read without a push":
       let
-        conn = TestBufferStream.new(noopWriteHandler)
+        conn = TestBufferStream.new()
         chann = LPChannel.init(1, conn, true)
 
       var data = newSeq[byte](1)
       let rfut = chann.readExactly(addr data[0], 1)
       await chann.reset()
-      check await allFutures(rfut).withTimeout(100.millis)
+      await allFutures(rfut)
       await conn.close()
 
     asyncTest "reset should allow all reads and pushes to complete":
       let
-        conn = TestBufferStream.new(noopWriteHandler)
+        conn = TestBufferStream.new()
         chann = LPChannel.init(1, conn, true)
 
       var data = newSeq[byte](1)
@@ -447,17 +429,14 @@ suite "Mplex":
       let writerFut = writer()
 
       await chann.close()
-      check await chann.reset()
-      # this would hang
-        .withTimeout(100.millis)
-
-      check await allFuturesRaising(readerFut, writerFut).withTimeout(100.millis)
+      await chann.reset()
+      await allFutures(readerFut, writerFut)
 
       await conn.close()
 
     asyncTest "channel should fail writing":
       let
-        conn = TestBufferStream.new(noopWriteHandler)
+        conn = TestBufferStream.new()
         chann = LPChannel.init(1, conn, true)
       await chann.reset()
 
@@ -468,7 +447,7 @@ suite "Mplex":
 
     asyncTest "reset should clear buffered data":
       let
-        conn = TestBufferStream.new(noopWriteHandler)
+        conn = TestBufferStream.new()
         chann = LPChannel.init(1, conn, true)
 
       await chann.pushData(@[0'u8, 1, 2, 3, 4])
@@ -485,16 +464,16 @@ suite "Mplex":
 
     asyncTest "channel should reset on timeout":
       let
-        conn = TestBufferStream.new(noopWriteHandler)
+        conn = TestBufferStream.new()
         chann = LPChannel.init(1, conn, true, timeout = 100.millis)
 
-      check await chann.join().withTimeout(1.minutes)
+      await chann.join()
       await conn.close()
 
   suite "mplex limits":
     asyncTest "does not retain remote stream names":
       let
-        conn = TestBufferStream.new(noopWriteHandler)
+        conn = TestBufferStream.new()
         mplex = Mplex.new(conn)
         handleFut = mplex.handle()
         remoteName = "attacker-controlled-name"
@@ -511,7 +490,7 @@ suite "Mplex":
 
     asyncTest "resets a stream that exceeds the connection buffer limit":
       let
-        conn = TestBufferStream.new(noopWriteHandler)
+        conn = TestBufferStream.new()
         mplex = Mplex.new(conn, maxBufferedBytes = 4)
 
       mplex.streamHandler = proc(stream: MuxedStream) {.async: (raises: []).} =
@@ -554,10 +533,10 @@ suite "Mplex":
 
       let handleFut = mplex.handle()
       await conn.pushData(encodeMessage(0, MessageType.New, @[]))
-      check await handlerDone.withTimeout(1.seconds)
+      await handlerDone
       await stream.handlerFut
       check mplex.getStreams().len == 1
-      stream.protocol = "/test/1.0.0"
+      stream.protocol = ProtoCodec("/test/1.0.0")
       await conn.pushData(encodeMessage(0, MessageType.MsgOut, newSeq[byte](1024)))
 
       await resetSent
@@ -609,9 +588,56 @@ suite "Mplex":
       await mplex.close()
       await handleFut
 
+    proc stalledReaderIsReset(lastType: MessageType, lastData: seq[byte]) {.async.} =
+      ## An unread frame blocks the next delivery until Mplex resets the channel.
+      const
+        stalledId = 0'u64
+        probeId = 1'u64
+      let
+        conn = RecordingStream.new()
+        mplex = Mplex.new(conn, maxPushDelay = 50.millis)
+        releaseStalled = Future[void].Raising([]).init(
+            "test_mplex.releaseStalled", {FutureFlag.OwnCancelSchedule}
+          )
+        probeOpened = newFuture[void]("test_mplex.probeOpened")
+      var stalled: LPChannel
+      mplex.streamHandler = proc(s: MuxedStream) {.async: (raises: []).} =
+        let channel = LPChannel(s)
+        if channel.id == stalledId:
+          stalled = channel
+          await releaseStalled
+        elif channel.id == probeId:
+          probeOpened.complete()
+        await s.close()
+
+      let handleFut = mplex.handle()
+      defer:
+        releaseStalled.complete()
+        await noCancel mplex.close()
+        await noCancel handleFut
+
+      let frames = concat(
+        encodeMessage(stalledId, MessageType.New, @[]),
+        encodeMessage(stalledId, MessageType.MsgOut, @[1'u8]),
+        encodeMessage(stalledId, lastType, lastData),
+        encodeMessage(probeId, MessageType.New, @[]),
+      )
+      await conn.pushData(frames)
+
+      await probeOpened
+      check:
+        encodeMessage(stalledId, MessageType.ResetIn, @[]) in conn.writes
+        not stalled.isNil() and not stalled.handlerFut.finished()
+
+    asyncTest "resets a stream whose reader leaves data waiting":
+      await stalledReaderIsReset(MessageType.MsgOut, @[2'u8])
+
+    asyncTest "resets a stream whose reader leaves a close waiting":
+      await stalledReaderIsReset(MessageType.CloseOut, @[])
+
     asyncTest "drops data left unread when the stream handler returns":
       let
-        conn = TestBufferStream.new(noopWriteHandler)
+        conn = TestBufferStream.new()
         mplex = Mplex.new(conn)
         gate = Future[void].Raising([]).init(
             "test_mplex.gate", {FutureFlag.OwnCancelSchedule}
@@ -662,20 +688,20 @@ suite "Mplex":
 
     asyncTest "does not limit negotiated stream buffers":
       let
-        conn = TestBufferStream.new(noopWriteHandler)
+        conn = TestBufferStream.new()
         mplex = Mplex.new(conn, maxBufferedBytes = 4)
+        handlerStarted = newFuture[void]("test_mplex.handlerStarted")
 
       mplex.streamHandler = proc(stream: MuxedStream) {.async: (raises: []).} =
+        handlerStarted.complete()
         await noCancel stream.join()
 
       let handleFut = mplex.handle()
       await conn.pushData(encodeMessage(0, MessageType.New, @[]))
-
-      checkUntilTimeoutCustom(1.seconds, 10.millis):
-        mplex.getStreams().len == 1
+      await handlerStarted
 
       let stream = LPChannel(mplex.getStreams()[0])
-      stream.protocol = "/test/1.0.0"
+      stream.protocol = ProtoCodec("/test/1.0.0")
       await conn.pushData(encodeMessage(0, MessageType.MsgOut, @[0'u8, 1, 2, 3, 4]))
 
       checkUntilTimeoutCustom(1.seconds, 10.millis):
@@ -685,6 +711,28 @@ suite "Mplex":
 
       await mplex.close()
       await handleFut
+
+  asyncTest "cancelled open releases the channel":
+    let writeStarted = newFuture[void]("test_mplex.writeStarted")
+    proc stalledWriteHandler(
+        data: sink seq[byte]
+    ) {.async: (raises: [CancelledError, LPStreamError]).} =
+      writeStarted.complete()
+      await waitForCancellation()
+
+    let
+      conn = TestBufferStream.new(stalledWriteHandler)
+      mplex = Mplex.new(conn)
+      openFut = mplex.newStream()
+
+    await writeStarted
+    let chann = LPChannel(mplex.getStreams()[0])
+    await openFut.cancelAndWait()
+
+    check openFut.cancelled()
+    await chann.cleanupFut
+    check mplex.getStreams().len == 0
+    await conn.close()
 
   suite "mplex e2e":
     asyncTest "read/write receiver":
@@ -1049,14 +1097,14 @@ suite "Mplex":
       await mplexDialFut
       await acceptFut
 
-    asyncTest "Connection.reset aborts the dialer stream":
+    asyncTest "coded reset falls back to an ordinary Mplex reset":
       let transport1 = TcpTransport.new(upgrade = Upgrade())
 
       proc acceptHandler() {.async.} =
         let conn = await transport1.accept()
         let mplexListen = Mplex.new(conn)
         mplexListen.streamHandler = proc(stream: MuxedStream) {.async: (raises: []).} =
-          await stream.reset()
+          await stream.reset(0x8ef53bcf'u32)
 
         await mplexListen.handle()
         await mplexListen.close()
@@ -1073,6 +1121,8 @@ suite "Mplex":
 
       expect LPStreamResetError:
         discard await stream.readLp(1024)
+      check stream.remoteResetCode.isNone
+      check stream.muxerStreamId.isSome
       expect LPStreamResetError:
         await stream.writeLp("HELLO")
 
@@ -1086,7 +1136,9 @@ suite "Mplex":
       await acceptFut
 
     asyncTest "concurrent close waits for channel cleanup":
-      let closeGate = newAsyncEvent()
+      let
+        closeGate = newAsyncEvent()
+        secondWrite = newFuture[void]("test_mplex.secondWrite")
       var writes = 0
 
       proc writeHandler(
@@ -1094,6 +1146,7 @@ suite "Mplex":
       ) {.async: (raises: [CancelledError, LPStreamError]).} =
         writes.inc()
         if writes == 2:
+          secondWrite.complete()
           await closeGate.wait()
 
       let
@@ -1102,8 +1155,7 @@ suite "Mplex":
         stream = await mplex.newStream()
         firstClose = mplex.close()
 
-      checkUntilTimeout:
-        writes == 2
+      await secondWrite
 
       let secondClose = mplex.close()
       check not secondClose.finished
@@ -1154,11 +1206,13 @@ suite "Mplex":
 
       var mplexListen: Mplex
       var listenStreams: seq[MuxedStream]
+      let listenStarted = newWaitGroup(StreamCount)
       proc acceptHandler() {.async.} =
         let conn = await transport1.accept()
         mplexListen = Mplex.new(conn)
         mplexListen.streamHandler = proc(stream: MuxedStream) {.async: (raises: []).} =
           listenStreams.add(stream)
+          listenStarted.done()
           await noCancel stream.join()
 
         await mplexListen.handle()
@@ -1172,13 +1226,12 @@ suite "Mplex":
 
       let mplexDial = Mplex.new(conn)
       let mplexDialFut = mplexDial.handle()
-      var dialStreams = toSeq(0 .. 9).mapIt(await mplexDial.newStream())
+      var dialStreams = toSeq(0 ..< StreamCount).mapIt(await mplexDial.newStream())
 
       check:
         unorderedCompare(dialStreams, mplexDial.getStreams())
 
-      checkUntilTimeout:
-        listenStreams.len == 10 and dialStreams.len == 10
+      await listenStarted.wait()
 
       await mplexListen.close()
       await allFuturesRaising((dialStreams & listenStreams).mapIt(it.join()))
@@ -1195,11 +1248,13 @@ suite "Mplex":
 
       var mplexHandle: Future[void]
       var listenStreams: seq[MuxedStream]
+      let listenStarted = newWaitGroup(StreamCount)
       proc acceptHandler() {.async.} =
         let conn = await transport1.accept()
         let mplexListen = Mplex.new(conn)
         mplexListen.streamHandler = proc(stream: MuxedStream) {.async: (raises: []).} =
           listenStreams.add(stream)
+          listenStarted.done()
           await noCancel stream.join()
 
         mplexHandle = mplexListen.handle()
@@ -1214,13 +1269,12 @@ suite "Mplex":
 
       let mplexDial = Mplex.new(conn)
       let mplexDialFut = mplexDial.handle()
-      var dialStreams = toSeq(0 .. 9).mapIt(await mplexDial.newStream())
+      var dialStreams = toSeq(0 ..< StreamCount).mapIt(await mplexDial.newStream())
 
       check:
         unorderedCompare(dialStreams, mplexDial.getStreams())
 
-      checkUntilTimeout:
-        listenStreams.len == 10 and dialStreams.len == 10
+      await listenStarted.wait()
 
       mplexHandle.cancelSoon()
       await allFuturesRaising((dialStreams & listenStreams).mapIt(it.join()))
@@ -1236,11 +1290,13 @@ suite "Mplex":
       let transport1 = TcpTransport.new(upgrade = Upgrade())
 
       var listenStreams: seq[MuxedStream]
+      let listenStarted = newWaitGroup(StreamCount)
       proc acceptHandler() {.async.} =
         let conn = await transport1.accept()
         let mplexListen = Mplex.new(conn)
         mplexListen.streamHandler = proc(stream: MuxedStream) {.async: (raises: []).} =
           listenStreams.add(stream)
+          listenStarted.done()
           await noCancel stream.join()
 
         await mplexListen.handle()
@@ -1254,13 +1310,12 @@ suite "Mplex":
 
       let mplexDial = Mplex.new(conn)
       let mplexDialFut = mplexDial.handle()
-      var dialStreams = toSeq(0 .. 9).mapIt(await mplexDial.newStream())
+      var dialStreams = toSeq(0 ..< StreamCount).mapIt(await mplexDial.newStream())
 
       check:
         unorderedCompare(dialStreams, mplexDial.getStreams())
 
-      checkUntilTimeout:
-        listenStreams.len == 10 and dialStreams.len == 10
+      await listenStarted.wait()
 
       await conn.close()
       await allFuturesRaising((dialStreams & listenStreams).mapIt(it.join()))
@@ -1277,11 +1332,13 @@ suite "Mplex":
 
       var listenConn: MuxedStream
       var listenStreams: seq[MuxedStream]
+      let listenStarted = newWaitGroup(StreamCount)
       proc acceptHandler() {.async.} =
         listenConn = await transport1.accept()
         let mplexListen = Mplex.new(listenConn)
         mplexListen.streamHandler = proc(stream: MuxedStream) {.async: (raises: []).} =
           listenStreams.add(stream)
+          listenStarted.done()
           await noCancel stream.join()
 
         await mplexListen.handle()
@@ -1295,13 +1352,12 @@ suite "Mplex":
 
       let mplexDial = Mplex.new(conn)
       let mplexDialFut = mplexDial.handle()
-      var dialStreams = toSeq(0 .. 9).mapIt(await mplexDial.newStream())
+      var dialStreams = toSeq(0 ..< StreamCount).mapIt(await mplexDial.newStream())
 
       check:
         unorderedCompare(dialStreams, mplexDial.getStreams())
 
-      checkUntilTimeout:
-        listenStreams.len == 10 and dialStreams.len == 10
+      await listenStarted.wait()
 
       await listenConn.closeWithEOF()
       await allFuturesRaising((dialStreams & listenStreams).mapIt(it.join()))
@@ -1329,10 +1385,8 @@ suite "Mplex":
             try:
               let msg = await stream.readLp(MsgSize)
               check msg.len == MsgSize
-            except CancelledError as e:
-              echo e.msg
-            except LPStreamError as e:
-              echo e.msg
+            except CancelledError, LPStreamError:
+              raiseAssert "stream handler failed: " & getCurrentExceptionMsg()
             await stream.close()
             complete.complete()
 

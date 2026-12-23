@@ -34,12 +34,12 @@ proc connectOverRelay(
   ## Connects `public` to `behindNAT` through a new relay, the setting DCUtR upgrades.
   let relay = makeStandardSwitchBuilder(address).withCircuitRelay(Relay.new()).build()
   await relay.start()
-  await behindNAT.connect(relay.peerInfo.peerId, relay.peerInfo.addrs)
-  discard await relayClient.reserve(relay.peerInfo.peerId, relay.peerInfo.addrs)
+  await behindNAT.connect(relay.peerId, relay.peerAddrs)
+  discard await relayClient.reserve(relay.peerId, relay.peerAddrs)
   let circuit = MultiAddress
-    .init($relay.peerInfo.addrs[0] & "/p2p/" & $relay.peerInfo.peerId & "/p2p-circuit")
+    .init($relay.peerAddrs[0] & "/p2p/" & $relay.peerId & "/p2p-circuit")
     .get()
-  await public.connect(behindNAT.peerInfo.peerId, @[circuit])
+  await public.connect(behindNAT.peerId, @[circuit])
   relay
 
 proc waitDirectConnIdentified(
@@ -94,20 +94,74 @@ suite "Dcutr":
   asyncTest "DCUtR initiator skips DNS-only addresses":
     let switch = makeSwitch()
     let synced = await DcutrClient.new().tryStartSync(
-      switch, switch.peerInfo.peerId, @[ma("/dns4/example.com/tcp/3456")]
+      switch, switch.peerId, @[ma("/dns4/example.com/tcp/3456")]
     )
     check synced.isOk()
+
+  test "punch targets keep public addresses unless private ones are allowed":
+    let addrs = @[
+      ma("/ip4/8.8.8.8/tcp/4001"),
+      ma("/ip4/127.0.0.1/tcp/4001"),
+      ma("/ip4/192.168.1.5/udp/4001/quic-v1"),
+      ma("/ip6/::1/tcp/4001"),
+      ma("/dns4/example.com/tcp/4001"),
+    ]
+    check:
+      punchTargets(addrs, allowPrivateAddrs = false) == @[ma("/ip4/8.8.8.8/tcp/4001")]
+      punchTargets(addrs, allowPrivateAddrs = true) == addrs[0 .. 3]
+
+  asyncTest "DCUtR initiator skips private addresses":
+    let switch = makeSwitch()
+    let synced = await DcutrClient.new().tryStartSync(
+      switch, switch.peerId, @[ma("/ip4/127.0.0.1/tcp/3456")]
+    )
+    check synced.isOk()
+
+  asyncTest "DCUtR receiver does not dial loopback addresses by default":
+    let relayClient = RelayClient.new()
+    let behindNATSwitch = makeSwitch(relayClient = relayClient)
+    let publicSwitch = SwitchStub.new(makeSwitch())
+    publicSwitch.mount(Dcutr.new(publicSwitch))
+
+    await allFutures(behindNATSwitch.start(), publicSwitch.start())
+    defer:
+      await allFutures(behindNATSwitch.stop(), publicSwitch.stop())
+
+    let relaySwitch = await connectOverRelay(behindNATSwitch, publicSwitch, relayClient)
+    defer:
+      await relaySwitch.stop()
+
+    var connectCalls = 0
+    publicSwitch.connectStub = proc(
+        self: SwitchStub,
+        peerId: PeerId,
+        addrs: seq[MultiAddress],
+        forceDial = false,
+        reuseConnection = true,
+        dir = Direction.Out,
+        bypassBackoff = false,
+    ): Future[void] {.async: (raises: [DialFailedError, CancelledError]).} =
+      inc connectCalls
+
+    # the initiator offers its loopback listen addresses
+    let synced = await DcutrClient
+      .new(connectTimeout = 300.millis, allowPrivateAddrs = true)
+      .tryStartSync(behindNATSwitch, publicSwitch.peerId, behindNATSwitch.peerAddrs)
+    check:
+      synced.isErr()
+      not synced.isParentErrOf(AsyncTimeoutError) # refused, not attempted
+      connectCalls == 0
 
   asyncTest "DCUtR establishes a new connection":
     let relayClient = RelayClient.new()
     let behindNATSwitch = makeSwitch(relayClient = relayClient)
     let publicSwitch = makeSwitch()
 
-    let dcutrProto = Dcutr.new(publicSwitch)
+    let dcutrProto = Dcutr.new(publicSwitch, allowPrivateAddrs = true)
     publicSwitch.mount(dcutrProto)
 
     let directConnIdentified =
-      waitDirectConnIdentified(behindNATSwitch, publicSwitch.peerInfo.peerId)
+      waitDirectConnIdentified(behindNATSwitch, publicSwitch.peerId)
 
     await allFutures(behindNATSwitch.start(), publicSwitch.start())
     defer:
@@ -120,26 +174,19 @@ suite "Dcutr":
     for t in behindNATSwitch.transports:
       t.networkReachability = NetworkReachability.NotReachable
 
-    expect AsyncTimeoutError:
-      # we can't hole punch when both peers are in the same machine. This means that the simultaneous dialings will result
-      # in two connections attemps, instead of one. This dial is going to fail because the dcutr client is acting as the
-      # tcp simultaneous incoming upgrader in the dialer which works only in the simultaneous open case.
-      await DcutrClient
-        .new()
-        .startSync(
-          behindNATSwitch, publicSwitch.peerInfo.peerId, behindNATSwitch.peerInfo.addrs
-        )
-        .wait(300.millis)
+    # The receiver dials back on loopback and that inbound connection completes the sync.
+    let synced = await DcutrClient.new(allowPrivateAddrs = true).tryStartSync(
+      behindNATSwitch, publicSwitch.peerId, behindNATSwitch.peerAddrs
+    )
+    check synced.isOk()
 
-    # we still expect a new connection to be open by the receiver peer acting as
-    # the dcutr server; wait until it is identified so teardown doesn't race the
-    # inbound identify stream
-    check await directConnIdentified.withTimeout(30.seconds)
+    # wait until it is identified so teardown doesn't race the inbound identify stream
+    await directConnIdentified
 
   asyncTest "DCUtR receiver ignores a Connect over a direct connection":
     let behindNATSwitch = makeSwitch()
     let publicSwitch = makeSwitch()
-    publicSwitch.mount(Dcutr.new(publicSwitch))
+    publicSwitch.mount(Dcutr.new(publicSwitch, allowPrivateAddrs = true))
 
     await allFutures(behindNATSwitch.start(), publicSwitch.start())
     defer:
@@ -147,19 +194,19 @@ suite "Dcutr":
 
     await publicSwitch.connect(behindNATSwitch)
 
-    let synced = await DcutrClient.new(connectTimeout = 300.millis).tryStartSync(
-      behindNATSwitch, publicSwitch.peerInfo.peerId, behindNATSwitch.peerInfo.addrs
-    )
+    let synced = await DcutrClient
+      .new(connectTimeout = 300.millis, allowPrivateAddrs = true)
+      .tryStartSync(behindNATSwitch, publicSwitch.peerId, behindNATSwitch.peerAddrs)
     check:
       synced.isErr()
       not synced.isParentErrOf(AsyncTimeoutError) # refused, not attempted
-      publicSwitch.connManager.connCount(behindNATSwitch.peerInfo.peerId) == 1
+      publicSwitch.connManager.connCount(behindNATSwitch.peerId) == 1
 
   asyncTest "DCUtR receiver ignores a Connect once a direct connection exists":
     let relayClient = RelayClient.new()
     let behindNATSwitch = makeSwitch(relayClient = relayClient)
     let publicSwitch = makeSwitch()
-    publicSwitch.mount(Dcutr.new(publicSwitch))
+    publicSwitch.mount(Dcutr.new(publicSwitch, allowPrivateAddrs = true))
 
     await allFutures(behindNATSwitch.start(), publicSwitch.start())
     defer:
@@ -169,26 +216,26 @@ suite "Dcutr":
     defer:
       await relaySwitch.stop()
     await publicSwitch.connect(
-      behindNATSwitch.peerInfo.peerId,
-      behindNATSwitch.peerInfo.addrs,
+      behindNATSwitch.peerId,
+      behindNATSwitch.peerAddrs,
       forceDial = true,
       reuseConnection = false,
     )
-    check publicSwitch.connManager.connCount(behindNATSwitch.peerInfo.peerId) == 2
+    check publicSwitch.connManager.connCount(behindNATSwitch.peerId) == 2
 
-    let synced = await DcutrClient.new(connectTimeout = 300.millis).tryStartSync(
-      behindNATSwitch, publicSwitch.peerInfo.peerId, behindNATSwitch.peerInfo.addrs
-    )
+    let synced = await DcutrClient
+      .new(connectTimeout = 300.millis, allowPrivateAddrs = true)
+      .tryStartSync(behindNATSwitch, publicSwitch.peerId, behindNATSwitch.peerAddrs)
     check:
       synced.isErr()
-      publicSwitch.connManager.connCount(behindNATSwitch.peerInfo.peerId) == 2
+      publicSwitch.connManager.connCount(behindNATSwitch.peerId) == 2
 
   asyncTest "DCUtR QUIC initiator uses listener role":
     let relayClient = RelayClient.new()
     let behindNATSwitch = makeSwitch(QuicAutoAddress, relayClient)
     let publicSwitch = makeSwitch(QuicAutoAddress)
 
-    let dcutrProto = Dcutr.new(publicSwitch)
+    let dcutrProto = Dcutr.new(publicSwitch, allowPrivateAddrs = true)
     publicSwitch.mount(dcutrProto)
 
     await allFutures(behindNATSwitch.start(), publicSwitch.start())
@@ -200,30 +247,31 @@ suite "Dcutr":
     )
     defer:
       await relaySwitch.stop()
-    let initialConnCount =
-      behindNATSwitch.connManager.connCount(publicSwitch.peerInfo.peerId)
+    let initialConnCount = behindNATSwitch.connManager.connCount(publicSwitch.peerId)
     check initialConnCount == 1
 
     for t in behindNATSwitch.transports:
       t.networkReachability = NetworkReachability.NotReachable
 
-    # Both peers share a machine, so the listener-role hole punch must time out.
-    let synced = await DcutrClient.new(connectTimeout = 300.millis).tryStartSync(
-      behindNATSwitch, publicSwitch.peerInfo.peerId, behindNATSwitch.peerInfo.addrs
-    )
-    check synced.isParentErrOf(AsyncTimeoutError)
+    let directConnIdentified =
+      waitDirectConnIdentified(behindNATSwitch, publicSwitch.peerId)
+
+    # Listener-role dials fail on one machine; the receiver's dial-back completes the sync.
+    let synced = await DcutrClient
+      .new(connectTimeout = 300.millis, allowPrivateAddrs = true)
+      .tryStartSync(behindNATSwitch, publicSwitch.peerId, behindNATSwitch.peerAddrs)
+    check synced.isOk()
+
+    await directConnIdentified
 
   template ductrClientTest(
       behindNATSwitch: Switch,
-      publicSwitch: Switch,
+      publicSwitch: SwitchStub,
       relayClient: RelayClient,
       body: untyped,
   ) =
-    let dcutrProto = Dcutr.new(publicSwitch)
+    let dcutrProto = Dcutr.new(publicSwitch, allowPrivateAddrs = true)
     publicSwitch.mount(dcutrProto)
-
-    let directConnIdentified =
-      waitDirectConnIdentified(behindNATSwitch, publicSwitch.peerInfo.peerId)
 
     await allFutures(behindNATSwitch.start(), publicSwitch.start())
     defer:
@@ -233,15 +281,22 @@ suite "Dcutr":
     defer:
       await relaySwitch.stop()
 
+    # A receiver dial-back would complete the expected connection and hide the client failure.
+    publicSwitch.connectStub = proc(
+        self: SwitchStub,
+        peerId: PeerId,
+        addrs: seq[MultiAddress],
+        forceDial = false,
+        reuseConnection = true,
+        dir = Direction.Out,
+        bypassBackoff = false,
+    ): Future[void] {.async: (raises: [DialFailedError, CancelledError]).} =
+      raise newException(DialFailedError, "receiver dial-back disabled")
+
     for t in behindNATSwitch.transports:
       t.networkReachability = NetworkReachability.NotReachable
 
     body
-
-    # we still expect a new connection to be open by the receiver peer acting as
-    # the dcutr server; wait until it is identified so teardown doesn't race the
-    # inbound identify stream
-    check await directConnIdentified.withTimeout(30.seconds)
 
   asyncTest "Client connect timeout":
     proc connectTimeoutProc(
@@ -258,13 +313,13 @@ suite "Dcutr":
 
     let relayClient = RelayClient.new()
     let behindNATSwitch = SwitchStub.new(makeSwitch(relayClient = relayClient))
-    let publicSwitch = makeSwitch()
+    let publicSwitch = SwitchStub.new(makeSwitch())
     ductrClientTest(behindNATSwitch, publicSwitch, relayClient):
       # stubbed only now, so the relayed connection is a real one
       behindNATSwitch.connectStub = connectTimeoutProc
-      let synced = await DcutrClient.new(connectTimeout = 5.millis).tryStartSync(
-        behindNATSwitch, publicSwitch.peerInfo.peerId, behindNATSwitch.peerInfo.addrs
-      )
+      let synced = await DcutrClient
+        .new(connectTimeout = 5.millis, allowPrivateAddrs = true)
+        .tryStartSync(behindNATSwitch, publicSwitch.peerId, behindNATSwitch.peerAddrs)
       check synced.isParentErrOf(AsyncTimeoutError)
 
   asyncTest "All client connect attempts fail":
@@ -281,13 +336,13 @@ suite "Dcutr":
 
     let relayClient = RelayClient.new()
     let behindNATSwitch = SwitchStub.new(makeSwitch(relayClient = relayClient))
-    let publicSwitch = makeSwitch()
+    let publicSwitch = SwitchStub.new(makeSwitch())
     ductrClientTest(behindNATSwitch, publicSwitch, relayClient):
       # stubbed only now, so the relayed connection is a real one
       behindNATSwitch.connectStub = connectErrorProc
-      let synced = await DcutrClient.new(connectTimeout = 5.millis).tryStartSync(
-        behindNATSwitch, publicSwitch.peerInfo.peerId, behindNATSwitch.peerInfo.addrs
-      )
+      let synced = await DcutrClient
+        .new(connectTimeout = 5.millis, allowPrivateAddrs = true)
+        .tryStartSync(behindNATSwitch, publicSwitch.peerId, behindNATSwitch.peerAddrs)
       check synced.isParentErrOf(AllFuturesFailedError)
 
   proc ductrServerTest(connectStub: connectStubType) {.async.} =
@@ -295,7 +350,8 @@ suite "Dcutr":
     let behindNATSwitch = makeSwitch(relayClient = relayClient)
     let publicSwitch = SwitchStub.new(makeSwitch())
 
-    let dcutrProto = Dcutr.new(publicSwitch, connectTimeout = 5.millis)
+    let dcutrProto =
+      Dcutr.new(publicSwitch, connectTimeout = 5.millis, allowPrivateAddrs = true)
     publicSwitch.mount(dcutrProto)
 
     await allFutures(behindNATSwitch.start(), publicSwitch.start())
@@ -324,16 +380,11 @@ suite "Dcutr":
     for t in behindNATSwitch.transports:
       t.networkReachability = NetworkReachability.NotReachable
 
-    expect AsyncTimeoutError:
-      # we can't hole punch when both peers are in the same machine. This means that the simultaneous dialings will result
-      # in two connections attemps, instead of one. This dial is going to fail because the dcutr client is acting as the
-      # tcp simultaneous incoming upgrader in the dialer which works only in the simultaneous open case.
-      await DcutrClient
-        .new()
-        .startSync(
-          behindNATSwitch, publicSwitch.peerInfo.peerId, behindNATSwitch.peerInfo.addrs
-        )
-        .wait(300.millis)
+    # Both peers share one machine, so no TCP simultaneous open occurs and the hole punch hangs.
+    check await DcutrClient
+      .new(allowPrivateAddrs = true)
+      .startSync(behindNATSwitch, publicSwitch.peerId, behindNATSwitch.peerAddrs)
+      .isBlockedAfter(300.millis, cancel = true)
 
     checkUntilTimeout:
       connectCalls > 0

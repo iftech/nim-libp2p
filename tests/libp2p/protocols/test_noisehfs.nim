@@ -3,7 +3,7 @@
 
 {.used.}
 
-import std/tables
+import std/[importutils, strutils, tables]
 import chronos, chronicles, json_serialization, stew/byteutils
 import
   ../../../libp2p/[
@@ -12,6 +12,7 @@ import
     transports/transport,
     transports/tcptransport,
     multiaddress,
+    muxers/mplex/mplex,
     peerinfo,
     crypto/crypto,
     crypto/curve25519,
@@ -27,7 +28,7 @@ import
 import ../../tools/[unittest, crypto, futures, multiaddress, switch_builder]
 
 const
-  TestCodec = "/test/proto/1.0.0"
+  TestCodec = ProtoCodec("/test/proto/1.0.0")
   jsonMarker = Json.encode(Redacted)
 
   # Field offsets inside the XXhfs handshake messages.
@@ -55,11 +56,16 @@ type
     ekem1TagFlipped
     staticTagFlipped
 
+  RejectionOutcome = object
+    error: string
+    responderCompleted: bool
+    timeoutRestored: bool
+
   MessageBFactory = proc(messageA: seq[byte]): seq[byte] {.gcsafe, raises: [].}
 
 proc new(T: typedesc[TestProto]): T =
   let p = T()
-  proc handle(stream: Stream, proto: string) {.async: (raises: [CancelledError]).} =
+  proc handle(stream: Stream, proto: ProtoCodec) {.async: (raises: [CancelledError]).} =
     try:
       let msg = string.fromBytes(await stream.readLp(1024))
       check "Hello!" == msg
@@ -84,16 +90,15 @@ proc hybridSwitch(hfsFirst = true): Switch =
       b.withNoise().withNoiseHFS()
   b.withAddress(TcpWildcardAddress).withTcpTransport().withMplex().build()
 
-proc securedWith(dialer, listener: Switch): Future[string] {.async.} =
+proc securedWith(dialer, listener: Switch): Future[ProtoCodec] {.async.} =
   ## Dials `listener` from `dialer`, exchanges one message, and returns the
   ## secure channel codec multistream-select settled on for the connection.
-  let conn =
-    await dialer.dial(listener.peerInfo.peerId, listener.peerInfo.addrs, TestCodec)
+  let conn = await dialer.dial(listener.peerId, listener.peerAddrs, TestCodec)
   await conn.writeLp("Hello!")
   check string.fromBytes(await conn.readLp(1024)) == "Hello!"
   await conn.close()
 
-  let muxer = dialer.connManager.getConnections()[listener.peerInfo.peerId][0]
+  let muxer = dialer.connManager.getConnections()[listener.peerId][0]
   SecureConn(muxer.connection).stream.protocol
 
 proc hsFrame(body: seq[byte]): seq[byte] =
@@ -126,11 +131,68 @@ proc handshakeOutcome(noise: NoiseHFS, conn: Connection): Future[string] {.async
   finally:
     await conn.close()
 
+proc rejectedIdentity(
+    wrongPeerId = false, invalidSignature = false
+): Future[RejectionOutcome] {.async.} =
+  let
+    serverKey = PrivateKey.random()
+    serverInfo = PeerInfo.newUnsignedPeerInfo(serverKey).get()
+    otherKey = PrivateKey.random()
+    serverNoise = NoiseHFS.new(rng(), serverKey)
+    serverTransport: TcpTransport = TcpTransport.new(upgrade = Upgrade())
+    clientTransport: TcpTransport = TcpTransport.new(upgrade = Upgrade())
+
+  if invalidSignature:
+    privateAccess(NoiseHFS)
+    serverNoise.localPrivateKey = otherKey
+
+  await serverTransport.start(@[TcpWildcardAddress])
+
+  proc acceptHandler(): Future[bool] {.async.} =
+    let conn = await serverTransport.accept()
+    try:
+      let sconn = await serverNoise.secure(conn, Opt.none(PeerId))
+      await sconn.close()
+      return true
+    except LPStreamError:
+      return false
+    finally:
+      await conn.close()
+
+  var outcome: RejectionOutcome
+  let responder = acceptHandler()
+  try:
+    let
+      clientNoise = NoiseHFS.new(rng(), PrivateKey.random())
+      expectedPeerId =
+        if wrongPeerId:
+          PeerInfo.newUnsignedPeerInfo(otherKey).get().peerId
+        else:
+          serverInfo.peerId
+      conn = await clientTransport.dial(serverTransport.addrs[0])
+      timeoutBefore = conn.timeout
+
+    try:
+      let sconn = await clientNoise.secure(conn, Opt.some(expectedPeerId))
+      await sconn.close()
+    except NoiseHandshakeError as e:
+      outcome.error = e.msg
+    finally:
+      outcome.timeoutRestored = conn.timeout == timeoutBefore
+      await conn.close()
+
+    outcome.responderCompleted = await responder
+  finally:
+    await responder.cancelAndWait()
+    await serverTransport.stop()
+    await clientTransport.stop()
+  return outcome
+
 proc responderError(messageA: seq[byte]): Future[string] {.async.} =
   ## Sends `messageA` to a NoiseHFS responder as the first handshake message
   ## and returns the message of the error its handshake raises.
   let
-    serverNoise = NoiseHFS.new(rng(), PrivateKey.random(ECDSA, rng()).get())
+    serverNoise = NoiseHFS.new(rng(), PrivateKey.random())
     transport1: TcpTransport = TcpTransport.new(upgrade = Upgrade())
     transport2: TcpTransport = TcpTransport.new(upgrade = Upgrade())
   await transport1.start(@[TcpWildcardAddress])
@@ -163,7 +225,7 @@ proc initiatorError(makeMessageB: MessageBFactory): Future[string] {.async.} =
   ## ended: `Completed`, the message of the error it raised, or the type name
   ## when the handshake cipher rejects the message.
   let
-    clientNoise = NoiseHFS.new(rng(), PrivateKey.random(ECDSA, rng()).get())
+    clientNoise = NoiseHFS.new(rng(), PrivateKey.random())
     transport1: TcpTransport = TcpTransport.new(upgrade = Upgrade())
     transport2: TcpTransport = TcpTransport.new(upgrade = Upgrade())
   await transport1.start(@[TcpWildcardAddress])
@@ -225,7 +287,7 @@ proc responderMessageB(messageA: seq[byte], fault: ResponderFault): seq[byte] =
   ## initiator must complete its handshake against it.
   check messageA.len == DhLen + MLKEM768PublicKeyLen
   let
-    identity = PrivateKey.random(ECDSA, rng()).get()
+    identity = PrivateKey.random()
     identityBytes = identity.getPublicKey().get().getBytes().get()
     s = genKeyPair(rng())
     e = genKeyPair(rng())
@@ -240,7 +302,7 @@ proc responderMessageB(messageA: seq[byte], fault: ResponderFault): seq[byte] =
 
   var messageB = e.publicKey.getBytes # -> e
   ss.mixHash(e.publicKey)
-  ss.mixKey(dh(e.privateKey, re)) # ee
+  ss.mixKeyDh(e.privateKey, re) # ee
 
   var
     kemCiphertext: MLKEM768CiphertextBytes
@@ -253,7 +315,7 @@ proc responderMessageB(messageA: seq[byte], fault: ResponderFault): seq[byte] =
     ss.mixKey(kemSecret.bytes)
 
   messageB.add(ss.sealField(s.publicKey, fault == staticTagFlipped)) # -> s
-  ss.mixKey(dh(s.privateKey, re)) # es
+  ss.mixKeyDh(s.privateKey, re) # es
 
   try:
     let payload = encodeHandshakePayload(identity, identityBytes, s.publicKey, @[])
@@ -275,8 +337,8 @@ proc tamperedHandshake(
   ## flips one bit of byte `offset` of the `target` message, or of nothing
   ## for `Opt.none`. Returns how each side's handshake ended.
   let
-    serverNoise = NoiseHFS.new(rng(), PrivateKey.random(ECDSA, rng()).get())
-    clientNoise = NoiseHFS.new(rng(), PrivateKey.random(ECDSA, rng()).get())
+    serverNoise = NoiseHFS.new(rng(), PrivateKey.random())
+    clientNoise = NoiseHFS.new(rng(), PrivateKey.random())
     serverTransport: TcpTransport = TcpTransport.new(upgrade = Upgrade())
     relayTransport: TcpTransport = TcpTransport.new(upgrade = Upgrade())
     clientTransport: TcpTransport = TcpTransport.new(upgrade = Upgrade())
@@ -328,11 +390,11 @@ suite "NoiseHFS":
   let ma = TcpWildcardAddress
 
   test "protocol id matches the published XXhfs profile identifier":
-    check NoiseHFSCodec == "/noise-mlkem768-hfs/0.2.0"
+    check $NoiseHFSCodec == "/noise-mlkem768-hfs/0.2.0"
     check ProtocolXXHFSName == "Noise_XXhfs_25519+MLKEM768_ChaChaPoly_SHA256"
 
   test "NoiseHFS is redacted via `$`, Chronicles and Json.encode":
-    let noiseHFS = NoiseHFS.new(rng(), PrivateKey.random(ECDSA, rng()).get())
+    let noiseHFS = NoiseHFS.new(rng(), PrivateKey.random())
     check:
       $noiseHFS == Redacted
       Json.encode(noiseHFS) == jsonMarker
@@ -344,8 +406,8 @@ suite "NoiseHFS":
     # that is what catches the two transport cipher states being swapped.
     let
       server = @[ma]
-      serverPrivKey = PrivateKey.random(ECDSA, rng()).get()
-      serverInfo = PeerInfo.new(serverPrivKey, server)
+      serverPrivKey = PrivateKey.random()
+      serverInfo = PeerInfo.newUnsignedPeerInfo(serverPrivKey).get()
       serverNoise = NoiseHFS.new(rng(), serverPrivKey)
 
     let transport1: TcpTransport = TcpTransport.new(upgrade = Upgrade())
@@ -366,7 +428,7 @@ suite "NoiseHFS":
     let
       acceptFut = acceptHandler()
       transport2: TcpTransport = TcpTransport.new(upgrade = Upgrade())
-      clientPrivKey = PrivateKey.random(ECDSA, rng()).get()
+      clientPrivKey = PrivateKey.random()
       clientNoise = NoiseHFS.new(rng(), clientPrivKey)
       conn = await transport2.dial(transport1.addrs[0])
 
@@ -385,43 +447,19 @@ suite "NoiseHFS":
     check string.fromBytes(msg) == "Hello!"
     check serverReceived == "Hi back!"
 
-  asyncTest "e2e: rejects a peer id mismatch and restores the connection timeout":
-    let
-      server = @[ma]
-      serverPrivKey = PrivateKey.random(ECDSA, rng()).get()
-      serverNoise = NoiseHFS.new(rng(), serverPrivKey)
+  asyncTest "e2e: rejects a peer id mismatch before sending message C":
+    let res = await rejectedIdentity(wrongPeerId = true)
+    check:
+      res.error.startsWith("Noise handshake, peer id don't match! ")
+      not res.responderCompleted
+      res.timeoutRestored
 
-    let transport1: TcpTransport = TcpTransport.new(upgrade = Upgrade())
-    asyncSpawn transport1.start(server)
-
-    proc acceptHandler() {.async.} =
-      # The responder cannot see the mismatch: the initiator checks the
-      # identity only after sending its last handshake message, so this
-      # side's handshake completes and it is left holding a secured
-      # connection that must still be closed.
-      let conn = await transport1.accept()
-      let sconn = await serverNoise.secure(conn, Opt.none(PeerId))
-      await sconn.close()
-      await conn.close()
-
-    let
-      handlerWait = acceptHandler()
-      transport2: TcpTransport = TcpTransport.new(upgrade = Upgrade())
-      clientPrivKey = PrivateKey.random(ECDSA, rng()).get()
-      clientNoise = NoiseHFS.new(rng(), clientPrivKey)
-      wrongPeer = PeerInfo.new(PrivateKey.random(ECDSA, rng()).get(), server)
-      conn = await transport2.dial(transport1.addrs[0])
-      timeoutBefore = conn.timeout
-
-    expect NoiseHandshakeError:
-      discard await clientNoise.secure(conn, Opt.some(wrongPeer.peerId))
-
-    check conn.timeout == timeoutBefore
-
-    await conn.close()
-    await handlerWait
-    await transport1.stop()
-    await transport2.stop()
+  asyncTest "e2e: rejects an invalid signature before sending message C":
+    let res = await rejectedIdentity(invalidSignature = true)
+    check:
+      res.error == "Noise handshake signature verify failed."
+      not res.responderCompleted
+      res.timeoutRestored
 
   asyncTest "e2e: the responder rejects a malformed first message":
     var e = newSeq[byte](32)
@@ -507,7 +545,7 @@ suite "NoiseHFS":
 
   asyncTest "e2e: cancelling a handshake midway restores the connection timeout":
     let
-      clientNoise = NoiseHFS.new(rng(), PrivateKey.random(ECDSA, rng()).get())
+      clientNoise = NoiseHFS.new(rng(), PrivateKey.random())
       transport1: TcpTransport = TcpTransport.new(upgrade = Upgrade())
       transport2: TcpTransport = TcpTransport.new(upgrade = Upgrade())
       gotMessageA = newFuture[void]()
@@ -602,8 +640,7 @@ suite "NoiseHFS":
     await dialer.start()
 
     expect DialFailedError:
-      discard
-        await dialer.dial(listener.peerInfo.peerId, listener.peerInfo.addrs, TestCodec)
+      discard await dialer.dial(listener.peerId, listener.peerAddrs, TestCodec)
 
     await allFuturesRaising(listener.stop(), dialer.stop())
 
@@ -618,9 +655,9 @@ suite "NoiseHFS":
     check (await dialer.securedWith(listener)) == NoiseHFSCodec
 
     let
-      initiatorMuxer = dialer.connManager.getConnections()[listener.peerInfo.peerId][0]
-      responderMuxer = listener.connManager.getConnections()[dialer.peerInfo.peerId][0]
-    check SecureConn(initiatorMuxer.connection).earlyMuxer == "/mplex/6.7.0"
-    check SecureConn(responderMuxer.connection).earlyMuxer == "/mplex/6.7.0"
+      initiatorMuxer = dialer.connManager.getConnections()[listener.peerId][0]
+      responderMuxer = listener.connManager.getConnections()[dialer.peerId][0]
+    check SecureConn(initiatorMuxer.connection).earlyMuxer == MplexCodec
+    check SecureConn(responderMuxer.connection).earlyMuxer == MplexCodec
 
     await allFuturesRaising(listener.stop(), dialer.stop())

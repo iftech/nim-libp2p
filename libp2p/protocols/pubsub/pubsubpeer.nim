@@ -8,7 +8,7 @@ import results
 import chronos, chronicles, nimcrypto/sha2, metrics
 import chronos/ratelimit
 import
-  rpc/[messages, message, protobuf],
+  rpc/[messages, message, protobuf, fragmentation],
   gossipsub/extensions,
   outboundqueue,
   ../../peerid,
@@ -159,7 +159,7 @@ type
   ## payloads and the GossipSub codec for control RPCs. Custom topic writers
   ## reuse the stream until it closes or the topic is unsubscribed.
   CustomStreamCreationProc* = proc(
-    destAddr: Opt[MultiAddress], destPeerId: PeerId, codec: string
+    destAddr: Opt[MultiAddress], destPeerId: PeerId, codec: ProtoCodec
   ): Stream {.gcsafe, raises: [].}
 
   CustomPeerSelectionProc* = proc(
@@ -185,11 +185,12 @@ type
     extensionsState*: ExtensionsState
     getStream*: GetStream # callback to establish a new send stream
     onEvent*: OnEvent # Connectivity updates for peer
-    codec*: string # the protocol that this peer joined from
+    codec*: ProtoCodec # the protocol that this peer joined from
     recvStreams: seq[RecvStream]
     sendStream*: Stream # cached send stream
     connectedFut: Future[void]
     address*: Opt[MultiAddress]
+    colocationAddress*: Opt[MultiAddress] # key under which peersInIP counts this peer
     peerId*: PeerId
     handler*: RPCHandler
     observers*: ref seq[PubSubObserver] # ref as in smart_ptr
@@ -238,8 +239,7 @@ when defined(libp2p_agents_metrics):
     if p.sendStream.isNil or p.sendStream.getWrapped().isNil:
       "unknown"
     else:
-      #TODO the sendStream is setup before identify,
-      #so we have to read the parents short agent..
+      # TODO:3635 Read the parent agent because sendStream is created before Identify.
       p.sendStream.getWrapped().shortAgent
 
 func len(q: RelayQueue): int =
@@ -463,7 +463,7 @@ proc recvObservers*(p: PubSubPeer, msg: var RPCMsg) =
   # trigger hooks
   if not (isNil(p.observers)) and p.observers[].len > 0:
     for obs in p.observers[]:
-      if not (isNil(obs)): # TODO: should never be nil, but...
+      if not (isNil(obs)): # TODO:3635 Enforce non-nil observers.
         if not (isNil(obs.onRecv)):
           obs.onRecv(p, msg)
 
@@ -478,7 +478,7 @@ proc sendObservers(p: PubSubPeer, msg: var RPCMsg) =
   # trigger hooks
   if not (isNil(p.observers)) and p.observers[].len > 0:
     for obs in p.observers[]:
-      if not (isNil(obs)): # TODO: should never be nil, but...
+      if not (isNil(obs)): # TODO:3635 Enforce non-nil observers.
         if not (isNil(obs.onSend)):
           obs.onSend(p, msg)
 
@@ -598,7 +598,7 @@ proc connectOnce(
       else:
         Opt.none(MultiAddress)
 
-    if p.codec == "":
+    if not p.codec.isSet:
       # if codec was not know, it can be retrieved from newly established stream
       p.codec = newStream.protocol
 
@@ -1156,6 +1156,15 @@ proc send*(
     peerId = p.peerId, messageType = "rpc", messageSize = encoded.len
   p.trackSend(p.sendEncoded(move(encoded), priority, useCustomStream))
 
+func maxControlSize*(p: PubSubPeer): int =
+  min(MaxControlBytesPerRpc, p.maxMessageSize)
+
+proc wireSize(msg: RPCMsg, anonymize: bool): int {.raises: [].} =
+  if anonymize and msg.messages.len > 0:
+    msg.anonymize(true).encodedSize()
+  else:
+    msg.encodedSize()
+
 proc sendResponse*(
     p: PubSubPeer,
     msg: RPCMsg,
@@ -1164,15 +1173,15 @@ proc sendResponse*(
     useCustomStream: bool = false,
     relayedSaltedId: Opt[SaltedId] = Opt.none(SaltedId),
 ) {.raises: [].} =
-  ## Sends a protocol response `RPCMsg` to this peer, batching multi-message
-  ## responses together so that none exceed `maxMessageSize`.
-  ##
-  ## The RPC is sent as-is when it fits within `maxMessageSize`. Otherwise, when
-  ## it contains messages, the messages are split into batches. Non-message
-  ## fields (subscriptions, control and extensions) are attached to the first
-  ## batch so they are not lost. RPCs without messages that still exceed
-  ## `maxMessageSize`, and individual messages that still exceed
-  ## `maxMessageSize`, are dropped with a warning.
+  ## Bounds subscriptions and control to the outbound control budget, then
+  ## batches messages to `maxMessageSize`. Indivisible oversized entries are
+  ## dropped. Splitting precedes routing to either legacy or topic streams.
+  if msg.control.isSome or msg.subscriptions.len > 0:
+    let limit = p.maxControlSize()
+    if msg.controlSize() > limit:
+      for part in msg.splitControl(limit):
+        p.sendResponse(part, anonymize, priority, useCustomStream, relayedSaltedId)
+      return
 
   if p.routeTopicRPC(msg, anonymize, priority, useCustomStream):
     return
@@ -1183,10 +1192,7 @@ proc sendResponse*(
       peerId = p.peerId, messageType = "rpc", messageSize = encoded.len
     p.trackSend(p.sendEncoded(move(encoded), priority, useCustomStream, saltedId))
 
-  template wireSize(toSizeMsg: RPCMsg): int =
-    toSizeMsg.anonymize(anonymize).encodedSize()
-
-  let msgSize = wireSize(msg)
+  let msgSize = wireSize(msg, anonymize)
   if msgSize <= p.maxMessageSize:
     # A cancel drops the whole RPC, so tag it only when it carries that one message.
     let saltedId =
@@ -1209,13 +1215,13 @@ proc sendResponse*(
   # first batch only, so they are neither lost nor duplicated.
   var batch = msg
   batch.messages.setLen(0)
-  let firstBatchSize = wireSize(batch)
+  let firstBatchSize = wireSize(batch, anonymize)
   var isFirstBatch = true
 
   for m in msg.messages:
     batch.messages.add(m)
 
-    if wireSize(batch) <= p.maxMessageSize:
+    if wireSize(batch, anonymize) <= p.maxMessageSize:
       continue
 
     # The last message caused an overflow, send the batch without it.
@@ -1235,7 +1241,7 @@ proc sendResponse*(
     isFirstBatch = false
     batch.messages.add(m)
 
-    let messageSize = wireSize(batch)
+    let messageSize = wireSize(batch, anonymize)
     if messageSize > p.maxMessageSize:
       # The message alone exceeds `maxMessageSize`.
       discard batch.messages.pop()
@@ -1354,7 +1360,7 @@ proc new*(
     peerId: PeerId,
     getStream: GetStream,
     onEvent: OnEvent,
-    codec: string,
+    codec: ProtoCodec,
     maxMessageSize: int,
     handler: RPCHandler,
     maxHighPriorityQueueLen: int = DefaultMaxHighPriorityQueueLen,
@@ -1378,7 +1384,7 @@ proc new*(
     getStream: getStream,
     onEvent: onEvent,
     codec: codec,
-    protocolSupported: codec != "",
+    protocolSupported: codec.isSet,
     peerId: peerId,
     connectedFut: newFuture[void](),
     maxMessageSize: maxMessageSize,

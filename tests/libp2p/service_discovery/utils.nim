@@ -24,7 +24,7 @@ import
 import ../../tools/[switch_builder, multiaddress]
 import ../../tools/crypto as testcrypto
 
-export protobuf, registrar, routing_table_manager, types, testcrypto
+export protobuf, registrar, routing_table_manager, types, testcrypto, switch
 
 converter toOptKey*(key: Key): Opt[Key] =
   Opt.some(key)
@@ -43,6 +43,13 @@ converter toOptMessageType*(a: MessageType): Opt[MessageType] =
 
 converter toOptSeqByte*(a: seq[byte]): Opt[seq[byte]] =
   Opt.some(a)
+
+converter toOptTicket*(a: Ticket): Opt[Ticket] =
+  ## Lets a test pass a plain `Ticket` where an `Opt[Ticket]` is expected.
+  Opt.some(a)
+
+const ZeroWaitCacheCap* = 10_000_000_000_000'u64
+  ## Rounds the serviceSim wait to 0 ns at any advertExpiry up to 1000 s.
 
 proc makePeerInfo*(
     peerId: PeerId = PeerId.random(), addrs: seq[MultiAddress] = @[]
@@ -72,8 +79,9 @@ proc signedTicket*(privateKey: PrivateKey): Ticket =
   doAssert res.isOk(), "sign failed in test helper"
   t
 
-proc makeMultiAddress*(ip: string): MultiAddress =
-  ma("/ip4/" & ip & "/tcp/9000")
+proc makeMultiAddress*(ip: string, port = 9000): MultiAddress =
+  ## TCP multiaddress for an IPv4 string.
+  ma("/ip4/" & ip & "/tcp/" & $port)
 
 proc makeAdvertisement*(
     serviceId: string = $1,
@@ -118,6 +126,14 @@ proc testKadDHTConfig(): KadDHTConfig =
     disableBootstrapping = true, # component tests wire up their own topology explicitly
   )
 
+proc publishTestAddresses*(switch: Switch, addrs: seq[MultiAddress]) =
+  ## Use the current revision so the switch's address manager can still publish.
+  discard switch.localPeerInfo
+    .publishAddresses(
+      AddressResolution(revision: switch.localPeerInfo.addressRevision, addrs: addrs)
+    )
+    .expect("failed to publish test addresses")
+
 proc setupServiceDiscoveryNode*(
     discoConfig: ServiceDiscoveryConfig = ServiceDiscoveryConfig.new(),
     bootstrapNodes: seq[(PeerId, seq[MultiAddress])] = @[],
@@ -131,7 +147,7 @@ proc setupServiceDiscoveryNode*(
 ): ServiceDiscovery =
   let switch = createSwitch(privateKey, addresses)
   # `addrs` stays empty until `switch.start()`, and `record()` refuses empty `addrs`.
-  switch.peerInfo.addrs = @[makeMultiAddress("127.0.0.1")]
+  switch.publishTestAddresses(@[makeMultiAddress("127.0.0.1")])
 
   let node = ServiceDiscovery.new(
     switch,
@@ -165,18 +181,27 @@ proc setupServiceDiscoveryNodes*(
 
 proc connect*(disco1, disco2: ServiceDiscovery) {.async.} =
   ## Bidirectionally connect two ServiceDiscovery instances.
-  discard disco1.rtable.insert(disco2.switch.peerInfo.peerId)
-  discard disco2.rtable.insert(disco1.switch.peerInfo.peerId)
-  disco1.switch.peerStore[AddressBook][disco2.switch.peerInfo.peerId] =
-    disco2.switch.peerInfo.addrs
-  disco2.switch.peerStore[AddressBook][disco1.switch.peerInfo.peerId] =
-    disco1.switch.peerInfo.addrs
+  discard disco1.rtable.insert(disco2.switch.peerId)
+  discard disco2.rtable.insert(disco1.switch.peerId)
+  disco1.switch.peerStore[AddressBook][disco2.switch.peerId] = disco2.switch.peerAddrs
+  disco2.switch.peerStore[AddressBook][disco1.switch.peerId] = disco1.switch.peerAddrs
 
 proc hasPeer*(rtable: RoutingTable, peerKey: Key): bool =
   peerKey in rtable
 
 proc hasPeerInMainTable*(disco: ServiceDiscovery, peerId: PeerId): bool =
   disco.rtable.hasPeer(peerId.toKey())
+
+proc privateKeyInBucket*(table: RoutingTable, bucketIdx: int): PrivateKey =
+  ## Draws keys until one lands in `bucketIdx`, which holds 1 / 2^(bucketIdx+1) of all ids.
+  doAssert bucketIdx in 0 ..< bucketCount(table.config.maxBuckets),
+    "bucket " & $bucketIdx & " is outside the table"
+  const MaxKeyDraws = 10_000
+  for _ in 0 ..< MaxKeyDraws:
+    let key = PrivateKey.random()
+    if table.bucketIndex(PeerId.init(key).get().toKey()) == bucketIdx:
+      return key
+  raiseAssert "no key in bucket " & $bucketIdx & " after " & $MaxKeyDraws & " draws"
 
 proc populateRoutingTable*(disco: ServiceDiscovery, count: int) =
   for i in 0 ..< count:
@@ -216,14 +241,16 @@ proc putAd*(
       ips
     else:
       ad.ipsFromAd()
-  ads.put(serviceId, adv, ad, advertiserIps, now)
+  if not ads.put(serviceId, adv, ad, advertiserIps, now):
+    raiseAssert "cache refused the ad"
 
 proc seedOccupancy*(ads: AdvertisementCache, n: int, now: Moment = Moment.now()) =
   ## Fills the cache with `n` ads under distinct services, so serviceSim stays 0.
   for i in 0 ..< n:
     let sid = makeServiceId(byte(i mod 250 + 1))
     let ad = makeAdvertisement($sid)
-    ads.put(sid, ad.data.peerId, ad, ad.ipsFromAd(), now)
+    if not ads.put(sid, ad.data.peerId, ad, ad.ipsFromAd(), now):
+      raiseAssert "cache refused seed ad " & $i
 
 proc acceptAd*(
     disco: ServiceDiscovery,
@@ -239,13 +266,15 @@ proc acceptAd*(
       ips
     else:
       ad.ipsFromAd()
-  disco.acceptAdvertisement(now, serviceId, adv, ad, advertiserIps)
+  if not disco.acceptAdvertisement(now, serviceId, adv, ad, advertiserIps):
+    raiseAssert "cache refused the ad"
 
 proc registerAd*(
     disco: ServiceDiscovery,
     serviceId: ServiceId,
     ad: Advertisement,
     connectionIps: seq[IpAddress] = @[],
+    ticket: Opt[Ticket] = Opt.none(Ticket),
 ): RegisterMessage =
   let inMsg = Message(
     msgType: MessageType.register,
@@ -254,7 +283,7 @@ proc registerAd*(
       RegisterMessage(
         advertisement: ad.encode().get(),
         status: Opt.none(RegistrationStatus),
-        ticket: Opt.none(Ticket),
+        ticket: ticket,
       )
     ),
   )
@@ -284,9 +313,7 @@ proc seedAds*(
 proc containsPeer*(
     response: LPResult[seq[Advertisement]], node: ServiceDiscovery
 ): bool =
-  response.isOk() and response.get().anyIt(
-    it.data.peerId == node.switch.peerInfo.peerId
-  )
+  response.isOk() and response.get().anyIt(it.data.peerId == node.switch.peerId)
 
 const
   serviceName = "service"

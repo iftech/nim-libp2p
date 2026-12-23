@@ -82,29 +82,20 @@ proc sendDialResponse(
     ).encode()
   )
 
-proc findObservedIPAddr*(
-    stream: Stream, req: DialRequest
-): Future[Opt[MultiAddress]] {.async: (raises: [CancelledError, LPStreamError]).} =
+func findObservedIPAddr(stream: Stream): Result[MultiAddress, ResponseStatus] =
   let observedAddr = stream.observedAddr.valueOr:
-    await stream.sendDialResponse(ResponseStatus.EInternalError)
-    return Opt.none(MultiAddress)
+    return err(ResponseStatus.EInternalError)
 
   let isRelayed = observedAddr.contains(multiCodec("p2p-circuit")).valueOr:
-    trace "Invalid observed address"
-    await stream.sendDialResponse(ResponseStatus.EDialRefused)
-    return Opt.none(MultiAddress)
+    return err(ResponseStatus.EDialRefused)
 
   if isRelayed:
-    trace "Invalid observed address: relayed address"
-    await stream.sendDialResponse(ResponseStatus.EDialRefused)
-    return Opt.none(MultiAddress)
+    return err(ResponseStatus.EDialRefused)
 
   let hostIp = observedAddr[0].valueOr:
-    trace "Invalid observed address"
-    await stream.sendDialResponse(ResponseStatus.EInternalError)
-    return Opt.none(MultiAddress)
+    return err(ResponseStatus.EInternalError)
 
-  return Opt.some(hostIp)
+  ok(hostIp)
 
 proc dialBack(
     stream: Stream, nonce: Nonce
@@ -198,7 +189,7 @@ proc forceNewConnection(
       DialBackConn(
         mux: mux,
         stream: await self.switch.dialer.negotiateStream(
-          await mux.newStream(), @[$AutonatV2Codec.DialBack]
+          await mux.newStream(), @[AutonatV2DialBackCodec]
         ),
       )
     )
@@ -230,9 +221,10 @@ proc dialBackConnection(
 proc handleDialRequest(
     self: AutonatV2, stream: Stream, req: DialRequest
 ) {.async: (raises: [CancelledError, LPStreamError]).} =
-  let observedIPAddr = (await stream.findObservedIPAddr(req)).valueOr:
-    trace "Could not find observed IP address"
-    await stream.sendDialResponse(ResponseStatus.ERequestRejected)
+  let observedIPAddr = stream.findObservedIPAddr().valueOr:
+    trace "Unusable observed address",
+      observedAddr = stream.observedAddr, status = error
+    await stream.sendDialResponse(error)
     return
 
   let addrIdx = self.selectDialAddr(req.addrs).valueOr:
@@ -246,10 +238,13 @@ proc handleDialRequest(
     await stream.sendDialResponse(ResponseStatus.EDialRefused)
     return
   defer:
-    try:
-      self.dialBackSem.release()
-    except AsyncSemaphoreError:
-      raiseAssert "semaphore released without acquire"
+    when compiles(self.dialBackSem.release2()):
+      self.dialBackSem.release2()
+    else:
+      try:
+        self.dialBackSem.release()
+      except AsyncSemaphoreError:
+        raiseAssert "semaphore released without acquire"
 
   # the spec exempts only a selected addr whose IP equals the observed IP
   if not ipAddrMatches(observedIPAddr, [req.addrs[addrIdx]]):
@@ -323,7 +318,7 @@ proc new*(
   )
 
   proc handleStream(
-      stream: Stream, proto: string
+      stream: Stream, proto: ProtoCodec
   ) {.async: (raises: [CancelledError]).} =
     defer:
       await stream.close()
@@ -352,5 +347,5 @@ proc new*(
       trace "Stream Error", err = exc.msg
 
   autonatV2.handler = handleStream
-  autonatV2.codec = $AutonatV2Codec.DialRequest
+  autonatV2.codec = AutonatV2DialRequestCodec
   autonatV2

@@ -36,7 +36,7 @@ import
 
 privateAccess(Switch)
 
-const TestCodec = "/test/proto/1.0.0"
+const TestCodec = ProtoCodec("/test/proto/1.0.0")
 
 type TestProto = ref object of LPProtocol
 
@@ -79,7 +79,9 @@ proc makeFailingWsSwitch(
     .build()
   (switch, FailingWsTransport(switch.transports.filterIt(it of FailingWsTransport)[0]))
 
-proc noopHandler(stream: Stream, proto: string) {.async: (raises: [CancelledError]).} =
+proc noopHandler(
+    stream: Stream, proto: ProtoCodec
+) {.async: (raises: [CancelledError]).} =
   discard
 
 suite "Switch":
@@ -88,7 +90,9 @@ suite "Switch":
 
   asyncTest "e2e use switch dial proto string":
     let handleFinished = newWaitGroup(1)
-    proc handle(stream: Stream, proto: string) {.async: (raises: [CancelledError]).} =
+    proc handle(
+        stream: Stream, proto: ProtoCodec
+    ) {.async: (raises: [CancelledError]).} =
       try:
         let msg = string.fromBytes(await stream.readLp(1024))
         check "Hello!" == msg
@@ -127,7 +131,9 @@ suite "Switch":
 
   asyncTest "e2e use switch dial proto string with custom matcher":
     let handleFinished = newWaitGroup(1)
-    proc handle(stream: Stream, proto: string) {.async: (raises: [CancelledError]).} =
+    proc handle(
+        stream: Stream, proto: ProtoCodec
+    ) {.async: (raises: [CancelledError]).} =
       try:
         let msg = string.fromBytes(await stream.readLp(1024))
         check "Hello!" == msg
@@ -144,7 +150,7 @@ suite "Switch":
 
     let callProto = TestCodec & "/pew"
 
-    proc match(proto: string): bool {.gcsafe.} =
+    proc match(proto: ProtoCodec): bool {.gcsafe.} =
       return proto == callProto
 
     let switch1 = makeStandardSwitch()
@@ -170,7 +176,9 @@ suite "Switch":
     check not switch2.isConnected(switch1)
 
   asyncTest "e2e use connect then dial":
-    proc handle(stream: Stream, proto: string) {.async: (raises: [CancelledError]).} =
+    proc handle(
+        stream: Stream, proto: ProtoCodec
+    ) {.async: (raises: [CancelledError]).} =
       try:
         let msg = string.fromBytes(await stream.readLp(1024))
         check "Hello!" == msg
@@ -215,16 +223,16 @@ suite "Switch":
 
     # via dnsaddr
     resolver.txtResponses["_dnsaddr.test.io"] =
-      @["dnsaddr=" & $switch1.peerInfo.addrs[0] & "/p2p/" & $switch1.peerInfo.peerId]
+      @["dnsaddr=" & $switch1.peerAddrs[0] & "/p2p/" & $switch1.peerId]
 
-    check:
-      (await switch2.connect(ma("/dnsaddr/test.io/"), true)) == switch1.peerInfo.peerId
+    let dnsPeerId = await switch2.connect(ma("/dnsaddr/test.io/"), true)
+    check dnsPeerId == switch1.peerId
     await switch2.disconnect(switch1)
 
     # via direct ip
     check not switch2.isConnected(switch1)
-    check:
-      (await switch2.connect(switch1.peerInfo.addrs[0], true)) == switch1.peerInfo.peerId
+    let directPeerId = await switch2.connect(switch1.peerAddrs[0], true)
+    check directPeerId == switch1.peerId
 
     await switch2.disconnect(switch1)
 
@@ -241,11 +249,11 @@ suite "Switch":
 
     # without specifying allow unknown, will fail
     expect(DialFailedError):
-      discard await switch2.connect(switch1.peerInfo.addrs[0])
+      discard await switch2.connect(switch1.peerAddrs[0])
 
     # with invalid PeerId, will fail
     let fakeMa = concat(
-        switch1.peerInfo.addrs[0],
+        switch1.peerAddrs[0],
         MultiAddress.init(multiCodec("p2p"), PeerId.random().data).tryGet(),
       )
       .tryGet()
@@ -255,7 +263,7 @@ suite "Switch":
     # real thing works
     let fullAddr = switch1.peerInfo.fullAddrs.tryGet()[0]
     let connectedPeerId = await switch2.connect(fullAddr)
-    check connectedPeerId == switch1.peerInfo.peerId
+    check connectedPeerId == switch1.peerId
 
     await switch2.disconnect(switch1)
 
@@ -311,12 +319,12 @@ suite "Switch":
       of 0:
         check:
           event.kind == ConnEventKind.Connected
-          peerId == switch1.peerInfo.peerId
+          peerId == switch1.peerId
       of 1:
         check:
           event.kind == ConnEventKind.Disconnected
 
-        check peerId == switch1.peerInfo.peerId
+        check peerId == switch1.peerId
       else:
         raiseAssert "Connection event hook called more than expected"
 
@@ -359,12 +367,12 @@ suite "Switch":
       of 0:
         check:
           event.kind == ConnEventKind.Connected
-          peerId == switch2.peerInfo.peerId
+          peerId == switch2.peerId
       of 1:
         check:
           event.kind == ConnEventKind.Disconnected
 
-        check peerId == switch2.peerInfo.peerId
+        check peerId == switch2.peerId
       else:
         raiseAssert "Connection event hook called more than expected"
 
@@ -409,11 +417,11 @@ suite "Switch":
       of 0:
         check:
           event.kind == PeerEventKind.Joined
-          peerId == switch2.peerInfo.peerId
+          peerId == switch2.peerId
       of 1:
         check:
           event.kind == PeerEventKind.Left
-          peerId == switch2.peerInfo.peerId
+          peerId == switch2.peerId
       else:
         raiseAssert "Peer event handler called more than expected"
 
@@ -458,11 +466,11 @@ suite "Switch":
       of 0:
         check:
           event.kind == PeerEventKind.Joined
-          peerId == switch1.peerInfo.peerId
+          peerId == switch1.peerId
       of 1:
         check:
           event.kind == PeerEventKind.Left
-          peerId == switch1.peerInfo.peerId
+          peerId == switch1.peerId
       else:
         raiseAssert "Peer event handler called more than expected"
 
@@ -556,7 +564,7 @@ suite "Switch":
     # use same private keys to emulate two connection from same peer
     let
       privateKey = PrivateKey.random()
-      peerInfo = PeerInfo.new(privateKey)
+      peerInfo = PeerInfo.newUnsignedPeerInfo(privateKey).get()
 
     var switches: seq[Switch]
     let onDisconnect = newWaitGroup(1)
@@ -581,7 +589,7 @@ suite "Switch":
     await switches[0].start()
 
     switches.add(makeStandardSwitchBuilder().withPrivateKey(privateKey).build())
-    await switches[1].connect(switches[0].peerInfo.peerId, switches[0].peerInfo.addrs)
+    await switches[1].connect(switches[0].peerId, switches[0].peerAddrs)
     onConnect.done()
 
     await onDisconnect.wait()
@@ -590,7 +598,7 @@ suite "Switch":
 
   asyncTest "e2e should allow dropping multiple connections for peer from connection events":
     let privateKey = PrivateKey.random()
-    let peerInfo = PeerInfo.new(privateKey)
+    let peerInfo = PeerInfo.newUnsignedPeerInfo(privateKey).get()
 
     var switches: seq[Switch]
     let allDisconnected = newWaitGroup(5)
@@ -618,7 +626,7 @@ suite "Switch":
       )
       switches[i].addConnEventHandler(hook, ConnEventKind.Connected)
       switches[i].addConnEventHandler(hook, ConnEventKind.Disconnected)
-      await switches[i].connect(switches[0].peerInfo.peerId, switches[0].peerInfo.addrs)
+      await switches[i].connect(switches[0].peerId, switches[0].peerAddrs)
 
     # Wait until all 5 are connected
     await allConnected.wait()
@@ -644,7 +652,9 @@ suite "Switch":
     let switch1 = makeStandardSwitch(TcpAutoAddress)
     let switch2 = makeStandardSwitch(TcpAutoAddress)
 
-    proc handle(stream: Stream, proto: string) {.async: (raises: [CancelledError]).} =
+    proc handle(
+        stream: Stream, proto: ProtoCodec
+    ) {.async: (raises: [CancelledError]).} =
       # Wait for the remote's dial to fully complete before disconnecting,
       # to avoid racing with multistream protocol negotiation completion
       # (the handler fires before the remote reads the protocol confirmation).
@@ -717,7 +727,9 @@ suite "Switch":
     await allFuturesRaising(transport.stop(), switch.stop())
 
   asyncTest "e2e calling closeWithEOF on the same stream should not assert":
-    proc handle(stream: Stream, proto: string) {.async: (raises: [CancelledError]).} =
+    proc handle(
+        stream: Stream, proto: ProtoCodec
+    ) {.async: (raises: [CancelledError]).} =
       try:
         discard await stream.readLp(100)
       except LPStreamError:
@@ -759,7 +771,7 @@ suite "Switch":
     await switch2.start()
     let someAddr = ma("/ip4/127.128.0.99")
     let seckey = PrivateKey.random()
-    let somePeer = PeerInfo.new(seckey, [someAddr])
+    let somePeer = PeerInfo.newUnsignedPeerInfo(seckey, [someAddr]).get()
     expect(DialFailedError):
       discard await switch2.dial(somePeer, TestCodec)
     await switch2.stop()
@@ -894,7 +906,9 @@ suite "Switch":
 
   asyncTest "e2e peer store":
     let handleFinished = newWaitGroup(1)
-    proc handle(stream: Stream, proto: string) {.async: (raises: [CancelledError]).} =
+    proc handle(
+        stream: Stream, proto: ProtoCodec
+    ) {.async: (raises: [CancelledError]).} =
       try:
         let msg = string.fromBytes(await stream.readLp(1024))
         check "Hello!" == msg
@@ -933,17 +947,19 @@ suite "Switch":
     check not switch2.isConnected(switch1)
 
     check:
-      switch1.peerStore[AddressBook][switch2.peerInfo.peerId] == switch2.peerInfo.addrs
-      switch1.peerStore[ProtoBook][switch2.peerInfo.peerId] == switch2.peerInfo.protocols
+      switch1.peerStore[AddressBook][switch2.peerId] == switch2.peerAddrs
+      switch1.peerStore[ProtoBook][switch2.peerId] == switch2.peerInfo.protocols
 
-      switch1.peerStore[LastSeenBook][switch2.peerInfo.peerId].isSome()
+      switch1.peerStore[LastSeenBook][switch2.peerId].isSome()
 
-      switch1.peerInfo.peerId notin switch2.peerStore[AddressBook]
-      switch1.peerInfo.peerId notin switch2.peerStore[ProtoBook]
+      switch1.peerId notin switch2.peerStore[AddressBook]
+      switch1.peerId notin switch2.peerStore[ProtoBook]
 
   asyncTest "e2e LastSeenOutboundBook tracks outbound connections":
     let handleFinished = newWaitGroup(1)
-    proc handle(stream: Stream, proto: string) {.async: (raises: [CancelledError]).} =
+    proc handle(
+        stream: Stream, proto: ProtoCodec
+    ) {.async: (raises: [CancelledError]).} =
       try:
         let msg = string.fromBytes(await stream.readLp(1024))
         check "Hello!" == msg
@@ -981,19 +997,21 @@ suite "Switch":
     # Switch2 dialed switch1, so switch2 should have switch1 in LastSeenOutboundBook
     check:
       # Switch2 made an outbound connection to switch1
-      switch2.peerStore[LastSeenOutboundBook][switch1.peerInfo.peerId].isSome()
+      switch2.peerStore[LastSeenOutboundBook][switch1.peerId].isSome()
       # Switch1 received an inbound connection from switch2, so NO entry in LastSeenOutboundBook
-      switch1.peerStore[LastSeenOutboundBook][switch2.peerInfo.peerId].isNone()
+      switch1.peerStore[LastSeenOutboundBook][switch2.peerId].isNone()
       # Both should have entries in regular LastSeenBook (stores all connections)
-      switch2.peerStore[LastSeenBook][switch1.peerInfo.peerId].isSome()
-      switch1.peerStore[LastSeenBook][switch2.peerInfo.peerId].isSome()
+      switch2.peerStore[LastSeenBook][switch1.peerId].isSome()
+      switch1.peerStore[LastSeenBook][switch2.peerId].isSome()
 
   asyncTest "e2e should allow multiple local addresses":
     when defined(windows):
       # this randomly locks the Windows CI job
       skip()
     else:
-      proc handle(stream: Stream, proto: string) {.async: (raises: [CancelledError]).} =
+      proc handle(
+          stream: Stream, proto: ProtoCodec
+      ) {.async: (raises: [CancelledError]).} =
         try:
           let msg = string.fromBytes(await stream.readLp(1024))
           check "Hello!" == msg
@@ -1017,12 +1035,11 @@ suite "Switch":
 
       await allFuturesRaising(switch1.start(), switch2.start(), switch3.start())
 
-      check IP4.matchPartial(switch1.peerInfo.addrs[0])
-      check IP6.matchPartial(switch1.peerInfo.addrs[1])
+      check IP4.matchPartial(switch1.peerAddrs[0])
+      check IP6.matchPartial(switch1.peerAddrs[1])
 
-      let stream = await switch2.dial(
-        switch1.peerInfo.peerId, @[switch1.peerInfo.addrs[0]], TestCodec
-      )
+      let stream =
+        await switch2.dial(switch1.peerId, @[switch1.peerAddrs[0]], TestCodec)
 
       check switch1.isConnected(switch2)
       check switch2.isConnected(switch1)
@@ -1031,9 +1048,8 @@ suite "Switch":
       check "Hello!" == string.fromBytes(await stream.readLp(1024))
       await stream.close()
 
-      let connv6 = await switch3.dial(
-        switch1.peerInfo.peerId, @[switch1.peerInfo.addrs[1]], TestCodec
-      )
+      let connv6 =
+        await switch3.dial(switch1.peerId, @[switch1.peerAddrs[1]], TestCodec)
 
       check switch1.isConnected(switch3)
       check switch3.isConnected(switch1)
@@ -1060,9 +1076,9 @@ suite "Switch":
     await destSwitch.start()
     await srcSwitch.start()
 
-    let testAddr = ma("/dns4/localhost/") & destSwitch.peerInfo.addrs[0][1].tryGet()
+    let testAddr = ma("/dns4/localhost/") & destSwitch.peerAddrs[0][1].tryGet()
 
-    await srcSwitch.connect(destSwitch.peerInfo.peerId, @[testAddr])
+    await srcSwitch.connect(destSwitch.peerId, @[testAddr])
     check srcSwitch.isConnected(destSwitch)
 
     await destSwitch.stop()
@@ -1082,18 +1098,18 @@ suite "Switch":
     await srcWsSwitch.start()
 
     resolver.txtResponses["_dnsaddr.test.io"] = @[
-      "dnsaddr=/dns4/localhost" & $destSwitch.peerInfo.addrs[0][1 ..^ 1].tryGet() &
-        "/p2p/" & $destSwitch.peerInfo.peerId,
-      "dnsaddr=/dns4/localhost" & $destSwitch.peerInfo.addrs[1][1 ..^ 1].tryGet(),
+      "dnsaddr=/dns4/localhost" & $destSwitch.peerAddrs[0][1 ..^ 1].tryGet() & "/p2p/" &
+        $destSwitch.peerId,
+      "dnsaddr=/dns4/localhost" & $destSwitch.peerAddrs[1][1 ..^ 1].tryGet(),
     ]
     resolver.ipResponses[("localhost", false)] = @["127.0.0.1"]
 
     let testAddr = ma("/dnsaddr/test.io/")
 
-    await srcTcpSwitch.connect(destSwitch.peerInfo.peerId, @[testAddr])
+    await srcTcpSwitch.connect(destSwitch.peerId, @[testAddr])
     check srcTcpSwitch.isConnected(destSwitch)
 
-    await srcWsSwitch.connect(destSwitch.peerInfo.peerId, @[testAddr])
+    await srcWsSwitch.connect(destSwitch.peerId, @[testAddr])
     check srcWsSwitch.isConnected(destSwitch)
 
     await destSwitch.stop()
@@ -1127,26 +1143,28 @@ suite "Switch":
       await allFutures(switches.mapIt(it.stop()))
 
     # Verify all three transport types are available in destSwitch
-    check destSwitch.peerInfo.addrs.len == 3
+    check destSwitch.peerAddrs.len == 3
 
     # Test TCP transport connection
-    let tcpAddr = destSwitch.peerInfo.addrs.filterIt(TCP.match(it))[0]
-    await srcTcpSwitch.connect(destSwitch.peerInfo.peerId, @[tcpAddr])
+    let tcpAddr = destSwitch.peerAddrs.filterIt(TCP.match(it))[0]
+    await srcTcpSwitch.connect(destSwitch.peerId, @[tcpAddr])
     check srcTcpSwitch.isConnected(destSwitch)
 
     # Test WebSocket transport connection
-    let wsAddr = destSwitch.peerInfo.addrs.filterIt(WebSockets.match(it))[0]
-    await srcWsSwitch.connect(destSwitch.peerInfo.peerId, @[wsAddr])
+    let wsAddr = destSwitch.peerAddrs.filterIt(WebSockets.match(it))[0]
+    await srcWsSwitch.connect(destSwitch.peerId, @[wsAddr])
     check srcWsSwitch.isConnected(destSwitch)
 
     # Test QUIC transport connection
-    let quicAddr = destSwitch.peerInfo.addrs.filterIt(QUIC_V1.match(it))[0]
-    await srcQuicSwitch.connect(destSwitch.peerInfo.peerId, @[quicAddr])
+    let quicAddr = destSwitch.peerAddrs.filterIt(QUIC_V1.match(it))[0]
+    await srcQuicSwitch.connect(destSwitch.peerId, @[quicAddr])
     check srcQuicSwitch.isConnected(destSwitch)
 
   asyncTest "mount unstarted protocol":
     let handleFinished = newWaitGroup(1)
-    proc handle(stream: Stream, proto: string) {.async: (raises: [CancelledError]).} =
+    proc handle(
+        stream: Stream, proto: ProtoCodec
+    ) {.async: (raises: [CancelledError]).} =
       try:
         check "test123" == string.fromBytes(await stream.readLp(1024))
         await stream.writeLp("test456")
@@ -1187,8 +1205,8 @@ suite "Switch":
     check switch.tryMount(noHandler).isOfError(MissingHandlerCause)
 
     let noCodec = LPProtocol.new(
-      @[""],
-      proc(stream: Stream, proto: string) {.async: (raises: [CancelledError]).} =
+      @[UnsetProtoCodec],
+      proc(stream: Stream, proto: ProtoCodec) {.async: (raises: [CancelledError]).} =
         discard,
     )
     check switch.tryMount(noCodec).isOfError(MissingCodecCause)
@@ -1298,7 +1316,7 @@ suite "Switch":
     check switch.addressManager.boundAddrs[0] != TcpAutoAddress
 
     # Announced set wins regardless of wildcard-resolver or other mappers.
-    check switch.peerInfo.addrs == @[announcedAddr]
+    check switch.peerAddrs == @[announcedAddr]
 
   test "withUndialableAddresses and withAgentVersion reach the built switch":
     let switch = makeStandardSwitchBuilder(TcpAutoAddress)
@@ -1367,7 +1385,7 @@ proc startConnectedPushers(
 
   await switch1.connect(switch2)
   await identified.wait()
-  check IdentifyPushCodec in switch2.peerStore[ProtoBook][switch1.peerInfo.peerId]
+  check IdentifyPushCodec in switch2.peerStore[ProtoBook][switch1.peerId]
   check switch1.isConnected(switch2)
   check switch2.isConnected(switch1)
 
@@ -1380,9 +1398,9 @@ suite "Switch :: IdentifyPusher Service":
     await startConnectedPushers(switch1, switch2)
 
     # mount new protocol to switch2
-    let codecs = "/switch/protocol/1.0.0"
+    let codecs = ProtoCodec("/switch/protocol/1.0.0")
     proc dummyHandler(
-        stream: Stream, proto: string
+        stream: Stream, proto: ProtoCodec
     ): Future[void] {.async: (raises: [CancelledError]).} =
       await stream.close()
 
@@ -1392,7 +1410,7 @@ suite "Switch :: IdentifyPusher Service":
 
     # switch1 should get information about new protocol
     checkUntilTimeout:
-      codecs in switch1.peerStore[ProtoBook][switch2.peerInfo.peerId]
+      codecs in switch1.peerStore[ProtoBook][switch2.peerId]
 
   asyncTest "broadcasts on updateAddrs":
     let switch1 = makePusherSwitch()
@@ -1408,7 +1426,7 @@ suite "Switch :: IdentifyPusher Service":
 
     # switch1 should receive new address
     checkUntilTimeout:
-      extra in switch1.peerStore[AddressBook][switch2.peerInfo.peerId]
+      extra in switch1.peerStore[AddressBook][switch2.peerId]
 
   asyncTest "restarted switch accepts identified connections":
     let listener = makeStandardSwitch(TcpAutoAddress)
@@ -1421,4 +1439,4 @@ suite "Switch :: IdentifyPusher Service":
       await allFutures(listener.stop(), dialer.stop())
     await dialer.connect(listener)
     check listener.isConnected(dialer)
-    check (await listener.connManager.waitForPeerReady(dialer.peerInfo.peerId))
+    check (await listener.connManager.waitForPeerReady(dialer.peerId))

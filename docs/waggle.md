@@ -1,19 +1,14 @@
 # Experimental Waggle dissemination
 
-Waggle exchanges pieces of an object between peers subscribed to a topic. Each
-peer advertises which pieces it has or needs, so other peers can send useful
-pieces instead of repeatedly sending the whole object.
-
-Applications define what an object and its pieces mean. Waggle manages topic
-streams, tracks peer state, and queues pieces for transmission. Your application
-validates received pieces, combines them, and publishes its updated state.
-Erasure coding, signing, peer discovery, and peer scoring are application
+Waggle lets peers subscribe to binary topics and exchange object pieces. You
+can handle each frame yourself or use managed dissemination to track which
+pieces peers need. Your application defines, validates and combines the pieces.
+Erasure coding, signing, peer discovery and peer scoring are application
 responsibilities.
 
-Waggle is optional: import and mount it to enable it on a switch. The protocol
-and API are experimental and may change. This implementation follows
-[specs#732](https://github.com/libp2p/specs/pull/732) at revision `9328b68` and is
-tested against a [pinned Rust implementation](../interop/waggle/README.md).
+Import and mount Waggle to enable it. The experimental wire format follows
+[Ethereum network-specs #334](https://github.com/ethereum/network-specs/blob/5c424d4fe05b3a0a623a864fa2b6a46be4ee9137/broadcast/waggle.md)
+and is tested against a [pinned Rust implementation](../interop/waggle/README.md).
 
 ## Get started
 
@@ -33,6 +28,53 @@ await switch.start()
 Starting the protocol tracks existing and future connections through the switch's
 connection manager. Connect to peers through your switch as usual; Waggle does
 not discover or dial peers for you.
+
+## Raw delivery on managed connections
+
+Pass a `PiecesHandler` to keep automatic stream management while handling every
+decoded frame yourself, including duplicates and metadata-only messages.
+
+```nim
+import chronos
+
+proc onPieces(peer: PeerId, topicId: TopicId, msg: ObjectPieces) {.
+    async: (raises: [CancelledError])
+.} =
+  await processFrame(peer, topicId, msg)
+
+let topic = @[byte 1]
+discard protocol.subscribe(topic, onPieces).get()
+```
+
+Waggle awaits the handler before reading another frame on that stream. Different
+streams can run handlers concurrently. Raw delivery bypasses reconciliation,
+automatic replies, forwarding and the `Received` event. Use `send` for replies.
+The receive stream lifecycle events still apply. A stream failure may also
+produce `StreamFailed` or `InvalidData`.
+
+Repeat the call with the same handler to retry finished receivers. Unsubscribe
+before changing handlers or switching to managed reconciliation. Unsubscribe
+cancels and waits for the receiver, so do not await it from its own handler.
+
+### Reply on the exact remote subscription
+
+The `Subscribed` event carries a `PieceSender` for the stream the remote peer
+opened. Save it for use outside the synchronous event callback.
+
+```nim
+let written = await sender.send(message)
+```
+
+Like `protocol.send(peer, topic, message)`, this returns an `LPResult[bool]`.
+The sender shares the stream's write lock with other sends. If the subscription
+ends before the write starts, it returns `ok(false)`, even if the peer has
+already resubscribed. A failed write returns an error. Use the peer-based
+method when any live subscription on that peer is suitable.
+
+## Optional managed dissemination
+
+To let Waggle reconcile pieces and forward updates, subscribe without a handler.
+Choose one delivery mode per topic.
 
 ### Subscribe and publish
 
@@ -112,11 +154,17 @@ it is supported. Events identify the peer, connection, and topic:
 
 | Event | Meaning |
 | --- | --- |
+| `ReceiveStreamOpened` | The local managed receiver wrote its subscription handshake. This does not acknowledge remote acceptance. |
+| `ReceiveStreamClosed` | An opened local receiver ended and its stream was cleaned up, including on unsubscribe or stop. |
 | `Received` | A message is available for the application to process. |
-| `Subscribed` / `Unsubscribed` | A remote subscription opened or ended. |
+| `Subscribed` / `Unsubscribed` | A remote subscription opened or ended. Only `Subscribed` carries a `sender`. |
 | `InvalidData` | A malformed message or unexpected subscriber write closed the offending stream. |
 | `FullQueue` | A transmission could not enter a bounded queue. |
-| `StreamFailed` | A stream operation failed, including protocol negotiation rejection. |
+| `StreamFailed` | A stream operation failed, including local stream admission refusal or protocol negotiation rejection. |
+
+On `Unsubscribed` and `ReceiveStreamClosed`, inspect `closeReason` and the
+optional remote `resetCode`. A message without an object ID produces a
+`Received` event without caching, automatic replies or advertisements.
 
 Failed stream opens are reported, but are not retried automatically. Peer
 penalties and retry policy belong to the application.
@@ -185,6 +233,28 @@ were closed by the stop.
 | Cached objects per topic | 100 |
 | Remote object views per topic and connection | 100 |
 | Queued messages per connection, shared by its topic writers | 5000 |
+| Queued protobuf bytes per connection | 4 MiB |
+
+A busy topic can fill the shared queue. To limit its share on each connection,
+set `TopicConfig.maxQueued` and/or `TopicConfig.maxQueuedBytes`. For example,
+to limit a topic to 100 pending messages and 1 MiB per connection while keeping
+the default fanout settings, use
+
+```nim
+var limits = WaggleConfig().defaultTopicConfig
+limits.maxQueued = 100
+limits.maxQueuedBytes = 1024 * 1024
+discard protocol.setTopicConfig(topic, limits).get()
+```
+
+Zero (the default) leaves that dimension subject only to the connection limit.
+Both limits exclude active writes. A full queue emits `FullQueue`. Limits apply
+to new admissions and do not evict queued messages or reserve space for other
+topics. Direct sends bypass the queues.
+
+Use `protocol.capacity(connectionId, topic)` to check the remaining managed
+queue slots and bytes. It returns `Opt[QueueCapacity]` and is empty when there
+is no active writer for that subscription. The result reserves no space.
 
 Subscriptions reserve a topic state until unsubscribe. Publishing without a local
 subscription also uses a topic state. When the state limit is reached, empty
@@ -193,7 +263,9 @@ views have expired. If all slots are still in use, `subscribe` or `publish`
 returns an error; a failed subscription leaves registration unchanged.
 
 Pending stream opens and incoming handshakes count against stream limits. An
-optional topic whitelist rejects disallowed local and remote subscriptions.
+incoming subscription refused at admission is reset and emits `StreamFailed`,
+with an empty topic because its handshake has not been read. An optional topic
+whitelist rejects disallowed local and remote subscriptions.
 
 These limits bound entry and queue counts. Your application must also bound
 snapshot sizes and the work done by callbacks.
@@ -260,33 +332,48 @@ objects rather than mixing direct sends with tracked state.
 
 ## Wire format and interoperability
 
-The protocol negotiates `/waggle/1.0`. Each frame contains an unsigned varint
-length followed by a protobuf message. The subscriber opens a stream and sends
-one `TopicSubscription` with the topic in required bytes field 1. The remote
-then sends `ObjectPieces` messages back on that stream:
+The protocol still negotiates `/waggle/1.0`, but the previous field numbering
+is incompatible. Upgrade peers together. The overlapping field numbers make
+automatic detection unreliable.
 
-| Field | Contents | Required? |
-| --- | --- | --- |
-| 2 | Object ID bytes | Yes |
-| 3 | Piece metadata bytes | No |
-| 4 | Piece payload bytes | No |
+Each frame starts with an unsigned varint length. The subscriber sends one
+proto3 `TopicSubscription` with the topic in bytes field 1 (default empty).
+Topics are limited to 1024 bytes. The handshake has its own 1027-byte limit,
+independent of the object frame limit. The publisher sends `ObjectPieces`
+frames on the same stream.
 
-Absent optional fields differ from present, empty byte strings. Topic and object
-IDs are opaque bytes and may be empty. Unknown protobuf fields are ignored;
-missing required fields and malformed messages are rejected.
+| Field | Optional bytes |
+| --- | --- |
+| 1 | Object ID |
+| 2 | Piece metadata |
+| 3 | Piece payload |
 
-The subscriber sends no more bytes after the handshake. Closing or cancelling
-its subscription ends it; reopening requires a new stream and handshake. Two
-peers wanting mutual delivery each open their own subscription stream.
+All fields preserve presence. In Nim, use `objectId: Opt.some(id)` to supply
+an ID, including an empty one. A zero-length protobuf message has no fields
+and is valid.
 
-Framing and stream direction remain provisional in the draft. This
-implementation follows the pinned Rust implementation described in the
-[interop guide](../interop/waggle/README.md), which also explains how to run the
-five cross-language scenarios.
+The subscriber sends no further data. A write-side FIN leaves the subscription
+active. To unsubscribe, reset the stream with `0x8ef53bcf`. A publisher can
+signal lack of interest with `0x8ef53bd0`. Yamux sends and receives codes.
+Mplex sends an ordinary reset. QUIC sends the code in `RESET_STREAM` for
+the send side and `STOP_SENDING` for the receive side. After a local FIN,
+the peer still receives the code in `STOP_SENDING`.
+
+For QUIC, `remoteResetCode` prefers the peer's `RESET_STREAM` code and
+falls back to `STOP_SENDING`. Codes above the 32-bit libp2p range map
+to `0x1008` (`CODE_OUT_OF_RANGE`).
+
+For duplicate subscriptions on the same connection and topic, the highest
+stream ID wins regardless of handshake completion order. If IDs are unavailable,
+the existing subscription stays active. Stream limits apply before the handshake.
+Opposite directions and separate connections are independent.
+
+See the [interop guide](../interop/waggle/README.md) for the six cross-language
+scenarios.
 
 Nim tests cover reconciliation, duplicate suppression, queue pressure, cache
 bounds and expiry, topic isolation, malformed messages, connection changes,
 subscription renewal, and cleanup. A TCP/Noise/Mplex exchange test covers the
 Switch constructor path. Rust interop covers wire exchange, managed
 reconciliation, three-peer convergence, subscription renewal, reconnect, and
-queue-full recovery through switches configured with TCP, Noise, and Yamux.
+queue-full recovery over both TCP/Noise/Yamux and QUIC v1.

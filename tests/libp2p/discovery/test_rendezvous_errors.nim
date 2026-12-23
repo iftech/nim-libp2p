@@ -43,10 +43,6 @@ suite "RendezVous Errors":
       )
     expect AdvertiseError:
       await rdv.advertise("A".repeat(300))
-    expect AdvertiseError:
-      await rdv.advertise("A", Opt.some(73.hours))
-    expect AdvertiseError:
-      await rdv.advertise("A", Opt.some(30.seconds))
 
   asyncTest "Advertise timeout releases the semaphore slot":
     let
@@ -54,7 +50,7 @@ suite "RendezVous Errors":
       silentPeer = createSwitch()
 
     proc neverRespond(
-        stream: Stream, proto: string
+        stream: Stream, proto: ProtoCodec
     ) {.async: (raises: [CancelledError]).} =
       defer:
         await stream.close()

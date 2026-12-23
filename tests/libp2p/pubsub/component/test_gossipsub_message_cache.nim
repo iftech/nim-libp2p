@@ -232,7 +232,7 @@ suite "GossipSub Component - Message Cache":
     waitSubscribe(nodes[2], nodes[0], topic)
 
     # And messageIds are added to node0PeerNode2 sentIHaves to allow processing IWant
-    let node0PeerNode2 = nodes[0].getPeerByPeerId(topic, nodes[2].peerInfo.peerId)
+    let node0PeerNode2 = nodes[0].getPeerByPeerId(topic, nodes[2].switch.peerId)
     node0PeerNode2.sentIHaves[0].incl(messageId1)
     node0PeerNode2.sentIHaves[0].incl(messageId2)
 
@@ -243,7 +243,7 @@ suite "GossipSub Component - Message Cache":
 
     # And Node2 sends IWant to Node0 requesting both messages
     nodes[2].broadcastResponse(
-      @[nodes[2].getPeerByPeerId(topic, nodes[0].peerInfo.peerId)],
+      @[nodes[2].getPeerByPeerId(topic, nodes[0].switch.peerId)],
       RPCMsg.withControl(ControlMessage.withIWant(@[messageId1, messageId2])),
       MessagePriority.High,
     )
@@ -271,13 +271,7 @@ suite "GossipSub Component - Message Cache":
 
     # Given Node0 has msgId already in seen cache
     let data = "Hello".toBytes()
-    let msg = Message.init(
-      Opt.some(nodes[0].peerInfo),
-      data,
-      topic,
-      Opt.some(nodes[0].msgSeqno),
-      nodes[0].sign,
-    )
+    let msg = Message.init(nodes[0].switch.peerId, data, topic, nodes[0].msgSeqno)
     let msgId = nodes[0].msgIdProvider(msg)
 
     check:

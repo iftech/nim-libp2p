@@ -101,7 +101,8 @@ type
 
   KeyBook* = ref object of PeerBook[PublicKey]
 
-  ProtoBook* = ref object of SeqPeerBook[string]
+  ## Protocol ids each peer supports.
+  ProtoBook* = ref object of SeqPeerBook[ProtoCodec]
   AgentBook* = ref object of PeerBook[string]
   LastSeenBook* = ref object of PeerBook[Opt[MultiAddress]]
   LastSeenOutboundBook* = ref object of PeerBook[Opt[MultiAddress]]
@@ -510,8 +511,8 @@ proc `[]`*[T](p: PeerStore, typ: type[T]): T =
   p.getOrCreateBook(typ)
 
 func firstSupportedProtocol*(
-    p: PeerStore, peerId: PeerId, protocols: openArray[string]
-): Opt[string] =
+    p: PeerStore, peerId: PeerId, protocols: openArray[ProtoCodec]
+): Opt[ProtoCodec] =
   ## Return the first requested protocol advertised by the peer without
   ## creating a protocol book or copying its entry.
   let name = getTypeName(ProtoBook)
@@ -520,7 +521,7 @@ func firstSupportedProtocol*(
       for protocol in protocols:
         if protocol in supportedPtr[]:
           return Opt.some(protocol)
-  Opt.none(string)
+  Opt.none(ProtoCodec)
 
 proc removeFromCleanupQueue(peerStore: PeerStore, peerId: PeerId) =
   let cleanupPos = peerStore.toClean.find(peerId)
@@ -628,7 +629,7 @@ proc updatePeerInfo*(
     if sprBook.shouldStoreSignedPeerRecord(info.peerId, signedPeerRecord):
       sprBook[info.peerId] = signedPeerRecord
 
-  peerStore.removeFromCleanupQueue(info.peerId)
+  # Identify may complete after disconnect, so only connection lifecycle updates toClean.
 
 proc cleanup*(peerStore: PeerStore, peerId: PeerId) =
   if peerStore.capacity == 0:
@@ -645,15 +646,6 @@ proc cleanup*(peerStore: PeerStore, peerId: PeerId) =
     let oldest = move(peerStore.toClean[0])
     peerStore.toClean.delete(0)
     peerStore.del(oldest)
-
-proc retireStream(
-    stream: Stream, identified: bool, closeTimeout: Duration
-) {.async: (raises: []).} =
-  ## `noCancel` swallows the caller's deadline, so the close carries its own.
-  if identified:
-    if await noCancel stream.closeWithEOF().withTimeout(closeTimeout):
-      return
-  await noCancel stream.reset()
 
 when defined(libp2p_agents_metrics):
   func classifyAgent(agentVersion: Opt[string]): string =
@@ -691,7 +683,10 @@ proc identify*(
   except CancelledError as exc:
     raise exc
   finally:
-    await retireStream(stream, identifyCompleted, peerStore.identifyCloseTimeout)
+    if identifyCompleted:
+      await stream.retire(peerStore.identifyCloseTimeout)
+    else:
+      await noCancel(stream.reset())
 
 func getMostObservedProtosAndPorts*(
     self: PeerStore

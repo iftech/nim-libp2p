@@ -220,7 +220,7 @@ suite "SwitchBuilder withPrivateAddressFilter outbound":
       .build()
 
     await switch.start()
-    check switch.peerInfo.addrs.len == 0
+    check switch.peerAddrs.len == 0
     await switch.stop()
 
   asyncTest "public addresses are kept when filter is enabled":
@@ -242,7 +242,7 @@ suite "SwitchBuilder withPrivateAddressFilter outbound":
 
     await switch.start()
     # Filter removes loopback but keeps the mapper-injected public address.
-    check switch.peerInfo.addrs == @[publicAddr]
+    check switch.peerAddrs == @[publicAddr]
     await switch.stop()
 
   asyncTest "withPrivateAddressFilter default is off":
@@ -251,5 +251,5 @@ suite "SwitchBuilder withPrivateAddressFilter outbound":
       makeStandardSwitchBuilder(TcpAutoAddress).withWildcardResolver(false).build()
 
     await switch.start()
-    check switch.peerInfo.addrs.len > 0
+    check switch.peerAddrs.len > 0
     await switch.stop()

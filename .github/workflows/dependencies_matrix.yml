@@ -49,7 +49,7 @@ jobs:
         if: matrix.target.nimble == true
         uses: jiro4989/setup-nim-action@v2
         with:
-          nim-version: '2.2.6' # minimum supported Nim version
+          nim-version: '2.2.14' # minimum supported Nim version
 
       - name: Checkout this ref in target repository
         env:

@@ -6,8 +6,13 @@
 import std/importutils
 import sugar
 import
-  ../../../libp2p/
-    [stream/bridgestream, stream/bufferstream, muxers/yamux/yamux, utils/future]
+  ../../../libp2p/[
+    stream/bridgestream,
+    stream/bufferstream,
+    muxers/yamux/yamux,
+    multistream,
+    utils/future,
+  ]
 import ../../tools/unittest
 
 privateAccess(YamuxChannel)
@@ -17,10 +22,16 @@ include ../../../libp2p/muxers/yamux/yamux
 proc newBlockerFut(): Future[void] {.async: (raises: [], raw: true).} =
   newFuture[void]()
 
+type TimeoutCase = object
+  name: string
+  inTo: Duration
+  outTo: Duration
+
 proc blockedThenClose(
-    blocker: Future[void].Raising([])
+    blocker: Future[void].Raising([]), started: Future[void].Raising([])
 ): proc(stream: MuxedStream) {.async: (raises: []).} =
   proc(stream: MuxedStream) {.async: (raises: []).} =
+    started.complete()
     await blocker
     try:
       await stream.close()
@@ -93,13 +104,13 @@ suite "Yamux":
 
       let streamA = await yamuxa.newStream()
       await streamA.write(fromHex("00"))
-      check await handlerDone.withTimeout(1.seconds)
+      await handlerDone
       await channelB.handlerFut
       check yamuxb.channels.len == 1
 
       await streamA.write(fromHex("01"))
 
-      check await channelB.closedRemotely.wait().withTimeout(1.seconds)
+      await channelB.closedRemotely.wait()
       check channelB.isReset
       check channelB.recvQueue.len == 0
       check channelB.recvWindow == YamuxDefaultWindowSize - 2
@@ -218,7 +229,7 @@ suite "Yamux":
         not secondWriter.finished()
 
       readerBlocker.complete()
-      await wait(secondWriter, 1.seconds)
+      await secondWriter
 
       await streamA.close()
 
@@ -262,7 +273,7 @@ suite "Yamux":
         not secondWriter.finished()
       readerBlocker.complete()
 
-      await wait(secondWriter, 1.seconds)
+      await secondWriter
       await streamA.close()
       await streamB.close()
 
@@ -350,7 +361,7 @@ suite "Yamux":
         not secondWriter.finished()
 
       readerBlocker.complete()
-      await wait(secondWriter, 1.seconds)
+      await secondWriter
 
       await streamA.close()
 
@@ -383,7 +394,7 @@ suite "Yamux":
         not secondWriter.finished()
 
       readerBlocker1.complete()
-      await wait(secondWriter, 1.seconds)
+      await secondWriter
 
       let thirdWriter = streamA.write(newSeq[byte](10))
       await sleepAsync(10.milliseconds)
@@ -391,7 +402,7 @@ suite "Yamux":
         not thirdWriter.finished()
 
       readerBlocker2.complete()
-      await wait(thirdWriter, 1.seconds)
+      await thirdWriter
       await streamA.close()
 
   suite "Send window bounds":
@@ -400,11 +411,11 @@ suite "Yamux":
     asyncTest "WindowUpdate is clamped to the maximum":
       mSetup(startHandlera = false)
       let blocker = newBlockerFut()
-      yamuxb.streamHandler = blockedThenClose(blocker)
+      let started = newBlockerFut()
+      yamuxb.streamHandler = blockedThenClose(blocker, started)
 
       await conna.write(YamuxHeader.windowUpdate(streamId, delta = 0, {Syn}))
-      checkUntilTimeoutCustom(1.seconds, 10.milliseconds):
-        yamuxb.channels.hasKey(streamId)
+      await started
 
       await conna.write(YamuxHeader.windowUpdate(streamId, delta = high(uint32)))
       checkUntilTimeoutCustom(1.seconds, 10.milliseconds):
@@ -415,11 +426,11 @@ suite "Yamux":
     asyncTest "Cumulative WindowUpdates saturate without overflow":
       mSetup(startHandlera = false)
       let blocker = newBlockerFut()
-      yamuxb.streamHandler = blockedThenClose(blocker)
+      let started = newBlockerFut()
+      yamuxb.streamHandler = blockedThenClose(blocker, started)
 
       await conna.write(YamuxHeader.windowUpdate(streamId, delta = 0, {Syn}))
-      checkUntilTimeoutCustom(1.seconds, 10.milliseconds):
-        yamuxb.channels.hasKey(streamId)
+      await started
 
       for _ in 0 ..< 8:
         await conna.write(YamuxHeader.windowUpdate(streamId, delta = high(uint32)))
@@ -445,57 +456,36 @@ suite "Yamux":
         await writer
 
   suite "Timeout testing":
-    asyncTest "Check if InTimeout close both streams correctly":
-      mSetup(inTo = 1.seconds)
-      let blocker = newBlockerFut()
-      let connBlocker = newBlockerFut()
+    asyncTest "Idle timeout closes both streams":
+      const
+        IdleTimeout = 1.seconds
+        NoTimeout = 5.minutes
 
-      yamuxb.streamHandler = proc(stream: MuxedStream) {.async: (raises: []).} =
-        try:
-          check (await stream.readLp(100)) == fromHex("1234")
-          await stream.writeLp(fromHex("5678"))
-          await blocker
-          check stream.isClosed
-          connBlocker.complete()
-        except CancelledError, LPStreamError:
-          await stream.close()
+      for tc in [
+        TimeoutCase(name: "inTimeout", inTo: IdleTimeout, outTo: NoTimeout),
+        TimeoutCase(name: "outTimeout", inTo: NoTimeout, outTo: IdleTimeout),
+      ]:
+        checkpoint tc.name
+        mSetup(inTo = tc.inTo, outTo = tc.outTo)
+        let connBlocker = newBlockerFut()
 
-      let streamA = await yamuxa.newStream()
-      check streamA == yamuxa.getStreams()[0]
-      await streamA.writeLp(fromHex("1234"))
-      check (await streamA.readLp(100)) == fromHex("5678")
-      # wait for the timeout to happens, the sleep duration is set to 4 seconds
-      # as the timeout could be a bit long to trigger
-      await sleepAsync(4.seconds)
-      blocker.complete()
-      check streamA.isClosed
-      await connBlocker
+        yamuxb.streamHandler = proc(stream: MuxedStream) {.async: (raises: []).} =
+          try:
+            check (await stream.readLp(100)) == fromHex("1234")
+            await stream.writeLp(fromHex("5678"))
+            await stream.join()
+            check stream.isClosed
+            connBlocker.complete()
+          except CancelledError, LPStreamError:
+            await stream.close()
 
-    asyncTest "Check if OutTimeout close both streams correctly":
-      mSetup(outTo = 1.seconds)
-      let blocker = newBlockerFut()
-      let connBlocker = newBlockerFut()
-
-      yamuxb.streamHandler = proc(stream: MuxedStream) {.async: (raises: []).} =
-        try:
-          check (await stream.readLp(100)) == fromHex("1234")
-          await stream.writeLp(fromHex("5678"))
-          await blocker
-          check stream.isClosed
-          connBlocker.complete()
-        except CancelledError, LPStreamError:
-          await stream.close()
-
-      let streamA = await yamuxa.newStream()
-      check streamA == yamuxa.getStreams()[0]
-      await streamA.writeLp(fromHex("1234"))
-      check (await streamA.readLp(100)) == fromHex("5678")
-      # wait for the timeout to happens, the sleep duration is set to 4 seconds
-      # as the timeout could be a bit long to trigger
-      await sleepAsync(4.seconds)
-      blocker.complete()
-      check streamA.isClosed
-      await connBlocker
+        let streamA = await yamuxa.newStream()
+        check streamA == yamuxa.getStreams()[0]
+        await streamA.writeLp(fromHex("1234"))
+        check (await streamA.readLp(100)) == fromHex("5678")
+        await streamA.join()
+        check streamA.isClosed
+        await connBlocker
 
   suite "Exception testing":
     asyncTest "Local & Remote close":
@@ -565,7 +555,52 @@ suite "Yamux":
       expect LPStreamResetError:
         await streamA.writeLp(fromHex("1234"))
 
+      check streamA.remoteResetCode.isNone
       await streamA.close()
+
+    asyncTest "coded reset carries the full u32 without granting window credit":
+      mSetup()
+      let blocker = newBlockerFut()
+      yamuxb.streamHandler = proc(stream: MuxedStream) {.async: (raises: []).} =
+        await blocker
+        await stream.reset(0x8ef53bcf'u32)
+
+      let stream = await yamuxa.newStream()
+      YamuxChannel(stream).sendWindow = 0
+      let pending = stream.write(@[1'u8])
+      check not pending.finished()
+      blocker.complete()
+      expect LPStreamEOFError:
+        await pending
+      check stream.remoteResetCode == Opt.some(0x8ef53bcf'u32)
+      check stream.muxerStreamId.isSome
+
+    asyncTest "coded reset after a write half-close preserves code zero":
+      mSetup()
+      yamuxb.streamHandler = proc(stream: MuxedStream) {.async: (raises: []).} =
+        await stream.closeWrite()
+        await stream.reset(0'u32)
+
+      let stream = await yamuxa.newStream()
+      await stream.join()
+      check stream.remoteResetCode == Opt.some(0'u32)
+
+    asyncTest "optimistic selection exposes a reset received during negotiation":
+      mSetup()
+      let blocker = newBlockerFut()
+      yamuxb.streamHandler = proc(stream: MuxedStream) {.async: (raises: []).} =
+        await blocker
+        await stream.reset(42'u32)
+
+      let stream = await yamuxa.newStream()
+      let selected =
+        await MultistreamSelect.selectOptimistic(stream, ProtoCodec("/test/1"))
+      defer:
+        await selected.close()
+      check selected.muxerStreamId == stream.muxerStreamId
+      blocker.complete()
+      await stream.join()
+      check selected.remoteResetCode == Opt.some(42'u32)
 
     asyncTest "reset aborts a stream closed for writing and wakes a pending read":
       mSetup()
@@ -583,7 +618,7 @@ suite "Yamux":
 
       check streamA.closed
       expect LPStreamError:
-        discard await pendingRead.wait(1.seconds)
+        discard await pendingRead
       blocker.complete()
 
     asyncTest "Peer must be able to read from stream after closing it for writing":
@@ -683,6 +718,17 @@ suite "Yamux":
           header.flags == {}
           header.length == GoAwayStatus.ProtocolError.uint32
           not yamuxb.channels.hasKey(badHeader.streamId)
+
+    asyncTest "Reject Syn on stream id 0 against the dialer":
+      mSetup(startHandlerb = false)
+
+      await connb.write(YamuxHeader.data(streamId = 0'u32, length = 0, {Syn}))
+
+      let header = await connb.readHeader()
+      check:
+        header.msgType == GoAway
+        header.length == GoAwayStatus.ProtocolError.uint32
+        not yamuxa.channels.hasKey(0'u32)
 
     asyncTest "Cleanup caps retained flushed budgets and evicts oldest ids":
       mSetup(startHandlera = false, startHandlerb = false)

@@ -55,12 +55,11 @@ type
   MessageSender* = ref object
     switch: Switch
     onDisconnect: ConnEventHandler
-    codec: string
+    codec: ProtoCodec
     maxMsgSize: int
     maxReuseFailures: int
     senders: Table[PeerId, PeerMessageSender]
     cleanups: seq[Future[void]]
-      ## Streams given up outside an RPC's own turn: `stop` waits for them.
     stopped: bool
 
   PreparedStream = tuple[stream: Stream, reused: bool]
@@ -100,21 +99,11 @@ proc stopWatch(fut: Future[void]) {.async: (raises: []), gcsafe.} =
 proc discardStream(
     ps: PeerMessageSender, stream: Stream
 ) {.async: (raises: []), gcsafe.} =
-  ## Reset rather than close: closing only half-closes the channel, so an
-  ## unread reply stays in the read buffer and blocks the muxer for every other
-  ## channel on that connection.
+  ## Reset, not retire: the stream can hold an unread reply, see `LPStream.retire`.
   if ps.stream == stream:
     ps.stream = nil
     await stopWatch(move ps.watchFut)
   await stream.reset()
-
-proc retireStream(stream: Stream, deadline: Moment) {.async: (raises: []), gcsafe.} =
-  ## Close rather than reset, so a message written just before still reaches the
-  ## remote, then wait for the remote's EOF so nothing stays buffered on the
-  ## muxer. A remote that never answers the close gets a reset instead of an
-  ## unbounded wait.
-  if not await noCancel stream.closeWithEOF().withTimeout(deadline.timeLeft()):
-    await stream.reset()
 
 proc trackCleanup(ms: MessageSender, fut: Future[void]) {.raises: [].} =
   ms.cleanups.trackFut(fut)
@@ -128,7 +117,7 @@ proc retire(
   if ps.stream == stream:
     ps.stream = nil
     ms.trackCleanup(stopWatch(move ps.watchFut))
-  ms.trackCleanup(retireStream(stream, Moment.now() + timeout))
+  ms.trackCleanup(stream.retire(timeout))
 
 proc dropPeer*(ms: MessageSender, peerId: PeerId) {.async: (raises: []), gcsafe.} =
   ## Forget a peer's stream. The RPC holding it, if any, fails on its next
@@ -166,13 +155,16 @@ proc stop*(ms: MessageSender) {.async: (raises: []), gcsafe.} =
       await stream.reset()
 
   # Streams given up outside an RPC's turn close on their own budget; leaving
-  # them behind would outlive the sender and trip the stream trackers.
-  await noCancel allFutures(move ms.cleanups)
+  # them behind would outlive the sender and trip the stream trackers. A late
+  # dial can last until the dialer timeout. Here we cancel it instead of waiting
+  # until it ends.
+  let cleanups = move ms.cleanups
+  await noCancel cleanups.cancelAndWait()
 
 proc new*(
     T: typedesc[MessageSender],
     switch: Switch,
-    codec: string,
+    codec: ProtoCodec,
     maxMsgSize: int,
     maxReuseFailures: int = DefaultMaxStreamReuseFailures,
 ): T {.raises: [].} =
@@ -210,17 +202,21 @@ proc forget(
     ms.senders.del(peerId)
 
 proc releaseLock(ps: PeerMessageSender) {.raises: [].} =
-  try:
-    ps.lock.release()
-  except AsyncLockError as e:
-    raiseAssert "peer message sender lock released without acquire: " & e.msg
+  when compiles(ps.lock.release2()):
+    ps.lock.release2()
+  else:
+    try:
+      ps.lock.release()
+    except AsyncLockError as e:
+      raiseAssert "peer message sender lock released without acquire: " & e.msg
 
 proc dropLateDial(dialFut: Future[Stream]) {.async: (raises: []), gcsafe.} =
   ## Wait out a dial we stopped waiting for and reset what it opened.
-  ## Cancelling it instead would close the connection the dialer reused, which
-  ## takes down every other stream the peer holds on it.
+  ## Cancelling this task also cancels the dial, but doesn't close a connection
+  ## the dialer reused. This matters when the sender stops but the switch keeps
+  ## running, for example after `KadDHT.stop`.
   try:
-    let stream = await noCancel dialFut
+    let stream = await dialFut
     await stream.reset()
   except CatchableError:
     discard

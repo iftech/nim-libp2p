@@ -22,6 +22,16 @@ logScope:
   topics = "libp2p tor"
 
 const
+  TorAddressNotSupportedCause = "Address not supported"
+  TorAuthMethodCause = "Unsupported auth method"
+  TorDnsTooLongCause = "DNS address exceeds SOCKS5 domain length limit"
+  TorInvalidAddressCause = "TorTransport.start called with invalid tor address"
+  TorIpNotSupportedCause = "IP address not supported"
+  TorNoAddressCause = "TorTransport.start called with no address."
+  TorServerReplyCause = "Server reply error"
+  TorSocksVersionCause = "Unsupported socks version"
+  TorUnexpectedReplyCause = "Unexpected server reply"
+  TorUnsupportedAddressCause = "TorTransport.start called with unsupported address"
   IPTcp = mapAnd(IP, mapEq("tcp"))
   IPv4Tcp = mapAnd(IP4, mapEq("tcp"))
   IPv6Tcp = mapAnd(IP6, mapEq("tcp"))
@@ -103,9 +113,9 @@ proc handlesStart(address: MultiAddress): bool {.gcsafe.} =
 
 func checkAuthReply(reply: array[2, byte]): LPResult[void] =
   if reply[0] != Socks5ProtocolVersion:
-    return err("Unsupported socks version")
+    return err(TorSocksVersionCause)
   if reply[1] != Socks5AuthMethod.NoAuth.byte:
-    return err("Unsupported auth method")
+    return err(TorAuthMethodCause)
 
   ok()
 
@@ -120,15 +130,15 @@ proc authenticate(
 
 func checkReplyHeader(header: array[4, byte]): LPResult[void] =
   if header[0] != Socks5ProtocolVersion:
-    return err("Unsupported socks version")
+    return err(TorSocksVersionCause)
   if header[1] == Socks5ReplyType.Succeeded.byte:
     return ok()
 
   var socks5ReplyType: Socks5ReplyType
   if socks5ReplyType.checkedEnumAssign(header[1]):
-    err($socks5ReplyType, "Server reply error")
+    err($socks5ReplyType, TorServerReplyCause)
   else:
-    err("Unexpected server reply")
+    err(TorUnexpectedReplyCause)
 
 proc readServerReply(
     transp: StreamTransport
@@ -151,7 +161,7 @@ proc readServerReply(
     of Socks5AddressType.IPv6.byte:
       16
     else:
-      return err("Address not supported")
+      return err(TorAddressNotSupportedCause)
   var addressAndPort = newSeqUninit[byte](addressLength + 2)
   await transp.readExactly(addr addressAndPort[0], addressAndPort.len)
   ok()
@@ -175,7 +185,7 @@ func parseIpTcp(address: MultiAddress): LPResult[Socks5Target] =
     elif IPv6Tcp.match(address):
       (multiCodec("ip6"), Socks5AddressType.IPv6.byte)
     else:
-      return err("IP address not supported")
+      return err(TorIpNotSupportedCause)
 
   ok Socks5Target(
     atyp: atyp, dstAddr: ?(?address[codec]).protoArgument(), dstPort: ?address.tcpPort()
@@ -184,7 +194,7 @@ func parseIpTcp(address: MultiAddress): LPResult[Socks5Target] =
 func parseDnsTcp(address: MultiAddress): LPResult[Socks5Target] =
   let dnsAddress = ?(?address[multiCodec("dns")]).protoArgument()
   if dnsAddress.len > MaxSocks5DomainLength:
-    return err("DNS address exceeds SOCKS5 domain length limit")
+    return err(TorDnsTooLongCause)
 
   ok Socks5Target(
     atyp: Socks5AddressType.FQDN.byte,
@@ -200,7 +210,7 @@ func parseTarget(address: MultiAddress): LPResult[Socks5Target] =
   elif DnsTcp.match(address):
     parseDnsTcp(address)
   else:
-    err("Address not supported")
+    err(TorAddressNotSupportedCause)
 
 proc dialPeer(
     transp: StreamTransport, address: MultiAddress
@@ -253,18 +263,18 @@ method dial*(
 
 func splitListenAddrs(addrs: openArray[MultiAddress]): LPResult[TorListenAddrs] =
   if addrs.len == 0:
-    return err("TorTransport.start called with no address.")
+    return err(TorNoAddressCause)
 
   var listenAddrs: TorListenAddrs
   for ma in addrs:
     if not handlesStart(ma):
-      return err($ma, "TorTransport.start called with unsupported address")
+      return err($ma, TorUnsupportedAddressCause)
 
     let
       tcp = ma[0 .. 1].valueOr:
-        return err($ma, "TorTransport.start called with invalid tor address")
+        return err($ma, TorInvalidAddressCause)
       onion3 = ma[multiCodec("onion3")].valueOr:
-        return err($ma, "TorTransport.start called with invalid tor address")
+        return err($ma, TorInvalidAddressCause)
     listenAddrs.tcp.add(tcp)
     listenAddrs.onion3.add(onion3)
 
@@ -325,7 +335,7 @@ proc new*(
     builder = builder.withAddresses(addresses)
   let switch = builder.withMplex().withNoise().build()
   let torSwitch = T(
-    peerInfo: switch.peerInfo,
+    localPeerInfo: switch.localPeerInfo,
     ms: switch.ms,
     transports: switch.transports,
     connManager: switch.connManager,

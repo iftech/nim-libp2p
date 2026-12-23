@@ -113,7 +113,7 @@ suite "Discovery tracker":
     let serviceId = service.hashServiceId()
 
     check disco.registerInterest(service)
-    disco.tracker.recordProvider(serviceId, disco.switch.peerInfo.peerId, FromLookup)
+    disco.tracker.recordProvider(serviceId, disco.switch.peerId, FromLookup)
 
     check disco.tracker.discoveries(serviceId).len == 0
 
@@ -213,6 +213,6 @@ suite "Discovery tracker":
     check rows.len == 2
     check rows[0] == "service_id,provider,rank,elapsed_ms,source"
     check rows[1].startsWith(
-      serviceId.toBytes().toHex() & "," & $ad.data.peerId & ",1,"
+      byteutils.toHex(serviceId.toBytes()) & "," & $ad.data.peerId & ",1,"
     )
     check rows[1].endsWith(",FromRegistration")

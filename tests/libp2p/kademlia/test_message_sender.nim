@@ -16,7 +16,7 @@ import
   ]
 
 const
-  TestCodec = "/test/kad-message-sender/1.0.0"
+  TestCodec = ProtoCodec("/test/kad-message-sender/1.0.0")
   MaxTestMsgSize = 4096
 
 type CountingEcho = ref object of LPProtocol
@@ -30,7 +30,7 @@ proc newCountingEcho(reply = true, closeAfter = 0): CountingEcho =
   let echoProto = CountingEcho(reply: reply, closeAfter: closeAfter)
   echoProto.codec = TestCodec
   echoProto.handler = proc(
-      stream: Stream, proto: string
+      stream: Stream, proto: ProtoCodec
   ) {.async: (raises: [CancelledError]).} =
     echoProto.streams.inc()
     echoProto.lastInbound = stream
@@ -67,16 +67,12 @@ proc setupPair(
 proc sendRequest(
     sender: MessageSender, server: Switch, payload: seq[byte], timeout: Duration
 ): Future[Result[seq[byte], SendError]] {.async: (raises: [CancelledError]).} =
-  await sender.sendRequest(
-    server.peerInfo.peerId, server.peerInfo.addrs, payload, timeout
-  )
+  await sender.sendRequest(server.peerId, server.peerAddrs, payload, timeout)
 
 proc sendMessage(
     sender: MessageSender, server: Switch, payload: seq[byte], timeout: Duration
 ): Future[Result[void, SendError]] {.async: (raises: [CancelledError]).} =
-  await sender.sendMessage(
-    server.peerInfo.peerId, server.peerInfo.addrs, payload, timeout
-  )
+  await sender.sendMessage(server.peerId, server.peerAddrs, payload, timeout)
 
 proc faultSender(stream: FaultStream): MessageSender {.raises: [LPError].} =
   let base = makeStandardSwitch(TcpAutoAddress)
@@ -227,7 +223,7 @@ suite "KadDHT message sender":
 
     check (await sender.sendRequest(server, @[byte 1], 1.seconds)).isOk()
 
-    await sender.dropPeer(server.peerInfo.peerId)
+    await sender.dropPeer(server.peerId)
 
     check (await sender.sendRequest(server, @[byte 2], 1.seconds)).isOk()
     check proto.streams == 2
@@ -243,9 +239,8 @@ suite "KadDHT message sender":
 
     await client.connect(server)
 
-    # The cancellation lands in the dial, which is where it hurts: `Dialer.dial`
-    # closes the connection it reused when it is cancelled, which would take
-    # down every other stream the peer holds on that connection.
+    # Cancelling an RPC doesn't close the peer's connection. The next RPC still
+    # uses it.
     let cancelled = sender.sendRequest(server, @[byte 1], 5.seconds)
     await cancelled.cancelAndWait()
 
@@ -261,7 +256,6 @@ suite "KadDHT message sender":
 
     let sender = MessageSender.new(client, TestCodec, MaxTestMsgSize)
     defer:
-      # The stall server first: it frees the abandoned dial that `stop` waits for.
       await stall.stop()
       await sender.stop()
       await client.stop()
@@ -294,6 +288,31 @@ suite "KadDHT message sender":
 
     await rpc.cancelAndWait().wait(timeout div 5)
     check rpc.cancelled()
+
+  asyncTest "stop cancels a stalled dial instead of waiting it out":
+    let stall = startStallServer()
+    let client = makeStandardSwitch(TcpAutoAddress)
+    await client.start()
+
+    let sender = MessageSender.new(client, TestCodec, MaxTestMsgSize)
+    defer:
+      await stall.stop()
+      await sender.stop()
+      await client.stop()
+
+    let peerId = PeerId.random()
+    let reply =
+      await sender.sendRequest(peerId, @[stall.address], @[byte 1], 200.milliseconds)
+    require reply.isErr()
+    require reply.error().stage == dialStage
+
+    # The stall server is still up. Only a cancel ends the dial before the
+    # dialer's 30s timeout.
+    let started = Moment.now()
+    await sender.stop()
+    check Moment.now() - started < 5.seconds
+    # The cancel also closed the dial's socket.
+    await stall.waitClosed()
 
   asyncTest "a reset stream is dropped without another RPC":
     let proto = newCountingEcho()
@@ -345,7 +364,7 @@ suite "KadDHT message sender":
     let sender = MessageSender.new(client, TestCodec, MaxTestMsgSize)
     check (await sender.sendRequest(server, @[byte 1], 1.seconds)).isOk()
 
-    let ps = sender.senders.getOrDefault(server.peerInfo.peerId)
+    let ps = sender.senders.getOrDefault(server.peerId)
     require not ps.isNil()
     check not ps.watchFut.isNil()
 
@@ -475,7 +494,7 @@ suite "KadDHT message sender":
       await sender.stop()
       await stale.close()
 
-    let peerId = server.peerInfo.peerId
+    let peerId = server.peerId
     let ps = sender.senderFor(peerId)
     ps.stream = stale
 
@@ -495,11 +514,11 @@ suite "KadDHT message sender":
     defer:
       await sender.stop()
 
-    let peerId = server.peerInfo.peerId
+    let peerId = server.peerId
     check (await sender.sendRequest(server, @[byte 1], 1.seconds)).isOk()
     let first = client.connManager.getConnections()[peerId]
     await client.connect(
-      peerId, server.peerInfo.addrs, forceDial = true, reuseConnection = false
+      peerId, server.peerAddrs, forceDial = true, reuseConnection = false
     )
     let second = client.connManager.getConnections()[peerId].filterIt(it notin first)
     require second.len == 1

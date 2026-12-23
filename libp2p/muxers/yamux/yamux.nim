@@ -3,10 +3,11 @@
 
 {.push raises: [].}
 
+import ../../protocodec
 import sequtils, std/[tables]
 import chronos, chronicles, metrics, stew/[endians2, byteutils, objects]
 import ../muxer, ../../stream/connection
-import ../../utils/[shortlog, zeroqueue]
+import ../../utils/[opt, shortlog, zeroqueue]
 
 export muxer
 
@@ -14,7 +15,7 @@ logScope:
   topics = "libp2p yamux"
 
 const
-  YamuxCodec* = "/yamux/1.0.0"
+  YamuxCodec* = ProtoCodec("/yamux/1.0.0") ## Protocol id of Yamux.
   YamuxVersion = 0.uint8
   YamuxDefaultWindowSize* = 256 * 1024
   MaxSendQueueSize = YamuxDefaultWindowSize
@@ -153,6 +154,7 @@ type
     recvQueue: ZeroQueue
     isReset: bool
     remoteReset: bool
+    peerResetCode: Opt[uint32]
     closedRemotely: AsyncEvent
     closedLocally: bool
     receivedData: AsyncEvent
@@ -248,9 +250,13 @@ proc reset(
   channel.clearQueues(newLPStreamEOFError())
 
   channel.sendWindow = 0
-  if isLocal and not channel.isSending and (forceRst or not channel.closedLocally):
+  if isLocal:
     try:
-      await channel.conn.write(YamuxHeader.data(channel.id, 0, {Rst}))
+      channel.localResetCode.ifValue(code):
+        await channel.conn.write(YamuxHeader.windowUpdate(channel.id, code, {Rst}))
+      else:
+        if not channel.isSending and (forceRst or not channel.closedLocally):
+          await channel.conn.write(YamuxHeader.data(channel.id, 0, {Rst}))
     except CancelledError, LPStreamError:
       discard
   if not channel.closedLocally:
@@ -261,6 +267,9 @@ proc reset(
   if not isLocal:
     # If the reset is remote, there's no reason to flush anything.
     channel.recvWindow = 0
+
+method remoteResetCode*(channel: YamuxChannel): Opt[uint32] =
+  channel.peerResetCode
 
 method resetImpl*(channel: YamuxChannel) {.async: (raises: []).} =
   await channel.reset(isLocal = true)
@@ -518,6 +527,7 @@ proc createStream(
   # recvWindow is less than maxRecvWindow
   var stream = YamuxChannel(
     id: id,
+    muxerStreamId: Opt.some(uint64(id)),
     maxRecvWindow: recvWindow,
     recvWindow:
       if recvWindow > YamuxDefaultWindowSize: recvWindow else: YamuxDefaultWindowSize,
@@ -611,11 +621,11 @@ proc handleStream(m: Yamux, channel: YamuxChannel) {.async: (raises: []).} =
   # Nobody will read the data the handler left behind.
   channel.recvQueue.clear()
 
-func openStreamProtocols(m: Yamux): seq[string] =
+func openStreamProtocols(m: Yamux): seq[ProtoCodec] =
   ## Distinct negotiated protocols of the still-open streams, bounded for logs
-  var protocols: seq[string]
+  var protocols: seq[ProtoCodec]
   for channel in m.channels.values:
-    if channel.protocol.len > 0 and channel.protocol notin protocols:
+    if channel.protocol.isSet and channel.protocol notin protocols:
       protocols.add(channel.protocol)
       if protocols.len == ShortCollectionMax:
         break
@@ -667,6 +677,8 @@ method handle*(m: Yamux) {.async: (raises: []).} =
           else:
             m.forgetFlushed(header.streamId)
 
+            if header.streamId == 0:
+              raise newException(YamuxError, "Peer opened a stream on stream id 0")
             if header.streamId mod 2 == m.currentId mod 2:
               trace "Peer used our reserved stream id, skipping",
                 id = header.streamId,
@@ -718,12 +730,17 @@ method handle*(m: Yamux) {.async: (raises: []).} =
             )
 
         if header.msgType == WindowUpdate:
+          # With RST, Length is an application error code, never window credit.
+          if MsgFlags.Rst in header.flags:
+            channel.peerResetCode = Opt.some(header.length)
+            await channel.reset()
+            continue
           channel.sendWindow =
             min(channel.sendWindow + int64(header.length), MaxSendWindow)
           if not channel.isSending:
             channel.sendLoopFut = channel.sendLoop()
         else:
-          if header.length.int > channel.recvWindow.int:
+          if header.length.int64 > channel.recvWindow.int64:
             # check before allocating the buffer
             raise newException(YamuxError, "Peer exhausted the recvWindow")
 
@@ -784,7 +801,7 @@ method handle*(m: Yamux) {.async: (raises: []).} =
       err,
       connectionAlreadyClosed = m.connection.closed,
       openStreams = m.channels.len,
-      protocols = m.openStreamProtocols() #nolint
+      protocols = m.openStreamProtocols()
     await m.close()
   trace "Yamux handler stopped"
 

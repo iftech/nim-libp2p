@@ -7,6 +7,7 @@
 {.push raises: [].}
 
 import std/[oids, strutils]
+import pkg/results
 import stew/byteutils
 import chronicles, chronos, metrics
 import ../varint, ../peerinfo, ../multiaddress, ../utils/shortlog, ../errors
@@ -41,6 +42,8 @@ type
     dir*: Direction
     closedWithEOF: bool # prevent concurrent calls
     isResetLocally: bool
+    muxerStreamId*: Opt[uint64] ## Comparable only within one connection and initiator.
+    localResetCode*: Opt[uint32]
     isClosedRemotely*: bool
 
   LPStreamError* = object of LPError
@@ -63,10 +66,6 @@ type
   MaxSizeError* = object of LPStreamError
     msgLen*: uint64 ## length of the incoming message, as declared by its prefix
     maxLen*: uint64 ## the limit that `msgLen` exceeded
-
-  StreamTracker* = ref object of TrackerBase
-    opened*: uint64
-    closed*: uint64
 
 func metricLabel*(dir: Direction): string =
   ($dir).toLowerAscii()
@@ -178,31 +177,34 @@ method readExactly*(
 method readLine*(
     s: LPStream, limit = 0, sep = "\r\n"
 ): Future[string] {.base, async: (raises: [CancelledError, LPStreamError]).} =
-  ## Reads up to `limit` bytes are read, or a `sep` is found
-  # TODO replace with something that exploits buffering better
-  var lim = if limit <= 0: -1 else: limit
+  ## Reads until `sep` is found or `limit` bytes are read, and returns the
+  ## line without `sep`. Consumes at most `limit` bytes when `limit > 0`.
+  # TODO:3660 replace with something that exploits buffering better
   var state = 0
   var line: string
 
   while true:
+    if limit > 0 and len(line) + state >= limit:
+      line.add(sep[0 ..< state])
+      break
+
     var ch: char
     await readExactly(s, addr ch, 1)
 
+    while state > 0 and sep[state] != ch:
+      var border = state - 1
+      while border > 0 and sep[state - border ..< state] != sep[0 ..< border]:
+        dec(border)
+      line.add(sep[0 ..< state - border])
+      state = border
+
     if sep[state] == ch:
       inc(state)
-      if state == len(sep):
-        break
     else:
-      state = 0
-      if limit > 0:
-        let missing = min(state, lim - len(line) - 1)
-        line.add(sep[0 ..< missing])
-      else:
-        line.add(sep[0 ..< state])
-
       line.add(ch)
-      if len(line) == lim:
-        break
+
+    if state == len(sep):
+      break
   line
 
 method readVarint*(
@@ -275,11 +277,17 @@ proc write*(
 method closeImpl*(s: LPStream): Future[void] {.async: (raises: [], raw: true), base.} =
   ## Implementation of close - called only once
   trace "Closing stream", stream = s, objName = s.objName, dir = $s.dir
-  libp2p_open_streams.dec(labelValues = [s.objName, metricLabel(s.dir)])
-  untrackCounter(s.objName)
-  s.closeEvent.fire()
+  # Subtypes that skip initStream() never registered these counters.
+  if not s.closeEvent.isNil:
+    libp2p_open_streams.dec(labelValues = [s.objName, metricLabel(s.dir)])
+    untrackCounter(s.objName)
+    s.closeEvent.fire()
   trace "Closed stream", stream = s, objName = s.objName, dir = $s.dir
   newFutureCompleted[void]()
+
+method remoteResetCode*(s: LPStream): Opt[uint32] {.base.} =
+  ## The peer's application code, if a coded reset was received.
+  Opt.none(uint32)
 
 method resetImpl*(s: LPStream): Future[void] {.async: (raises: [], raw: true), base.} =
   ## Default reset fallback for transports without an abort primitive.
@@ -299,20 +307,27 @@ method close*(s: LPStream): Future[void] {.async: (raises: [], raw: true), base.
   # itself must implement this - once-only check as well, with their own field
   closeImpl(s)
 
-proc resetStream(s: LPStream): Future[void] {.async: (raises: [], raw: true).} =
+proc resetStream(
+    s: LPStream, code: Opt[uint32]
+): Future[void] {.async: (raises: [], raw: true).} =
   ## Abort the stream and best-effort notify the remote peer, if supported.
   ## A stream that is only closed for writing (still open for reading) is aborted too.
-  if s.isResetLocally or s.closeEvent.isSet():
+  if s.isResetLocally or (not s.closeEvent.isNil and s.closeEvent.isSet()):
     trace "Already closed", stream = s
     return newFutureCompleted[void]()
 
   s.isClosed = true
   s.isResetLocally = true
+  s.localResetCode = code
   libp2p_stream_resets.inc(labelValues = [s.objName, metricLabel(s.dir)])
   resetImpl(s)
 
 template reset*[T: LPStream](s: T): untyped =
-  resetStream(s)
+  resetStream(s, Opt.none(uint32))
+
+template reset*[T: LPStream](s: T, code: uint32): untyped =
+  ## Abort with an application error code when the muxer supports it.
+  resetStream(s, Opt.some(code))
 
 proc closeWithEOF*(s: LPStream): Future[void] {.async: (raises: []).} =
   ## Close the stream and wait for EOF - use this with half-closed streams where
@@ -350,3 +365,16 @@ proc closeWithEOF*(s: LPStream): Future[void] {.async: (raises: []).} =
     trace "Expected EOF came", err = e.msg, stream = s
   except LPStreamError as exc:
     debug "Unexpected error while waiting for EOF", err = exc.msg, stream = s
+
+proc retire*(s: LPStream, timeout: Duration): Future[void] {.async: (raises: []).} =
+  ## Close `s`, then wait up to `timeout` for the remote's EOF, which a muxer needs
+  ## to free the channel. With no EOF, reset `s`. Reset a stream with an unread
+  ## reply instead of retiring it: mplex blocks the whole connection on that reply.
+  let closeFut = s.closeWithEOF()
+  let finished = await noCancel(closeFut.withTimeout(timeout))
+  if not finished:
+    # A zero timeout returns at once and leaves `closeFut` running.
+    await noCancel(closeFut.cancelAndWait())
+  # `closeWithEOF` swallows the timeout's cancel, so check for the EOF itself.
+  if not finished or not s.atEof():
+    await noCancel(s.reset())

@@ -59,4 +59,4 @@ suite "KadDHT - Application Store":
     check store.addProvided(provided).get()
 
     checkUntilTimeout:
-      kads[0].hasProvider(provided.toKey(), kads[1].switch.peerInfo.peerId)
+      kads[0].hasProvider(provided.toKey(), kads[1].switch.peerId)

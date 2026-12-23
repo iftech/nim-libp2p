@@ -11,13 +11,29 @@ import
     protocols/kademlia/types,
     protocols/service_discovery,
     protocols/service_discovery/advertiser,
+    protocols/service_discovery/dial_backoff,
     protocols/service_discovery/discoverer,
     protocols/service_discovery/routing_table_manager,
+    protocols/service_discovery/service_discovery_metrics,
     protocols/service_discovery/types,
     switch,
+    utils/future,
   ]
-import ../../../tools/[crypto, lifecycle, multiaddress, unittest, topology]
+import ../../../../libp2p/protocols/kademlia/protobuf as kad_protobuf
+import
+  ../../../tools/
+    [crypto, fault_stream, lifecycle, metrics_utils, multiaddress, unittest, topology]
 import ../utils
+
+proc nextServiceTableCreated(disco: ServiceDiscovery): Future[void] =
+  ## Completes when `disco` next creates a service table.
+  ## A registrar creates one when it caches the first ad of a service.
+  let createdFut = newFuture[void]("nextServiceTableCreated")
+  let onServiceTableCreated = disco.rtManager.onServiceTableCreated
+  disco.rtManager.onServiceTableCreated = proc(serviceId: ServiceId) =
+    onServiceTableCreated(serviceId)
+    createdFut.completeOnce()
+  createdFut
 
 suite "Service Discovery Component - Advertise Discover":
   teardown:
@@ -61,8 +77,8 @@ suite "Service Discovery Component - Advertise Discover":
 
     let serviceId = "service"
     let serviceHash = serviceId.hashServiceId()
-    let peerAKey = peerA.switch.peerInfo.peerId.toKey()
-    let peerBKey = peerB.switch.peerInfo.peerId.toKey()
+    let peerAKey = peerA.switch.peerId.toKey()
+    let peerBKey = peerB.switch.peerId.toKey()
 
     check:
       hasPeer(discovererNode.rtable, peerAKey)
@@ -83,10 +99,9 @@ suite "Service Discovery Component - Advertise Discover":
     check not discovererNode.rtManager.hasService(serviceHash)
 
   asyncTest "two advertisers register the same service - both discoverable":
-    # Zeroed safety/IP terms and a large cache cap keep the wait time under 0.5s,
-    # so both ads are admitted on the first REGISTER with no flaky retry window.
+    # A zero wait admits both ads on the first REGISTER, with no flaky retry window.
     let conf = ServiceDiscoveryConfig.new(
-      safetyParam = 0.0, ipSimCoefficient = 0.0, advertCacheCap = 1_000_000
+      safetyParam = 0.0, ipSimCoefficient = 0.0, advertCacheCap = ZeroWaitCacheCap
     )
     let registrarNode = setupServiceDiscoveryNode(discoConfig = conf)
     let advertiserA = setupServiceDiscoveryNode(discoConfig = conf)
@@ -105,8 +120,8 @@ suite "Service Discovery Component - Advertise Discover":
     checkUntilTimeout:
       block:
         let ads = registrarNode.getAdsInCache(serviceId)
-        ads.anyIt(it.data.peerId == advertiserA.switch.peerInfo.peerId) and
-          ads.anyIt(it.data.peerId == advertiserB.switch.peerInfo.peerId)
+        ads.anyIt(it.data.peerId == advertiserA.switch.peerId) and
+          ads.anyIt(it.data.peerId == advertiserB.switch.peerId)
 
     checkUntilTimeout:
       block:
@@ -142,11 +157,11 @@ suite "Service Discovery Component - Advertise Discover":
     checkUntilTimeout:
       block:
         let foundA = await discovererNode.lookup(svcAId)
-        foundA.get().anyIt(it.data.peerId == advertiserNode.switch.peerInfo.peerId) and
+        foundA.get().anyIt(it.data.peerId == advertiserNode.switch.peerId) and
           foundA.get().len == 1
       block:
         let foundB = await discovererNode.lookup(svcBId)
-        foundB.get().anyIt(it.data.peerId == advertiserNode.switch.peerInfo.peerId) and
+        foundB.get().anyIt(it.data.peerId == advertiserNode.switch.peerId) and
           foundB.get().len == 1
           # Regression for vacp2p/nim-libp2p#2431: this lookup previously returned a duplicate.
 
@@ -210,7 +225,7 @@ suite "Service Discovery Component - Advertise Discover":
 
     check advertiserNode.addProvidedService(service).isOk()
 
-    let otherKey = otherNode.switch.peerInfo.peerId.toKey()
+    let otherKey = otherNode.switch.peerId.toKey()
     checkUntilTimeout:
       advertiserNode.rtManager.getTable(serviceId).get().hasPeer(otherKey)
 
@@ -233,10 +248,39 @@ suite "Service Discovery Component - Advertise Discover":
       registrarNode.countAdsInCache(serviceId) == 1
 
     let ads = registrarNode.getAdsInCache(serviceId)
-    check ads[0].data.peerId == advertiserNode.switch.peerInfo.peerId
+    check ads[0].data.peerId == advertiserNode.switch.peerId
+
+  asyncTest "advertiser sends REGISTER to its kRegister registrars at once":
+    # A zero safetyParam gives a registrar with an empty cache a zero waiting time,
+    # so it confirms the first REGISTER.
+    let conf = ServiceDiscoveryConfig.new(safetyParam = 0.0)
+    # kRegister registrars share bucket 0 of the service table.
+    let (registrarNodes, serviceName) =
+      setupRegistrarsInSameBucket(conf, conf.kRegister)
+    let advertiserNode = setupServiceDiscoveryNode(discoConfig = conf)
+    startAndDeferStop(@[advertiserNode] & registrarNodes)
+    # The advertiser knows every registrar.
+    await connectHub(advertiserNode, registrarNodes)
+    # Each future completes when its registrar caches the advertiser's ad.
+    let tableCreatedFuts = registrarNodes.mapIt(it.nextServiceTableCreated())
+
+    let service = makeServiceInfo(serviceName)
+
+    # The advertiser starts one REGISTER task for each registrar.
+    check advertiserNode.addProvidedService(service).isOk()
+    # Waits for every registrar to confirm its REGISTER.
+    await allFutures(tableCreatedFuts)
+
+    check:
+      # The advertiser runs one task per registrar.
+      advertiserNode.advertiser.running.len == conf.kRegister
+      # After Confirmed each task sleeps for advertExpiry, 900 s by default,
+      # so no REGISTER waited for another task to end.
+      advertiserNode.advertiser.running.allIt(not it.fut.finished)
 
   asyncTest "remote registration task terminates after one Confirmed cycle and maintenance refills the slot":
-    let conf = ServiceDiscoveryConfig.new(advertExpiry = 300.millis, safetyParam = 0.0)
+    # TODO: iftech/nim-libp2p#3653
+    let conf = ServiceDiscoveryConfig.new(advertExpiry = 1.secs, safetyParam = 0.0)
     let registrarNode = setupServiceDiscoveryNode(discoConfig = conf)
     let advertiserNode = setupServiceDiscoveryNode(discoConfig = conf)
     startAndDeferStop(@[registrarNode, advertiserNode])
@@ -254,7 +298,7 @@ suite "Service Discovery Component - Advertise Discover":
     # Capture the remote tasks that were started for this service
     # (the local registration now lives in localRegistrationLoop, not in running).
     var remoteTasks = advertiserNode.advertiser.running.filterIt(
-      it.serviceId == serviceId and it.registrar != advertiserNode.switch.peerInfo.peerId
+      it.serviceId == serviceId and it.registrar != advertiserNode.switch.peerId
     )
 
     check remoteTasks.len > 0
@@ -264,6 +308,11 @@ suite "Service Discovery Component - Advertise Discover":
     checkUntilTimeout:
       remoteTasks.allIt(it.fut.finished)
 
+    # The slot stays empty while the registrar expires the ad.
+    checkUntilTimeout:
+      registrarNode.countAdsInCache(serviceId) == 0
+    check advertiserNode.advertiser.running.allIt(it.fut.finished)
+
     # Force a maintenance tick. This simulates the bucket refresh and
     # should detect the deficit (no active remote tasks for the bucket)
     # and start new registration task(s).
@@ -271,12 +320,81 @@ suite "Service Discovery Component - Advertise Discover":
 
     # There should now be new remote registration task(s) for the service.
     remoteTasks = advertiserNode.advertiser.running.filterIt(
-      it.serviceId == serviceId and it.registrar != advertiserNode.switch.peerInfo.peerId
+      it.serviceId == serviceId and it.registrar != advertiserNode.switch.peerId
     )
 
     check remoteTasks.len > 0
     # The newly created tasks should still be running (not yet finished).
     check remoteTasks.anyIt(not it.fut.finished)
+
+  asyncTest "kRegister + 1 registrars of a bucket hold the ad after rotation evicts one of them":
+    # TODO: iftech/nim-libp2p#3496
+    # A maintenance tick refills the slot of an evicted registrar that still holds the ad,
+    # so the bucket holds more than kRegister unexpired registrations.
+    let conf = ServiceDiscoveryConfig.new(
+      # The advertiser keeps one registration per bucket.
+      kRegister = 1,
+      # A zero safetyParam gives a registrar with an empty cache a zero waiting time,
+      # so it confirms the first REGISTER.
+      safetyParam = 0.0,
+    )
+    # One registrar more than kRegister shares bucket 0 of the service table.
+    let (registrarNodes, serviceName) =
+      setupRegistrarsInSameBucket(conf, conf.kRegister + 1)
+    let evictedRegistrar = registrarNodes[0]
+    let admittedRegistrar = registrarNodes[1]
+    let kadConfig = KadDHTConfig.new(
+      # Each bucket of the advertiser's service table holds one peer.
+      replication = 1,
+      # KadDHTConfig.new asserts that beta does not exceed replication.
+      beta = 1,
+      disableBootstrapping = true,
+    )
+    let advertiserNode =
+      setupServiceDiscoveryNode(discoConfig = conf, kadConfig = kadConfig)
+    startAndDeferStop(@[advertiserNode] & registrarNodes)
+    # evictedRegistrar is the only peer the service table starts from.
+    await connect(evictedRegistrar, advertiserNode)
+    # Completes when evictedRegistrar caches the advertiser's ad.
+    let evictedTableCreatedFut = evictedRegistrar.nextServiceTableCreated()
+
+    let service = makeServiceInfo(serviceName)
+    let serviceId = service.id.hashServiceId()
+
+    # The advertiser registers with evictedRegistrar.
+    check advertiserNode.addProvidedService(service).isOk()
+    await evictedTableCreatedFut
+
+    # The advertiser admits the closer peers of every REGISTER reply.
+    # The bucket holds only evictedRegistrar, so this admission rotates it out.
+    advertiserNode.rtManager.admitPeers(
+      advertiserNode,
+      serviceId,
+      @[
+        PeerInfo(
+          peerId: admittedRegistrar.switch.peerId,
+          addrs: admittedRegistrar.switch.peerAddrs,
+        )
+      ],
+    )
+    # The maintenance tick sees the rotation only after the admission probe.
+    await advertiserNode.admissionProbes[
+      (tableId: serviceId, peerId: admittedRegistrar.switch.peerId)
+    ]
+
+    # Completes when admittedRegistrar caches the advertiser's ad.
+    let admittedTableCreatedFut = admittedRegistrar.nextServiceTableCreated()
+    # The maintenance tick gives evictedRegistrar's slot to admittedRegistrar.
+    await advertiserNode.maintainRegistrations()
+    await admittedTableCreatedFut
+
+    check:
+      # Rotation left evictedRegistrar out of the service table.
+      not advertiserNode.hasPeerInServiceTable(
+        serviceId, evictedRegistrar.switch.peerId
+      )
+      # Every registrar in registrarNodes holds the ad, one more than kRegister.
+      registrarNodes.countIt(it.countAdsInCache(serviceId) == 1) == conf.kRegister + 1
 
   asyncTest "advertiser stops after the registrar replies Rejected":
     let registrarNode = setupServiceDiscoveryNode()
@@ -298,10 +416,44 @@ suite "Service Discovery Component - Advertise Discover":
 
     # The advertiser should hit Rejected, break its retry loop, and return.
     await advertiserNode.advertiseToRegistrar(
-      serviceId, registrarNode.switch.peerInfo.peerId, Opt.none(Ticket), badAdvert
+      serviceId, registrarNode.switch.peerId, Opt.none(Ticket), badAdvert
     )
 
     check registrarNode.countAdsInCache(serviceId) == 0
+
+  asyncTest "a registrar that replied Rejected gets another REGISTER on the next maintenance tick":
+    # TODO: iftech/nim-libp2p#3495
+    let rejectedLabel = $kad_protobuf.RegistrationStatus.Rejected
+    let registrarNode = setupServiceDiscoveryNode()
+    let advertiserNode = setupServiceDiscoveryNode()
+    startAndDeferStop(@[registrarNode, advertiserNode])
+    # The registrar is the advertiser's only peer.
+    await connect(registrarNode, advertiserNode)
+
+    let service = makeServiceInfo("rejected-service")
+    let serviceId = service.id.hashServiceId()
+    let newerAd = makeAdvertisement(
+      service.id, advertiserNode.switch.localPeerInfo.privateKey, seqNo = uint64.high
+    )
+    # The registrar holds a newer ad from the advertiser, so it rejects each REGISTER.
+    registrarNode.registrar.seedAd(serviceId, newerAd)
+    let rejectedCountBefore = metricValue(cd_register_responses, [rejectedLabel])
+
+    # The advertiser starts one REGISTER task, for its only registrar.
+    check advertiserNode.addProvidedService(service).isOk()
+    let rejectedTask = toSeq(advertiserNode.advertiser.running)[0]
+    # The task ends on the registrar's Rejected reply.
+    await rejectedTask.fut.join()
+
+    # The next maintenance tick refills the bucket's free registration slot.
+    await advertiserNode.maintainRegistrations()
+    let retryTask = advertiserNode.advertiser.running.toSeq()[0]
+    # The new task ends on the registrar's second Rejected reply.
+    await retryTask.fut.join()
+
+    check:
+      # The advertiser got a Rejected reply to both REGISTERs.
+      metricValue(cd_register_responses, [rejectedLabel]) == rejectedCountBefore + 2.0
 
   asyncTest "advertiser stops on send failure":
     let advertiserNode = setupServiceDiscoveryNode()
@@ -324,6 +476,37 @@ suite "Service Discovery Component - Advertise Discover":
 
     check advertiserNode.countAdsInCache(serviceId) == 0
 
+  asyncTest "an unanswered REGISTER outlasts a GET_ADS timeout to the same registrar":
+    # GET_ADS requests give up after 200 ms.
+    let kadConfig = KadDHTConfig.new(timeout = 200.millis, disableBootstrapping = true)
+    let registrarNode = setupServiceDiscoveryNode()
+    # The advertiser publishes no XPR, so only REGISTER and GET_ADS reach the registrar.
+    let advertiserNode =
+      setupServiceDiscoveryNode(xprPublishing = false, kadConfig = kadConfig)
+    # The registrar reads every request and answers none.
+    registrarNode.handler = readTillEof()
+    startAndDeferStop(@[registrarNode, advertiserNode])
+    # The registrar is the advertiser's only peer.
+    await connect(registrarNode, advertiserNode)
+
+    let service = makeServiceInfo("silent-service")
+    let serviceId = service.id.hashServiceId()
+
+    # The advertiser starts one REGISTER task, for its only registrar.
+    check advertiserNode.addProvidedService(service).isOk()
+    let registerTask = advertiserNode.advertiser.running.toSeq()[0]
+
+    # A GET_ADS to the same registrar times out after kadConfig.timeout.
+    discard await advertiserNode.lookup(serviceId)
+
+    check:
+      # The GET_ADS to the registrar timed out.
+      advertiserNode.dialBackedOff(
+        registrarNode.switch.peerId, registrarNode.switch.peerAddrs
+      )
+      # The REGISTER still waits for its reply.
+      not registerTask.fut.finished()
+
   asyncTest "auto-advertise on start":
     # Using ipSimCoefficient = 0.0 to not trigger sybil protection when advertising multiple services
     # TODO: vacp2p/nim-libp2p#2430 service-disco: missing API for multi-service registration
@@ -341,8 +524,7 @@ suite "Service Discovery Component - Advertise Discover":
 
     let advertiserNode = setupServiceDiscoveryNode(
       discoConfig = conf,
-      bootstrapNodes =
-        @[(registrarNode.switch.peerInfo.peerId, registrarNode.switch.peerInfo.addrs)],
+      bootstrapNodes = @[(registrarNode.switch.peerId, registrarNode.switch.peerAddrs)],
       services = @[serviceA, serviceB],
     )
 
@@ -382,8 +564,7 @@ suite "Service Discovery Component - Advertise Discover":
     check advertiserNode.insertPeer(
       serviceId,
       PeerInfo(
-        peerId: lateRegistrar.switch.peerInfo.peerId,
-        addrs: lateRegistrar.switch.peerInfo.addrs,
+        peerId: lateRegistrar.switch.peerId, addrs: lateRegistrar.switch.peerAddrs
       ),
     )
 
@@ -392,7 +573,9 @@ suite "Service Discovery Component - Advertise Discover":
       lateRegistrar.countAdsInCache(serviceId) == 1
 
   asyncTest "an IPv6-only node is subject to IP-similarity throttling like an IPv4 node":
-    let registrarNode = setupServiceDiscoveryNode()
+    let registrarNode = setupServiceDiscoveryNode(
+      discoConfig = ServiceDiscoveryConfig.new(safetyParam = 0.0)
+    )
     let advertiserNode = setupServiceDiscoveryNode(addresses = @[TcpAutoAddressIP6()])
     startAndDeferStop(@[registrarNode, advertiserNode])
     await connect(registrarNode, advertiserNode)
@@ -411,7 +594,9 @@ suite "Service Discovery Component - Advertise Discover":
     check registrarNode.countAdsInCache(secondServiceId) == 0
 
   asyncTest "a dual-stack node follows the normal path and is told to Wait":
-    let registrarNode = setupServiceDiscoveryNode()
+    let registrarNode = setupServiceDiscoveryNode(
+      discoConfig = ServiceDiscoveryConfig.new(safetyParam = 0.0)
+    )
     let advertiserNode =
       setupServiceDiscoveryNode(addresses = @[TcpAutoAddressIP4(), TcpAutoAddressIP6()])
     startAndDeferStop(@[registrarNode, advertiserNode])

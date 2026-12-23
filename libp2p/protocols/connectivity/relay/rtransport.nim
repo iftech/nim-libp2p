@@ -3,7 +3,7 @@
 
 {.push raises: [].}
 
-import std/[sequtils, strformat], chronos, chronicles
+import std/sequtils, chronos, chronicles
 
 import
   ./client,
@@ -65,18 +65,24 @@ const
   MissingCircuitCause* = "missing p2p-circuit"
   NoRelayCause* = "Relay doesn't exist"
   InvalidDialAddressCause* = "dial address not valid"
+  MissingPeerIdCause* = "relay dial needs a peer id"
+    ## The dial gives no destination peer id.
+  RelayTooFewPartsCause = "too few parts"
+  RelayNoDestinationCause = "Destination doesn't exist"
+  RelayUnexpectedRelayProtocolCause = "unexpected relay protocol"
+  RelayDialFailedCause = "dial relay failed"
 
 proc parseRelayAddr(ma: MultiAddress): LPResult[RelayAddr] =
   let parts = ?ma.len()
   if parts < 4:
-    return err($ma, "too few parts")
+    return err($ma, RelayTooFewPartsCause)
   if not CircuitRelay.match(?ma[parts - 2]):
     return err($ma, MissingCircuitCause)
 
   let relayPeerId = peerIdOf(?ma[parts - 3]).valueOr:
     return err(error, NoRelayCause)
   let dstPeerId = peerIdOf(?ma[parts - 1]).valueOr:
-    return err(error, "Destination doesn't exist")
+    return err(error, RelayNoDestinationCause)
 
   ok(
     RelayAddr(
@@ -98,30 +104,41 @@ proc tryDial*(
         address.relayPeerId, @[address.relay], @[RelayV2HopCodec, RelayV1Codec]
       )
     except DialFailedError as e:
-      return err(e, "dial relay peer failed")
+      return err(e, RelayDialPeerFailedCause)
   conn.dir = Direction.Out
 
   var dialedConn: Stream = conn
   let dialed =
     try:
-      case conn.protocol
-      of RelayV1Codec:
+      if conn.protocol == RelayV1Codec:
         await self.client.tryDialPeerV1(conn, address.dstPeerId, @[])
-      of RelayV2HopCodec:
+      elif conn.protocol == RelayV2HopCodec:
         let rc = RelayConnection.new(conn, 0, 0)
         dialedConn = rc
         await self.client.tryDialPeerV2(rc, address.dstPeerId, @[])
       else:
-        LPResult[RawConn].err("unexpected relay protocol")
+        LPResult[RawConn].err(RelayUnexpectedRelayProtocolCause)
     except CancelledError as e:
       safeClose(dialedConn)
       raise e
 
   if dialed.isErr():
     safeClose(dialedConn)
-    return err(dialed.error, fmt"dial relay {conn.protocol} failed")
+    return err(
+      dialed.error.wrapError(LPResultError.init(RelayDialFailedCause, $conn.protocol))
+    )
 
   dialed
+
+proc tryDial*(
+    self: RelayTransport, ma: MultiAddress, peerId: Opt[PeerId]
+): Future[LPResult[RawConn]] {.async: (raises: [CancelledError]).} =
+  ## Dials the destination `peerId` through the relay address `ma`.
+  let pid = peerId.valueOr:
+    return err($ma, MissingPeerIdCause)
+  let address = MultiAddress.init($ma & "/p2p/" & $pid).valueOr:
+    return err(error, InvalidDialAddressCause)
+  await self.tryDial(address)
 
 proc dial*(
     self: RelayTransport, ma: MultiAddress
@@ -135,12 +152,8 @@ method dial*(
     peerId: Opt[PeerId] = Opt.none(PeerId),
     dir: Direction = Direction.Out,
 ): Future[RawConn] {.async: (raises: [transport.TransportError, CancelledError]).} =
-  peerId.ifValue(pid):
-    let address = MultiAddress.init($ma & "/p2p/" & $pid).valueOr:
-      raise error.toException(transport.TransportDialError, "relay dial failed")
-    let conn = (await self.tryDial(address)).valueOr:
-      raise error.toException(transport.TransportDialError, "relay dial failed")
-    return conn
+  (await self.tryDial(ma, peerId)).valueOr:
+    raise error.toException(transport.TransportDialError, "relay dial failed")
 
 method handles*(self: RelayTransport, ma: MultiAddress): bool {.gcsafe.} =
   if ma.protocols.isErr() or ma.len().get(0) < 2:

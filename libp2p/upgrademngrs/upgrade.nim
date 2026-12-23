@@ -19,6 +19,10 @@ import
 
 export connmanager, connection, identify, secure, multistream
 
+const
+  UpgradeNoSecureManagerCause = "No secure managers registered"
+  UpgradeNegotiateSecureCause = "Unable to negotiate a secure channel"
+
 declarePublicCounter(
   libp2p_failed_upgrades_incoming, "incoming connections failed upgrades"
 )
@@ -45,7 +49,7 @@ proc trySecure*(
     self: Upgrade, conn: RawConn, peerId: Opt[PeerId]
 ): Future[LPResult[SecureConn]] {.async: (raises: [CancelledError, LPError]).} =
   if self.secureManagers.len <= 0:
-    return err("No secure managers registered")
+    return err(UpgradeNoSecureManagerCause)
 
   let negotiated =
     if conn.dir == Out:
@@ -54,8 +58,8 @@ proc trySecure*(
       await MultistreamSelect.tryHandle(conn, self.secureManagers.mapIt(it.codec))
   let codec = negotiated.valueOr:
     return err(error)
-  if codec.len == 0:
-    return err("Unable to negotiate a secure channel")
+  if not codec.isSet:
+    return err(UpgradeNegotiateSecureCause)
 
   trace "Secure upgrade started", conn, protocol = codec
   let secureProtocol = self.secureManagers.filterIt(it.codec == codec)

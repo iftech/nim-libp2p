@@ -26,13 +26,18 @@ proc createSwitch(r: Relay = nil, useYamux: bool = false): Switch =
 
   return builder.build()
 
+const
+  AbcTestCodec = ProtoCodec("/abctest")
+  BcaTestCodec = ProtoCodec("/bcatest")
+  CabTestCodec = ProtoCodec("/cabtest")
+
 proc createMockRelay(expire: uint64): Switch =
   let
     mockRelay = createSwitch()
     hop = new LPProtocol
   hop.codec = RelayV2HopCodec
   hop.handler = proc(
-      stream: Stream, proto: string
+      stream: Stream, proto: ProtoCodec
   ) {.async: (raises: [CancelledError]).} =
     defer:
       await stream.close()
@@ -58,7 +63,7 @@ proc tryReserveOnMockRelay(
     await mockRelay.stop()
 
   # Copy the value out before the deferred await frees the inner future.
-  let rsvp = await cl.tryReserve(mockRelay.peerInfo.peerId, mockRelay.peerInfo.addrs)
+  let rsvp = await cl.tryReserve(mockRelay.peerId, mockRelay.peerAddrs)
   rsvp
 
 suite "Circuit Relay V2":
@@ -80,18 +85,12 @@ suite "Circuit Relay V2":
     const limit = 10'u64
 
     proc recordingRelayConn(
-        sent: ref seq[seq[byte]], limitData: uint64 = limit
+        sent: RecordingStream, limitData: uint64 = limit
     ): RelayConnection =
-      let wrapped = TestBufferStream.new(
-        proc(
-            data: sink seq[byte]
-        ) {.async: (raises: [CancelledError, LPStreamError]).} =
-          sent[].add(data)
-      )
-      RelayConnection.new(wrapped, limitDuration = 0, limitData = limitData)
+      RelayConnection.new(sent, limitDuration = 0, limitData = limitData)
 
     asyncTest "writes up to the data limit reach the wrapped stream":
-      let sent = new seq[seq[byte]]
+      let sent = RecordingStream.new()
       let conn = recordingRelayConn(sent)
       let msgs = @[newSeq[byte](limit - 1), newSeq[byte](1)]
 
@@ -99,29 +98,29 @@ suite "Circuit Relay V2":
         await conn.write(msg)
 
       check:
-        sent[] == msgs
+        sent.writes == msgs
         not conn.closed()
       await conn.close()
       check not conn.stream.wasResetLocally()
 
     asyncTest "write past the data limit raises, resets and blocks later writes":
-      let sent = new seq[seq[byte]]
+      let sent = RecordingStream.new()
       let conn = recordingRelayConn(sent)
 
       expect LPStreamLimitError:
         await conn.write(newSeq[byte](limit + 1))
 
       check:
-        sent[].len == 0
+        len(sent.writes) == 0
         conn.closed()
         conn.stream.wasResetLocally()
 
       expect LPStreamClosedError:
         await conn.write(newSeq[byte](1))
-      check sent[].len == 0
+      check len(sent.writes) == 0
 
     asyncTest "writes that add up past the data limit raise":
-      let sent = new seq[seq[byte]]
+      let sent = RecordingStream.new()
       let conn = recordingRelayConn(sent)
       await conn.write(newSeq[byte](limit))
 
@@ -129,12 +128,12 @@ suite "Circuit Relay V2":
         await conn.write(newSeq[byte](1))
 
       check:
-        sent[].len == 1
+        len(sent.writes) == 1
         conn.closed()
         conn.stream.wasResetLocally()
 
     asyncTest "write after close raises LPStreamClosedError and sends nothing":
-      let sent = new seq[seq[byte]]
+      let sent = RecordingStream.new()
       let conn = recordingRelayConn(sent)
       await conn.close()
 
@@ -142,13 +141,13 @@ suite "Circuit Relay V2":
         await conn.write(newSeq[byte](1))
 
       check:
-        sent[].len == 0
+        len(sent.writes) == 0
         conn.dataSent == 0
 
     asyncTest "duration limit resets the wrapped stream":
       const limitDuration = 1'u32
       let conn = RelayConnection.new(
-        TestBufferStream.new(nil), limitDuration = limitDuration, limitData = 0
+        TestBufferStream.new(), limitDuration = limitDuration, limitData = 0
       )
 
       checkUntilTimeout:
@@ -156,13 +155,13 @@ suite "Circuit Relay V2":
       await conn.close()
 
     asyncTest "limitData 0 means no limit":
-      let sent = new seq[seq[byte]]
+      let sent = RecordingStream.new()
       let conn = recordingRelayConn(sent, limitData = 0)
 
       await conn.write(newSeq[byte](limit * 100))
 
       check:
-        sent[].len == 1
+        len(sent.writes) == 1
         not conn.closed()
       await conn.close()
 
@@ -255,12 +254,28 @@ suite "Circuit Relay V2":
       await rel.start()
       await src1.connect(rel)
       await src2.connect(rel)
-      rsvp = await cl1.reserve(rel.peerInfo.peerId, rel.peerInfo.addrs)
+      rsvp = await cl1.reserve(rel.peerId, rel.peerAddrs)
       range = now().utc + (ttl - 3).seconds .. now().utc + (ttl + 3).seconds
       check:
         rsvp.expire.int64.fromUnix.utc in range
         rsvp.limitDuration == ldur
         rsvp.limitData == ldata
+
+    asyncTest "stop drains reservation cleanup and restart creates one fresh loop":
+      privateAccess(Relay)
+      let previous = rv2.reservationLoop
+      check rv2.rsvp.len == 1
+      await rv2.stop()
+      check:
+        previous.finished()
+        rv2.rsvp.len == 0
+      await rv2.start()
+      let current = rv2.reservationLoop
+      await rv2.start()
+      check:
+        current != previous
+        not current.finished()
+        rv2.reservationLoop == current
 
     asyncTest "Too many reservations":
       let stream = await cl2.switch.dial(rel, RelayV2HopCodec)
@@ -274,24 +289,24 @@ suite "Circuit Relay V2":
     asyncTest "Holder refreshes its reservation on a full relay":
       privateAccess(Relay)
       let
-        holder = src1.peerInfo.peerId
+        holder = src1.peerId
         clockStep = 1.seconds
         before = rv2.rsvp[holder] - clockStep
         count = rv2.rsvp.len()
       # The Windows clock is coarse, so a fast refresh can store the same expiry.
       rv2.rsvp[holder] = before
 
-      let refreshed = await cl1.reserve(rel.peerInfo.peerId, rel.peerInfo.addrs)
+      let refreshed = await cl1.reserve(rel.peerId, rel.peerAddrs)
       check:
         refreshed.expire.int64.fromUnix.utc in range
         rv2.rsvp[holder] > before
         rv2.rsvp.len() == count
 
       expect ReservationError:
-        discard await cl2.reserve(rel.peerInfo.peerId, rel.peerInfo.addrs)
+        discard await cl2.reserve(rel.peerId, rel.peerAddrs)
 
     asyncTest "tryReserve returns a refused reservation as an error":
-      let res = await cl2.tryReserve(rel.peerInfo.peerId, rel.peerInfo.addrs)
+      let res = await cl2.tryReserve(rel.peerId, rel.peerAddrs)
       check:
         res.isOfError(ReservationFailedCause)
 
@@ -334,9 +349,9 @@ suite "Circuit Relay V2":
 
     asyncTest "Too many reservations + Reconnect":
       expect ReservationError:
-        discard await cl2.reserve(rel.peerInfo.peerId, rel.peerInfo.addrs)
+        discard await cl2.reserve(rel.peerId, rel.peerAddrs)
       await rel.disconnect(src1)
-      rsvp = await cl2.reserve(rel.peerInfo.peerId, rel.peerInfo.addrs)
+      rsvp = await cl2.reserve(rel.peerId, rel.peerAddrs)
       range = now().utc + (ttl - 3).seconds .. now().utc + (ttl + 3).seconds
       check:
         rsvp.expire.int64.fromUnix.utc in range
@@ -345,21 +360,27 @@ suite "Circuit Relay V2":
 
     asyncTest "Reservation ttl expires":
       await sleepAsync(chronos.timer.seconds(ttl + 1))
-      rsvp = await cl1.reserve(rel.peerInfo.peerId, rel.peerInfo.addrs)
+      rsvp = await cl1.reserve(rel.peerId, rel.peerAddrs)
       range = now().utc + (ttl - 3).seconds .. now().utc + (ttl + 3).seconds
       check:
         rsvp.expire.int64.fromUnix.utc in range
         rsvp.limitDuration == ldur
         rsvp.limitData == ldata
 
+    asyncTest "Connect to a circuit address without a destination peer id fails":
+      let circuit = MultiAddress
+        .init($rel.peerAddrs[0] & "/p2p/" & $rel.peerId & "/p2p-circuit")
+        .get()
+
+      expect DialFailedError:
+        discard await src1.connect(circuit, allowUnknownPeerId = true)
+
     asyncTest "Reservation over relay":
       let
         rv2add = Relay.new()
         addrs = @[
           MultiAddress
-            .init(
-              $rel.peerInfo.addrs[0] & "/p2p/" & $rel.peerInfo.peerId & "/p2p-circuit"
-            )
+            .init($rel.peerAddrs[0] & "/p2p/" & $rel.peerId & "/p2p-circuit")
             .get()
         ]
       rv2add.setup(src2)
@@ -367,14 +388,14 @@ suite "Circuit Relay V2":
       src2.mount(rv2add)
       rv2.maxCircuit.inc()
 
-      rsvp = await cl2.reserve(rel.peerInfo.peerId, rel.peerInfo.addrs)
+      rsvp = await cl2.reserve(rel.peerId, rel.peerAddrs)
       range = now().utc + (ttl - 3).seconds .. now().utc + (ttl + 3).seconds
       check:
         rsvp.expire.int64.fromUnix.utc in range
         rsvp.limitDuration == ldur
         rsvp.limitData == ldata
       expect ReservationError:
-        discard await cl1.reserve(src2.peerInfo.peerId, addrs)
+        discard await cl1.reserve(src2.peerId, addrs)
 
   for (useYamux, muxName) in [(false, "Mplex"), (true, "Yamux")]:
     let (useYamux, muxName) = (useYamux, muxName) # capture loop vars for the closures
@@ -382,7 +403,7 @@ suite "Circuit Relay V2":
       asyncTeardown:
         checkTrackers()
       var
-        customProtoCodec {.threadvar.}: string
+        customProtoCodec {.threadvar.}: ProtoCodec
         proto {.threadvar.}: LPProtocol
         ttl {.threadvar.}: int
         ldur {.threadvar.}: uint32
@@ -397,7 +418,7 @@ suite "Circuit Relay V2":
         stream {.threadvar.}: Stream
 
       asyncSetup:
-        customProtoCodec = "/test"
+        customProtoCodec = ProtoCodec("/test")
         proto = new LPProtocol
         proto.codec = customProtoCodec
         ttl = 60
@@ -411,7 +432,7 @@ suite "Circuit Relay V2":
 
       asyncTest "Connection succeed":
         proto.handler = proc(
-            stream: Stream, proto: string
+            stream: Stream, proto: ProtoCodec
         ) {.async: (raises: [CancelledError]).} =
           try:
             check:
@@ -438,17 +459,15 @@ suite "Circuit Relay V2":
         await dst.start()
 
         let addrs = MultiAddress
-          .init(
-            $rel.peerInfo.addrs[0] & "/p2p/" & $rel.peerInfo.peerId & "/p2p-circuit"
-          )
+          .init($rel.peerAddrs[0] & "/p2p/" & $rel.peerId & "/p2p-circuit")
           .get()
 
         await src.connect(rel)
         await dst.connect(rel)
 
-        rsvp = await dstCl.reserve(rel.peerInfo.peerId, rel.peerInfo.addrs)
+        rsvp = await dstCl.reserve(rel.peerId, rel.peerAddrs)
 
-        stream = await src.dial(dst.peerInfo.peerId, @[addrs], customProtoCodec)
+        stream = await src.dial(dst.peerId, @[addrs], customProtoCodec)
         await stream.writeLp("test1")
         check:
           "test2" == string.fromBytes(await stream.readLp(1024))
@@ -461,7 +480,7 @@ suite "Circuit Relay V2":
       asyncTest "Connection duration exceeded":
         ldur = 3
         proto.handler = proc(
-            stream: Stream, proto: string
+            stream: Stream, proto: ProtoCodec
         ) {.async: (raises: [CancelledError]).} =
           try:
             check "wanna sleep?" == string.fromBytes(await stream.readLp(1024))
@@ -489,16 +508,14 @@ suite "Circuit Relay V2":
         await dst.start()
 
         let addrs = MultiAddress
-          .init(
-            $rel.peerInfo.addrs[0] & "/p2p/" & $rel.peerInfo.peerId & "/p2p-circuit"
-          )
+          .init($rel.peerAddrs[0] & "/p2p/" & $rel.peerId & "/p2p-circuit")
           .get()
 
         await src.connect(rel)
         await dst.connect(rel)
 
-        rsvp = await dstCl.reserve(rel.peerInfo.peerId, rel.peerInfo.addrs)
-        stream = await src.dial(dst.peerInfo.peerId, @[addrs], customProtoCodec)
+        rsvp = await dstCl.reserve(rel.peerId, rel.peerAddrs)
+        stream = await src.dial(dst.peerId, @[addrs], customProtoCodec)
         await stream.writeLp("wanna sleep?")
         check:
           "yeah!" == string.fromBytes(await stream.readLp(1024))
@@ -511,7 +528,7 @@ suite "Circuit Relay V2":
       asyncTest "Connection data exceeded":
         ldata = 1000
         proto.handler = proc(
-            stream: Stream, proto: string
+            stream: Stream, proto: ProtoCodec
         ) {.async: (raises: [CancelledError]).} =
           try:
             check "count me the better story you know" ==
@@ -553,16 +570,14 @@ suite "Circuit Relay V2":
         await dst.start()
 
         let addrs = MultiAddress
-          .init(
-            $rel.peerInfo.addrs[0] & "/p2p/" & $rel.peerInfo.peerId & "/p2p-circuit"
-          )
+          .init($rel.peerAddrs[0] & "/p2p/" & $rel.peerId & "/p2p-circuit")
           .get()
 
         await src.connect(rel)
         await dst.connect(rel)
 
-        rsvp = await dstCl.reserve(rel.peerInfo.peerId, rel.peerInfo.addrs)
-        stream = await src.dial(dst.peerInfo.peerId, @[addrs], customProtoCodec)
+        rsvp = await dstCl.reserve(rel.peerId, rel.peerAddrs)
+        stream = await src.dial(dst.peerId, @[addrs], customProtoCodec)
         await stream.writeLp("count me the better story you know")
         check:
           "do you expect a lorem ipsum or...?" ==
@@ -576,7 +591,7 @@ suite "Circuit Relay V2":
       asyncTest "Reservation ttl expire during connection":
         ttl = 3
         proto.handler = proc(
-            stream: Stream, proto: string
+            stream: Stream, proto: ProtoCodec
         ) {.async: (raises: [CancelledError]).} =
           try:
             check:
@@ -603,16 +618,14 @@ suite "Circuit Relay V2":
         await dst.start()
 
         let addrs = MultiAddress
-          .init(
-            $rel.peerInfo.addrs[0] & "/p2p/" & $rel.peerInfo.peerId & "/p2p-circuit"
-          )
+          .init($rel.peerAddrs[0] & "/p2p/" & $rel.peerId & "/p2p-circuit")
           .get()
 
         await src.connect(rel)
         await dst.connect(rel)
 
-        rsvp = await dstCl.reserve(rel.peerInfo.peerId, rel.peerInfo.addrs)
-        stream = await src.dial(dst.peerInfo.peerId, @[addrs], customProtoCodec)
+        rsvp = await dstCl.reserve(rel.peerId, rel.peerAddrs)
+        stream = await src.dial(dst.peerId, @[addrs], customProtoCodec)
         await stream.writeLp("test1")
         check:
           "test2" == string.fromBytes(await stream.readLp(1024))
@@ -625,7 +638,7 @@ suite "Circuit Relay V2":
         expect DialFailedError:
           await stream.close()
           await src.connect(rel)
-          stream = await src.dial(dst.peerInfo.peerId, @[addrs], customProtoCodec)
+          stream = await src.dial(dst.peerId, @[addrs], customProtoCodec)
         await allFutures(stream.close())
         await allFutures(src.stop(), dst.stop(), rel.stop())
 
@@ -635,7 +648,7 @@ suite "Circuit Relay V2":
         # dst reserve rel2
         # src try to connect with dst
         proto.handler = proc(
-            stream: Stream, proto: string
+            stream: Stream, proto: ProtoCodec
         ) {.async: (raises: [CancelledError]).} =
           await stream.reset()
 
@@ -654,9 +667,8 @@ suite "Circuit Relay V2":
         let addrs = @[
           MultiAddress
             .init(
-              $rel.peerInfo.addrs[0] & "/p2p/" & $rel.peerInfo.peerId &
-                "/p2p-circuit/p2p/" & $rel2.peerInfo.peerId & "/p2p/" &
-                $rel2.peerInfo.peerId & "/p2p-circuit"
+              $rel.peerAddrs[0] & "/p2p/" & $rel.peerId & "/p2p-circuit/p2p/" &
+                $rel2.peerId & "/p2p/" & $rel2.peerId & "/p2p-circuit"
             )
             .get()
         ]
@@ -665,10 +677,10 @@ suite "Circuit Relay V2":
         await rel2.connect(rel)
         await dst.connect(rel2)
 
-        rsvp = await rel2Cl.reserve(rel.peerInfo.peerId, rel.peerInfo.addrs)
-        discard await dstCl.reserve(rel2.peerInfo.peerId, rel2.peerInfo.addrs)
+        rsvp = await rel2Cl.reserve(rel.peerId, rel.peerAddrs)
+        discard await dstCl.reserve(rel2.peerId, rel2.peerAddrs)
 
-        stream = await src.dial(dst.peerInfo.peerId, addrs, customProtoCodec)
+        stream = await src.dial(dst.peerId, addrs, customProtoCodec)
         expect LPStreamError:
           discard await stream.readLp(1024)
         if not stream.isNil():
@@ -680,9 +692,9 @@ suite "Circuit Relay V2":
           protoABC = new LPProtocol
           protoBCA = new LPProtocol
           protoCAB = new LPProtocol
-        protoABC.codec = "/abctest"
+        protoABC.codec = AbcTestCodec
         protoABC.handler = proc(
-            stream: Stream, proto: string
+            stream: Stream, proto: ProtoCodec
         ) {.async: (raises: [CancelledError]).} =
           try:
             check:
@@ -695,9 +707,9 @@ suite "Circuit Relay V2":
             raiseAssert "LPStreamError while handling connection"
           finally:
             await stream.close()
-        protoBCA.codec = "/bcatest"
+        protoBCA.codec = BcaTestCodec
         protoBCA.handler = proc(
-            stream: Stream, proto: string
+            stream: Stream, proto: ProtoCodec
         ) {.async: (raises: [CancelledError]).} =
           try:
             check:
@@ -710,9 +722,9 @@ suite "Circuit Relay V2":
             raiseAssert "LPStreamError while handling connection"
           finally:
             await stream.close()
-        protoCAB.codec = "/cabtest"
+        protoCAB.codec = CabTestCodec
         protoCAB.handler = proc(
-            stream: Stream, proto: string
+            stream: Stream, proto: ProtoCodec
         ) {.async: (raises: [CancelledError]).} =
           try:
             check:
@@ -744,36 +756,24 @@ suite "Circuit Relay V2":
 
         let
           addrsABC = MultiAddress
-            .init(
-              $switchB.peerInfo.addrs[0] & "/p2p/" & $switchB.peerInfo.peerId &
-                "/p2p-circuit"
-            )
+            .init($switchB.peerAddrs[0] & "/p2p/" & $switchB.peerId & "/p2p-circuit")
             .get()
           addrsBCA = MultiAddress
-            .init(
-              $switchC.peerInfo.addrs[0] & "/p2p/" & $switchC.peerInfo.peerId &
-                "/p2p-circuit"
-            )
+            .init($switchC.peerAddrs[0] & "/p2p/" & $switchC.peerId & "/p2p-circuit")
             .get()
           addrsCAB = MultiAddress
-            .init(
-              $switchA.peerInfo.addrs[0] & "/p2p/" & $switchA.peerInfo.peerId &
-                "/p2p-circuit"
-            )
+            .init($switchA.peerAddrs[0] & "/p2p/" & $switchA.peerId & "/p2p-circuit")
             .get()
 
         await switchA.connect(switchB)
         await switchB.connect(switchC)
         await switchC.connect(switchA)
-        discard await clientA.reserve(switchC.peerInfo.peerId, switchC.peerInfo.addrs)
-        discard await clientB.reserve(switchA.peerInfo.peerId, switchA.peerInfo.addrs)
-        discard await clientC.reserve(switchB.peerInfo.peerId, switchB.peerInfo.addrs)
-        let connABC =
-          await switchA.dial(switchC.peerInfo.peerId, @[addrsABC], "/abctest")
-        let connBCA =
-          await switchB.dial(switchA.peerInfo.peerId, @[addrsBCA], "/bcatest")
-        let connCAB =
-          await switchC.dial(switchB.peerInfo.peerId, @[addrsCAB], "/cabtest")
+        discard await clientA.reserve(switchC.peerId, switchC.peerAddrs)
+        discard await clientB.reserve(switchA.peerId, switchA.peerAddrs)
+        discard await clientC.reserve(switchB.peerId, switchB.peerAddrs)
+        let connABC = await switchA.dial(switchC.peerId, @[addrsABC], AbcTestCodec)
+        let connBCA = await switchB.dial(switchA.peerId, @[addrsBCA], BcaTestCodec)
+        let connCAB = await switchC.dial(switchB.peerId, @[addrsCAB], CabTestCodec)
 
         await connABC.writeLp("testABC1")
         await connBCA.writeLp("testBCA1")

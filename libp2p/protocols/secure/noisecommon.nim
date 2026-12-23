@@ -15,6 +15,7 @@
 
 import std/strformat
 import chronos, results, chronicles
+import ../../protocodec
 import protobuf_serialization, protobuf_serialization/pkg/results
 import stew/[endians2, byteutils]
 import nimcrypto/[utils, sha2, hmac]
@@ -69,7 +70,7 @@ type
     extensions: Opt[NoiseExtensionsMsg]
 
   NoiseExtensionsMsg* {.proto2.} = object
-    streamMuxers* {.fieldNumber: 2.}: seq[string]
+    streamMuxers* {.fieldNumber: 2, ext.}: seq[ProtoCodec]
 
   NoiseConnection* = ref object of SecureConn
     readCs: CipherState
@@ -97,7 +98,7 @@ Protobuf.serializerFor(
   [NoiseExtensionsMsg, NoiseHandshakePayloadMsg], withMetrics = true, domain = "noise"
 )
 
-func matchMuxers(local, remote: seq[string], initiator: bool): string =
+func matchMuxers(local, remote: seq[ProtoCodec], initiator: bool): ProtoCodec =
   let
     preferred = if initiator: local else: remote
     supported = if initiator: remote else: local
@@ -133,11 +134,6 @@ proc hashProtocol(name: string): MDigest[256] =
   else:
     h = sha256.digest(name)
   h
-
-proc dh*(priv: Curve25519Key, pub: Curve25519Key): Curve25519Key =
-  var key = pub
-  Curve25519.mul(key, priv)
-  key
 
 # Cipherstate
 
@@ -201,7 +197,17 @@ proc mixKey*(ss: var SymmetricState, ikm: ChaChaPolyKey) =
   sha256.hkdf(ss.ck, ikm, [], temp_keys)
   ss.ck = temp_keys[0]
   ss.cs = CipherState(k: temp_keys[1])
+  burnMem(temp_keys)
   trace "Noise handshake key mixed"
+
+proc mixKeyDh*(ss: var SymmetricState, priv: Curve25519Key, pub: Curve25519Key) =
+  ## `MixKey(DH(priv, pub))`. The X25519 output is computed in a local that
+  ## is wiped before returning. Returning it by value and passing it on
+  ## (`mixKey(dh(...))`) left it in a compiler temporary that nothing wiped.
+  var shared = pub
+  Curve25519.mul(shared, priv)
+  ss.mixKey(shared)
+  burnMem(shared)
 
 proc mixHash*(ss: var SymmetricState, data: openArray[byte]) =
   var ctx: sha256
@@ -383,7 +389,7 @@ proc encodeHandshakePayload*(
     localPrivateKey: PrivateKey,
     localPublicKey: seq[byte],
     staticKey: Curve25519Key,
-    muxers: seq[string],
+    muxers: seq[ProtoCodec],
 ): seq[byte] {.raises: [NoiseHandshakeError].} =
   ## Builds the libp2p handshake payload: the identity key, its signature
   ## over the Noise static key, and the early muxer list.
@@ -452,7 +458,7 @@ proc newNoiseConnection*(
     handshakeRes: var HandshakeResult,
     initiator: bool,
     peerId: Opt[PeerId],
-    muxers: seq[string],
+    muxers: seq[ProtoCodec],
     authenticatedRemote: Opt[RemoteIdentity] = Opt.none(RemoteIdentity),
 ): NoiseConnection {.raises: [NoiseHandshakeError].} =
   ## Authenticates the payload unless an earlier handshake step already did so,

@@ -8,18 +8,10 @@ import chronos, stew/byteutils
 import ../../../../libp2p/stream/connection
 import
   ../../../../libp2p/protocols/pubsub/[gossipsub, peertable, pubsubpeer, rpc/messages]
-import ../../../tools/[lifecycle, topology, unittest]
+import ../../../tools/[bufferstream, lifecycle, topology, unittest]
 import ../../../../libp2p/protocols/pubsub/gossipsub/extensions
 import ../../../../libp2p/protocols/pubsub/rpc/message
 import ../utils
-
-type DummyStream* = ref object of Connection
-  data: seq[byte]
-
-method write*(
-    self: DummyStream, msg: sink seq[byte]
-): Future[void] {.async: (raises: [CancelledError, LPStreamError]).} =
-  self.data.add(msg)
 
 suite "GossipSub Component - Custom Stream Support":
   const topic = "foobar"
@@ -30,14 +22,15 @@ suite "GossipSub Component - Custom Stream Support":
   asyncTest "publish with useCustomStream triggers custom stream and peer selection":
     let nodes = generateNodes(2, gossip = true).toGossipSub()
 
-    var
-      dummyStream = DummyStream()
-      peerSelectionCalled = false
+    let dummyStream = RecordingStream.new()
+    defer:
+      await dummyStream.close()
+    var peerSelectionCalled = false
 
     nodes[0].customStreamCallbacks = Opt.some(
       CustomStreamCallbacks(
         customStreamCreationCB: proc(
-            destAddr: Opt[MultiAddress], destPeerId: PeerId, codec: string
+            destAddr: Opt[MultiAddress], destPeerId: PeerId, codec: ProtoCodec
         ): Stream =
           return dummyStream,
         customPeerSelectionCB: proc(
@@ -65,7 +58,7 @@ suite "GossipSub Component - Custom Stream Support":
 
     check:
       peerSelectionCalled
-      dummyStream.data.len > 0
+      len(dummyStream.writes) > 0
 
   asyncTest "custom topic streams preserve routing and framing":
     for withObserver in [false, true]:
@@ -78,12 +71,12 @@ suite "GossipSub Component - Custom Stream Support":
       var
         customStream: Stream
         opened = 0
-        requestedCodec: string
+        requestedCodec: ProtoCodec
 
       nodes[0].customStreamCallbacks = Opt.some(
         CustomStreamCallbacks(
           customStreamCreationCB: proc(
-              destAddr: Opt[MultiAddress], destPeerId: PeerId, codec: string
+              destAddr: Opt[MultiAddress], destPeerId: PeerId, codec: ProtoCodec
           ): Stream =
             inc opened
             requestedCodec = codec
@@ -109,7 +102,7 @@ suite "GossipSub Component - Custom Stream Support":
       await connectStar(nodes)
       waitSubscribe(nodes[0], nodes[1], topic)
       checkUntilTimeout:
-        nodes[0].extensionsState.peerHasTopicStreams(nodes[1].peerInfo.peerId)
+        nodes[0].extensionsState.peerHasTopicStreams(nodes[1].switch.peerId)
 
       check (await nodes[0].publish(topic, "direct")) == 1
       check (await received.popFirst()) == "direct"
@@ -128,7 +121,7 @@ suite "GossipSub Component - Custom Stream Support":
       check:
         opened == 1
         requestedCodec == TopicStreamsCodec
-        nodes[0].extensionsState.peerHasTopicStreams(nodes[1].peerInfo.peerId)
+        nodes[0].extensionsState.peerHasTopicStreams(nodes[1].switch.peerId)
 
   asyncTest "custom broadcast response recovers after nil stream creation":
     let nodes = generateNodes(
@@ -142,7 +135,7 @@ suite "GossipSub Component - Custom Stream Support":
     nodes[0].customStreamCallbacks = Opt.some(
       CustomStreamCallbacks(
         customStreamCreationCB: proc(
-            destAddr: Opt[MultiAddress], destPeerId: PeerId, codec: string
+            destAddr: Opt[MultiAddress], destPeerId: PeerId, codec: ProtoCodec
         ): Stream =
           inc opened
           return customStream
@@ -157,10 +150,11 @@ suite "GossipSub Component - Custom Stream Support":
     await connectStar(nodes)
     waitSubscribe(nodes[0], nodes[1], topic)
     checkUntilTimeout:
-      nodes[0].extensionsState.peerHasTopicStreams(nodes[1].peerInfo.peerId)
-    let peer = nodes[0].peers.getOrDefault(nodes[1].peerInfo.peerId)
-    let rpc =
-      RPCMsg(messages: @[Message.init(nodes[0].peerInfo, "reply", topic, 10'u64)])
+      nodes[0].extensionsState.peerHasTopicStreams(nodes[1].switch.peerId)
+    let peer = nodes[0].peers.getOrDefault(nodes[1].switch.peerId)
+    var message = Message.init(nodes[0].switch.peerId, "reply", topic, 10'u64)
+    check message.signMessage(nodes[0].localPeerInfo.privateKey).isOk
+    let rpc = RPCMsg(messages: @[message])
     nodes[0].broadcastResponse(
       @[peer], rpc, MessagePriority.Low, useCustomStream = true
     )

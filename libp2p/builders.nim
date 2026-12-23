@@ -9,6 +9,7 @@ import
   switch,
   peerid,
   peerinfo,
+  local_peer_info,
   peeraddrpolicy,
   stream/connection,
   multiaddress,
@@ -46,6 +47,10 @@ export
   mdns.MdnsPeer, mdns.MdnsPeerFound, mdns.MdnsService, mdns.MdnsMinQueryInterval,
   mdns.MdnsMaxQueryInterval, mdns.MdnsDefaultQueryInterval,
   mdns.MdnsDefaultMaxPendingCallbacks
+
+const
+  BuilderRngInitCause = "Could not initialize RNG"
+  BuilderPrivateKeyCause = "Could not create new private key"
 
 logScope:
   topics = "libp2p builders"
@@ -584,11 +589,11 @@ proc buildSwitch(b: SwitchBuilder): LPResult[Switch] =
   if b.rng.isNil:
     b.rng = newRng()
     if b.rng.isNil: # newRng could fail
-      return err("Could not initialize RNG")
+      return err(BuilderRngInitCause)
 
   let seckey = b.privKey.valueOr:
     PrivateKey.random(b.rng).valueOr:
-      return err(error, "Could not create new private key")
+      return err(error, BuilderPrivateKeyCause)
 
   if b.secureManagers.len == 0:
     debug "No secure managers configured; using Noise by default"
@@ -629,7 +634,7 @@ proc buildSwitch(b: SwitchBuilder): LPResult[Switch] =
       Noise.new(b.rng, seckey, muxers = muxers.mapIt(it.codec)).Secure
     )
 
-  let peerInfo = ?PeerInfo.tryNew(
+  let peerInfo = ?PeerInfo.newSignedPeerInfo(
     seckey, protoVersion = b.protoVersion, agentVersion = b.agentVersion
   )
 
@@ -638,7 +643,8 @@ proc buildSwitch(b: SwitchBuilder): LPResult[Switch] =
   addressManager.setListenAddrs(b.addresses)
   addressManager.setAnnouncedAddrs(b.announcedAddrs)
   addressManager.setAddressPolicy(b.addressPolicy)
-  let identify = Identify.new(peerInfo, b.sendSignedPeerRecord, addressManager)
+  let localPeerInfo = ?LocalPeerInfo.new(seckey, peerInfo)
+  let identify = Identify.new(localPeerInfo, b.sendSignedPeerRecord, addressManager)
 
   var peerStore = block:
     b.peerStoreCapacity.ifValue(capacity):
@@ -703,7 +709,7 @@ proc buildSwitch(b: SwitchBuilder): LPResult[Switch] =
   )
 
   let switch = Switch(
-    peerInfo: peerInfo,
+    localPeerInfo: localPeerInfo,
     ms: ms,
     transports: transports,
     connManager: connManager,

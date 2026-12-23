@@ -49,6 +49,13 @@ suite "Service Discovery Component - Error Handling":
   teardown:
     checkTrackers()
 
+  asyncTest "send without a message type fails before dialing":
+    let clientNode = setupServiceDiscoveryNode()
+    let res = await clientNode.send(PeerId.random(), kad_protobuf.Message())
+    check:
+      res.isErr()
+      res.error() == "outbound RPC without a message type"
+
   asyncTest "cancelling an RPC interrupts dialing":
     let stall = startStallServer()
     let clientNode = setupServiceDiscoveryNode()
@@ -75,7 +82,7 @@ suite "Service Discovery Component - Error Handling":
     let received =
       Future[void].Raising([CancelledError]).init("service discovery request received")
     registrarNode.handler = proc(
-        stream: Stream, proto: string
+        stream: Stream, proto: ProtoCodec
     ) {.async: (raises: [CancelledError]).} =
       try:
         discard await stream.readLp(ServiceDiscoveryMaxMsgSize)
@@ -89,7 +96,7 @@ suite "Service Discovery Component - Error Handling":
     startAndDeferStop(@[registrarNode, clientNode])
     await connect(registrarNode, clientNode)
     let pending = clientNode.send(
-      registrarNode.switch.peerInfo.peerId,
+      registrarNode.switch.peerId,
       kad_protobuf.Message(
         msgType: kad_protobuf.MessageType.getAds, key: makeServiceId()
       ),
@@ -110,9 +117,8 @@ suite "Service Discovery Component - Error Handling":
     # msgType = 99 is outside the MessageType enum, so decodeEnum will reject it.
     let invalidMsg = @[8'u8, 99]
 
-    expect AsyncTimeoutError:
-      discard
-        await clientSwitch.sendRawMessage(registrarNode, invalidMsg).wait(2.seconds)
+    let reply = clientSwitch.sendRawMessage(registrarNode, invalidMsg)
+    check await reply.isBlockedAfter(2.seconds, cancel = true)
 
   asyncTest "REGISTER without register body returns Rejected":
     let registrarNode = setupServiceDiscoveryNode()
@@ -165,9 +171,8 @@ suite "Service Discovery Component - Error Handling":
     let serviceId = makeServiceId()
     let adBytes = @[1'u8, 2, 3, 4]
 
-    let regResp = await advertiserNode.sendRegister(
-      registrarNode.switch.peerInfo.peerId, serviceId, adBytes
-    )
+    let regResp =
+      await advertiserNode.sendRegister(registrarNode.switch.peerId, serviceId, adBytes)
     require regResp.isOk()
     check:
       regResp.get().status == kad_protobuf.RegistrationStatus.Rejected
@@ -181,7 +186,7 @@ suite "Service Discovery Component - Error Handling":
 
     let serviceId = "service".hashServiceId()
     let adBytes = makeAdvertisement(
-        "other-service", clientNode.switch.peerInfo.privateKey
+        "other-service", clientNode.switch.localPeerInfo.privateKey
       )
       .encode()
       .get()
@@ -221,7 +226,9 @@ suite "Service Discovery Component - Error Handling":
     let registrar = createSwitch()
     let oversizedReply = newSeq[byte](ServiceDiscoveryMaxMsgSize + 1)
 
-    proc handle(stream: Stream, proto: string) {.async: (raises: [CancelledError]).} =
+    proc handle(
+        stream: Stream, proto: ProtoCodec
+    ) {.async: (raises: [CancelledError]).} =
       defer:
         await stream.close()
       try:
@@ -237,9 +244,9 @@ suite "Service Discovery Component - Error Handling":
     defer:
       await registrar.stop()
 
-    let registrarId = registrar.peerInfo.peerId
+    let registrarId = registrar.peerId
     disco.switch.peerStore[AddressBook].set(
-      registrarId, registrar.peerInfo.addrs, AddressConfidence.Low
+      registrarId, registrar.peerAddrs, AddressConfidence.Low
     )
 
     let reply = await disco.send(
@@ -249,7 +256,7 @@ suite "Service Discovery Component - Error Handling":
     check:
       reply.isErr()
       disco.dialFailures.len == 0
-      not disco.dialBackedOff(registrarId, registrar.peerInfo.addrs)
+      not disco.dialBackedOff(registrarId, registrar.peerAddrs)
 
   asyncTest "successful send frees the mplex client channel before the retire timeout":
     const
@@ -260,7 +267,9 @@ suite "Service Discovery Component - Error Handling":
     let registrar = createSwitch()
     let reply = kad_protobuf.Message(msgType: kad_protobuf.MessageType.getAds)
 
-    proc handle(stream: Stream, proto: string) {.async: (raises: [CancelledError]).} =
+    proc handle(
+        stream: Stream, proto: ProtoCodec
+    ) {.async: (raises: [CancelledError]).} =
       defer:
         await stream.closeWithEOF()
       try:
@@ -275,9 +284,9 @@ suite "Service Discovery Component - Error Handling":
     defer:
       await registrar.stop()
 
-    let registrarId = registrar.peerInfo.peerId
+    let registrarId = registrar.peerId
     disco.switch.peerStore[AddressBook].set(
-      registrarId, registrar.peerInfo.addrs, AddressConfidence.Low
+      registrarId, registrar.peerAddrs, AddressConfidence.Low
     )
 
     let response = await disco.send(
@@ -296,7 +305,9 @@ suite "Service Discovery Component - Error Handling":
     let registrar = createSwitch()
     let reply = kad_protobuf.Message(msgType: kad_protobuf.MessageType.getAds)
 
-    proc handle(stream: Stream, proto: string) {.async: (raises: [CancelledError]).} =
+    proc handle(
+        stream: Stream, proto: ProtoCodec
+    ) {.async: (raises: [CancelledError]).} =
       defer:
         await stream.reset()
       try:
@@ -312,9 +323,9 @@ suite "Service Discovery Component - Error Handling":
     defer:
       await registrar.stop()
 
-    let registrarId = registrar.peerInfo.peerId
+    let registrarId = registrar.peerId
     disco.switch.peerStore[AddressBook].set(
-      registrarId, registrar.peerInfo.addrs, AddressConfidence.Low
+      registrarId, registrar.peerAddrs, AddressConfidence.Low
     )
 
     let started = Moment.now()
@@ -338,8 +349,11 @@ suite "Service Discovery Component - Error Handling":
     startAndDeferStop(@[registrarNode, clientNode])
     await connect(registrarNode, clientNode)
 
-    let adBytes =
-      makeAdvertisement("service", clientNode.switch.peerInfo.privateKey).encode().get()
+    let adBytes = makeAdvertisement(
+        "service", clientNode.switch.localPeerInfo.privateKey
+      )
+      .encode()
+      .get()
 
     for keyLen in [0, 31, 33, 64]:
       let key = newSeq[byte](keyLen)
@@ -370,10 +384,16 @@ suite "Service Discovery Component - Error Handling":
     await connect(registrarNode, clientNode)
 
     let serviceId = "service".hashServiceId()
-    let adBytes =
-      makeAdvertisement("service", clientNode.switch.peerInfo.privateKey).encode().get()
-    let otherAdBytes =
-      makeAdvertisement("other", clientNode.switch.peerInfo.privateKey).encode().get()
+    let adBytes = makeAdvertisement(
+        "service", clientNode.switch.localPeerInfo.privateKey
+      )
+      .encode()
+      .get()
+    let otherAdBytes = makeAdvertisement(
+        "other", clientNode.switch.localPeerInfo.privateKey
+      )
+      .encode()
+      .get()
 
     var badTicket = kad_protobuf.Ticket(
       advertisement: otherAdBytes,
@@ -382,7 +402,7 @@ suite "Service Discovery Component - Error Handling":
       tWaitFor: 1.secs,
       signature: Opt.none(seq[byte]),
     )
-    check badTicket.sign(registrarNode.switch.peerInfo.privateKey).isOk()
+    check badTicket.sign(registrarNode.switch.localPeerInfo.privateKey).isOk()
 
     let msg = kad_protobuf.Message(
       msgType: kad_protobuf.MessageType.register,
@@ -410,8 +430,11 @@ suite "Service Discovery Component - Error Handling":
     await connect(registrarNode, clientNode)
 
     let serviceId = "service".hashServiceId()
-    let adBytes =
-      makeAdvertisement("service", clientNode.switch.peerInfo.privateKey).encode().get()
+    let adBytes = makeAdvertisement(
+        "service", clientNode.switch.localPeerInfo.privateKey
+      )
+      .encode()
+      .get()
 
     # Sign with a different node's key
     let otherNode = setupServiceDiscoveryNode()
@@ -422,7 +445,7 @@ suite "Service Discovery Component - Error Handling":
       tWaitFor: 10.secs,
       signature: Opt.none(seq[byte]),
     )
-    check badTicket.sign(otherNode.switch.peerInfo.privateKey).isOk()
+    check badTicket.sign(otherNode.switch.localPeerInfo.privateKey).isOk()
 
     let msg = kad_protobuf.Message(
       msgType: kad_protobuf.MessageType.register,
@@ -471,7 +494,7 @@ suite "Service Discovery Component - Error Handling":
     startAndDeferStop(@[storeNode, clientNode])
     await connect(storeNode, clientNode)
 
-    let storePeerId = storeNode.switch.peerInfo.peerId
+    let storePeerId = storeNode.switch.peerId
     let value = Value.fromBytes(makeAdvertisement().encode())
     discard await clientNode.dispatchPutVal(storePeerId, storePeerId, value)
 

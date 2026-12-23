@@ -57,16 +57,12 @@ typedef struct {
 
 static MetricsWaiter g_metrics;
 
-static void on_metrics(int ec, const NimFfiStr *reply, const char *em,
+static void on_metrics(int ec, const char *const *reply, const char *em,
                        void *ud) {
   MetricsWaiter *w = (MetricsWaiter *)ud;
   w->err_code = ec;
-  if (reply && reply->data) {
-    size_t n =
-        reply->len < sizeof(w->json) - 1 ? reply->len : sizeof(w->json) - 1;
-    memcpy(w->json, reply->data, n);
-    w->json[n] = '\0';
-  }
+  if (reply && *reply)
+    snprintf(w->json, sizeof(w->json), "%s", *reply);
   if (em)
     snprintf(w->err, sizeof(w->err), "%s", em);
   atomic_store(&w->done, 1);
@@ -107,7 +103,7 @@ static bool expectDropped(const char *label, long want) {
 }
 
 static LibP2PCtx *createNode(const char *label, bool gossipsub) {
-  NimFfiStr addrSlot = nimffi_str("/ip4/127.0.0.1/tcp/0");
+  const char *addrSlot = "/ip4/127.0.0.1/tcp/0";
   Libp2pConfig cfg;
   memset(&cfg, 0, sizeof(cfg));
   cfg.gossipsub.mount = gossipsub;
@@ -123,7 +119,7 @@ static bool publishPastCapacity(LibP2PCtx *node) {
   for (int i = 0; i < EVENT_QUEUE_CAPACITY + Overflow; i++) {
     char msg[32];
     snprintf(msg, sizeof(msg), "message-%d", i);
-    PublishRequest req = {nimffi_str(Topic), {(uint8_t *)msg, strlen(msg)}};
+    PublishRequest req = {Topic, {(uint8_t *)msg, strlen(msg)}};
     PublishWaiter w;
     memset(&w, 0, sizeof(w));
     libp2p_ctx_gossipsub_publish(node, &req, on_publish, &w);
@@ -162,11 +158,10 @@ static void on_read(int ec, const ReadResponse *reply, const char *em,
 
 static bool dial(LibP2PCtx *client, const PeerInfoWaiter *pw,
                  uint64_t *streamId) {
-  NimFfiStr addrs[MAX_ADDRS];
+  const char *addrs[MAX_ADDRS];
   for (size_t i = 0; i < pw->naddrs; i++)
-    addrs[i] = nimffi_str(pw->addrs[i]);
-  DialRequest req = {
-      nimffi_str(pw->peerId), nimffi_str(Proto), {addrs, pw->naddrs}, false, 0};
+    addrs[i] = pw->addrs[i];
+  DialRequest req = {pw->peerId, Proto, {addrs, pw->naddrs}, false, 0};
   DialWaiter dw;
   memset(&dw, 0, sizeof(dw));
   libp2p_ctx_dial(client, &req, on_dial, &dw);
@@ -260,13 +255,10 @@ int main(void) {
   bool ok = false;
   BoolWaiter bw;
   if (!AWAIT_BOOL(bw,
-                  libp2p_ctx_gossipsub_subscribe(server, nimffi_str(Topic),
-                                                 on_bool, &bw),
+                  libp2p_ctx_gossipsub_subscribe(server, Topic, on_bool, &bw),
                   "subscribe") ||
-      !AWAIT_BOOL(
-          bw,
-          libp2p_ctx_mount_protocol(server, nimffi_str(Proto), on_bool, &bw),
-          "mount_protocol") ||
+      !AWAIT_BOOL(bw, libp2p_ctx_mount_protocol(server, Proto, on_bool, &bw),
+                  "mount_protocol") ||
       !AWAIT_BOOL(bw, libp2p_ctx_start(server, on_bool, &bw), "start server") ||
       !AWAIT_BOOL(bw, libp2p_ctx_start(client, on_bool, &bw), "start client"))
     goto cleanup;

@@ -3,6 +3,7 @@
 
 {.push raises: [].}
 
+import ../../protocodec
 import algorithm, tables, sequtils, strformat, sugar, sets
 import metrics except collect
 import chronos, chronicles, stew/[byteutils, objects]
@@ -29,7 +30,7 @@ declareGauge(libp2p_rendezvous_registered, "number of registered peers")
 declareGauge(libp2p_rendezvous_namespaces, "number of registered namespaces")
 
 const
-  RendezVousCodec* = "/rendezvous/1.0.0"
+  RendezVousCodec* = ProtoCodec("/rendezvous/1.0.0") ## Protocol id of Rendezvous.
   # Default minimum TTL per libp2p spec
   MinimumDuration* = 2.hours
   # Lower validation limit to accommodate Waku requirements
@@ -45,9 +46,27 @@ const
     ## Registrations kept across all namespaces; each holds up to 4 KiB.
   DiscoverLimit = 1000'u64
   SemaphoreDefaultSize* = 5
+  RdvNamespaceTooShortCause = "namespace too short"
+  RdvNamespaceTooLongCause = "namespace too long"
+  RdvInvalidLimitCause = "Invalid limit"
+  RdvEmptyPeerRecordCause* = "Empty peer record" ## Error cause of `checkPeerRecord`.
+  RdvBadPeerIdCause* = "Bad Peer ID" ## Error cause of `checkPeerRecord`.
+  RdvNamespaceLimitCause* = "Namespace limit reached" ## Error cause of `save`.
+  RdvRegistrationLimitCause* = "Registration limit reached" ## Error cause of `save`.
+  RdvDialFailedCause* = "Failed to dial" ## Error cause of `unsubscribe`.
+  RdvCommunicateFailedCause = "Failed to communicate"
+  RdvDecodeFailedCause = "Failed to decode Message"
+  RdvUnexpectedRegisterResponseCause = "Unexpected register response"
+  RdvEmptyRegisterResponseCause = "Register response is empty"
+  RdvUndecodableCause = "Message undecodable"
+  RdvUnexpectedDiscoverResponseCause = "Unexpected discover response"
+  RdvEmptyDiscoverResponseCause = "Discover response is empty"
+  RdvCannotDiscoverCause = "Cannot discover"
+  RdvWriteFailedCause* = "Failed to write" ## Error cause of `unsubscribe`.
 
 type PeerRecordValidator*[E] =
   proc(_: E, spr: seq[byte], peerId: PeerId): LPResult[void] {.gcsafe.}
+  ## Accepts or rejects an encoded record that `peerId` registers.
 
 type RendezVousConfig* = object
   minDuration*: Duration
@@ -141,33 +160,26 @@ type
 
 func checkNamespace(ns: string): LPResult[void] =
   if ns.len < MinimumNamespaceLen:
-    return err(fmt"{ns.len} < {MinimumNamespaceLen}", "namespace too short")
+    return err(fmt"{ns.len} < {MinimumNamespaceLen}", RdvNamespaceTooShortCause)
   if ns.len > MaximumNamespaceLen:
-    return err(fmt"{ns.len} > {MaximumNamespaceLen}", "namespace too long")
-  ok()
-
-func checkTtl(config: RendezVousConfig, ttl: Duration): LPResult[void] =
-  if ttl < config.minDuration or ttl > config.maxDuration:
-    return err(
-      fmt"{ttl} not in [{config.minDuration}-{config.maxDuration}]",
-      "time to live out of range",
-    )
+    return err(fmt"{ns.len} > {MaximumNamespaceLen}", RdvNamespaceTooLongCause)
   ok()
 
 func checkRequest(ns: Opt[string], limit: int): LPResult[void] =
   if limit <= 0 or limit > DiscoverLimit.int:
-    return err("Invalid limit")
+    return err(RdvInvalidLimitCause)
   ns.ifValue(namespace):
     ?namespace.checkNamespace()
   ok()
 
 proc checkPeerRecord*(_: PeerRecord, spr: seq[byte], peerId: PeerId): LPResult[void] =
+  ## Rejects a record that does not decode or that `peerId` did not sign for itself.
   if spr.len == 0:
-    return err("Empty peer record")
+    return err(RdvEmptyPeerRecordCause)
   let signedEnv = SignedPeerRecord.decode(spr).valueOr:
     return err(error)
   if signedEnv.data.peerId != peerId:
-    return err("Bad Peer ID")
+    return err(RdvBadPeerIdCause)
   return ok()
 
 proc sendRegisterResponse*(
@@ -278,7 +290,7 @@ proc store[E](
     update: bool,
 ) =
   let known = rdv.indexOfPeer(ids, reg.peerId)
-  if known >= 0 and not update:
+  if known >= 0 and not update and reg.seqNo <= rdv.registered[ids[known]].seqNo:
     return
 
   # A refresh gets a new id, so a cookie past the old id still sees it.
@@ -298,8 +310,10 @@ proc save*[E](
     r: Register,
     update: bool = true,
     isLocal: bool = false,
+    seqNo: uint64 = 0,
 ): LPResult[void] =
-  ## The table caps bound remote input only; `isLocal` exempts our own advertise.
+  ## Without `update`, only a newer `seqNo` replaces an entry of the same peer.
+  ## The table caps limit remote input only; `isLocal` exempts our own advertise.
   let nsSalted = ns & rdv.salt
   if not isLocal and not rdv.isRegistered(ns, peerId):
     if (
@@ -309,12 +323,13 @@ proc save*[E](
       rdv.dropExpiredIfDue()
     if not rdv.namespaces.hasKey(nsSalted) and
         rdv.namespaces.len >= rdv.config.namespaceLimit():
-      return err("Namespace limit reached")
+      return err(RdvNamespaceLimitCause)
     if rdv.registered.len >= rdv.config.registrationLimit():
-      return err("Registration limit reached")
+      return err(RdvRegistrationLimitCause)
 
   let reg = RegisteredData(
     peerId: peerId,
+    seqNo: seqNo,
     expiration: Moment.now() + r.ttl.get(rdv.config.minTTL).int64.seconds,
     data: r,
   )
@@ -334,13 +349,15 @@ proc register*[E](
     return stream.sendRegisterResponseError(InvalidTTL)
   rdv.peerRecordValidator(peerRecord, r.signedPeerRecord, stream.peerId).isOkOr:
     return stream.sendRegisterResponseError(InvalidSignedPeerRecord, $error)
+  let spr = SignedPayload[E].decode(r.signedPeerRecord).valueOr:
+    return stream.sendRegisterResponseError(InvalidSignedPeerRecord, $error)
   if rdv.countRegister(stream.peerId) >= rdv.config.registrationLimitPerPeer() and
       not rdv.isRegistered(r.ns, stream.peerId):
     rdv.dropExpiredIfDue()
     if rdv.countRegister(stream.peerId) >= rdv.config.registrationLimitPerPeer():
       return stream.sendRegisterResponseError(Unavailable, "Registration limit reached")
 
-  rdv.save(r.ns, stream.peerId, r).isOkOr:
+  rdv.save(r.ns, stream.peerId, r, seqNo = spr.data.seqNo).isOkOr:
     return stream.sendRegisterResponseError(Unavailable, $error)
   libp2p_rendezvous_registered.inc()
   libp2p_rendezvous_namespaces.set(int64(rdv.namespaces.len))
@@ -436,7 +453,7 @@ proc sendRegister[E](
     try:
       await rdv.switch.dial(peer, rdv.codec)
     except DialFailedError as e:
-      return err(e, "Failed to dial")
+      return err(e, RdvDialFailedCause)
   defer:
     await stream.close()
 
@@ -445,14 +462,14 @@ proc sendRegister[E](
       await stream.writeLp(msg)
       await stream.readLp(4096)
     except LPStreamError as e:
-      return err(e, "Failed to communicate")
+      return err(e, RdvCommunicateFailedCause)
 
   let msgRecv = Message.decode(buf).valueOr:
-    return err(error, "Failed to decode Message")
+    return err(error, RdvDecodeFailedCause)
   if msgRecv.msgType != MessageType.RegisterResponse:
-    return err($msgRecv.msgType, "Unexpected register response")
+    return err($msgRecv.msgType, RdvUnexpectedRegisterResponseCause)
   let response = msgRecv.registerResponse.valueOr:
-    return err("Register response is empty")
+    return err(RdvEmptyRegisterResponseCause)
   ok(response)
 
 proc advertisePeer[E](
@@ -460,10 +477,13 @@ proc advertisePeer[E](
 ): Future[bool] {.async: (raises: [CancelledError]).} =
   await rdv.sema.acquire()
   defer:
-    try:
-      rdv.sema.release()
-    except AsyncSemaphoreError:
-      raiseAssert "semaphore released without acquire"
+    when compiles(rdv.sema.release2()):
+      rdv.sema.release2()
+    else:
+      try:
+        rdv.sema.release()
+      except AsyncSemaphoreError:
+        raiseAssert "semaphore released without acquire"
 
   let response = (await rdv.sendRegister(peer, msg)).valueOr:
     return false
@@ -477,10 +497,9 @@ proc advertise*[E](
     peers: seq[PeerId],
 ) {.async: (raises: [CancelledError, AdvertiseError]).} =
   let signedPeerRecord = SignedPayload[E].init(
-    rdv.switch.peerInfo.privateKey, customPeerRecord
+    rdv.switch.localPeerInfo.privateKey, customPeerRecord
   ).valueOr:
-    info "Can't create the signed peer record", err = error
-    return
+    raise newException(AdvertiseError, "Cannot sign peer record: " & $error)
 
   let pBuff = signedPeerRecord.encode()
   await rdv.advertise(ns, ttl, peers, pBuff)
@@ -493,15 +512,18 @@ proc advertise*[E](
     sprBuff: seq[byte],
 ) {.async: (raises: [CancelledError, AdvertiseError]).} =
   ns.checkNamespace().onErrorRaise(AdvertiseError)
-  rdv.config.checkTtl(ttl).onErrorRaise(AdvertiseError)
+  let ttlSecs =
+    clamp(ttl, rdv.config.minDuration, rdv.config.maxDuration).seconds.uint64
 
+  let spr = SignedPayload[E].decode(sprBuff).valueOr:
+    raise newException(AdvertiseError, "Cannot decode signed peer record: " & $error)
   let
-    r = Register(ns: ns, signedPeerRecord: sprBuff, ttl: Opt.some(ttl.seconds.uint64))
+    r = Register(ns: ns, signedPeerRecord: sprBuff, ttl: Opt.some(ttlSecs))
     msg = encode(Message(msgType: MessageType.Register, register: Opt.some(r)))
 
-  rdv.save(ns, rdv.switch.peerInfo.peerId, r, isLocal = true).onErrorRaise(
-    AdvertiseError
-  )
+  rdv
+    .save(ns, rdv.switch.peerInfo.peerId, r, isLocal = true, seqNo = spr.data.seqNo)
+    .onErrorRaise(AdvertiseError)
 
   let futs = peers.mapIt(rdv.advertisePeer(it, msg))
   await allFutures(futs.mapIt(it.withTimeout(5.seconds)))
@@ -537,7 +559,7 @@ proc requestPeer[E](
     try:
       await rdv.switch.dial(peer, rdv.codec)
     except DialFailedError as e:
-      return err(e, "Failed to dial")
+      return err(e, RdvDialFailedCause)
   defer:
     await stream.close()
 
@@ -553,17 +575,17 @@ proc requestPeer[E](
       )
       await stream.readLp(MaximumMessageLen)
     except LPStreamError as e:
-      return err(e, "Failed to communicate")
+      return err(e, RdvCommunicateFailedCause)
 
   let msgRcv = Message.decode(buf).valueOr:
-    return err(error, "Message undecodable")
+    return err(error, RdvUndecodableCause)
   if msgRcv.msgType != MessageType.DiscoverResponse:
-    return err($msgRcv.msgType, "Unexpected discover response")
+    return err($msgRcv.msgType, RdvUnexpectedDiscoverResponseCause)
   let resp = msgRcv.discoverResponse.valueOr:
-    return err("Discover response is empty")
+    return err(RdvEmptyDiscoverResponseCause)
   if resp.status != ResponseStatus.Ok:
     let text = resp.text.get("")
-    return err(fmt"{resp.status} {text}", "Cannot discover")
+    return err(fmt"{resp.status} {text}", RdvCannotDiscoverCause)
   resp.cookie.ifValue(cookie):
     if ns.isSome() and cookie.len() < 1000:
       rdv.cookiesSaved.mgetOrPut(peer, initTable[string, seq[byte]]())[ns.get()] =
@@ -608,10 +630,12 @@ proc request*[E](
       do:
         s[pr.peerId] = (pr, r)
       limit.dec()
-    if ns.isSome():
-      for (_, r) in s.values():
-        rdv.save(ns.get(), peer, r, false).isOkOr:
-          trace "Cannot save registration", namespace = ns, description = error
+
+  if ns.isSome():
+    for peerId, (pr, r) in s.pairs():
+      rdv.save(ns.get(), peerId, r, update = false, seqNo = pr.seqNo).isOkOr:
+        trace "Cannot save registration", namespace = ns, description = error
+
   return toSeq(s.values()).mapIt(it[0])
 
 proc unsubscribeLocally*[E](rdv: GenericRendezVous[E], ns: string) =
@@ -637,14 +661,14 @@ proc unsubscribe*[E](
       try:
         await rdv.switch.dial(peerId, RendezVousCodec)
       except DialFailedError as e:
-        return err(e, "Failed to dial")
+        return err(e, RdvDialFailedCause)
     defer:
       await stream.close()
 
     try:
       await stream.writeLp(msg)
     except LPStreamError as e:
-      return err(e, "Failed to write")
+      return err(e, RdvWriteFailedCause)
     ok()
 
   proc unsubscribePeer(peerId: PeerId) {.async: (raises: [CancelledError]).} =
@@ -691,7 +715,7 @@ proc new*(
   logScope:
     topics = "libp2p rendezvous"
   proc handleStream(
-      stream: Stream, proto: string
+      stream: Stream, proto: ProtoCodec
   ) {.async: (raises: [CancelledError]).} =
     defer:
       await stream.close()

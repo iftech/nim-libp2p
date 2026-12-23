@@ -78,7 +78,7 @@ suite "Gossipsub Partial Message Interop Tests with Nim nodes":
 
     # create and start "nim peer" with interop test
     let interopRes = partialMessageInteropTest(
-      ourAddress, $otherPeer.switch.peerInfo.addrs[0], otherPeer.switch.peerInfo.peerId
+      ourAddress, $otherPeer.switch.peerAddrs[0], otherPeer.switch.peerId
     )
 
     # other peer publishes expected message
@@ -99,7 +99,7 @@ suite "Gossipsub Partial Message Interop Tests with Nim nodes":
 
     # create and start "nim peer" with interop test
     let interopRes = partialMessageInteropTest(
-      ourAddress, $otherPeer.switch.peerInfo.addrs[0], otherPeer.switch.peerInfo.peerId
+      ourAddress, $otherPeer.switch.peerAddrs[0], otherPeer.switch.peerId
     )
 
     # other peer publishes incorrect message
@@ -121,8 +121,8 @@ suite "Gossipsub Partial Message Interop Tests with Nim nodes":
     # create and start "nim peer" with interop test
     let interopRes = partialMessageInteropTest(
       ourAddress,
-      $otherPeer.switch.peerInfo.addrs[0],
-      otherPeer.switch.peerInfo.peerId,
+      $otherPeer.switch.peerAddrs[0],
+      otherPeer.switch.peerId,
       timeout = 2.seconds, # reduce timeout so test doesn't spend time unnecessarily
     )
 

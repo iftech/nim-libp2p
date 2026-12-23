@@ -7,6 +7,7 @@ import chronos, metrics, std/[deques, importutils, sequtils]
 import
   ../../../libp2p/[
     builders,
+    local_peer_info,
     switch,
     protocols/connectivity/autonat/client,
     protocols/connectivity/autonat/service,
@@ -281,9 +282,10 @@ suite "Autonat Service":
     check autonatService.networkReachability == NetworkReachability.Reachable
     check reachabilityConfidence(NetworkReachability.Reachable) >= MinTestConfidence
 
-    check switch1.peerInfo.addrs ==
-      switch1.peerInfo.addrs.mapIt(switch1.addressManager.externalAddrFor(it))
+    check switch1.peerAddrs ==
+      switch1.peerAddrs.mapIt(switch1.addressManager.externalAddrFor(it))
 
+    let addrsBeforeStop = switch1.peerAddrs
     await allFuturesRaising(
       stopAutonatSwitch(switch1, autonatService),
       switch2.stop(),
@@ -291,7 +293,7 @@ suite "Autonat Service":
       switch4.stop(),
     )
 
-    check switch1.peerInfo.addrs == switch1.peerInfo.addrs
+    check switch1.peerAddrs == addrsBeforeStop
 
   asyncTest "Peer must be not reachable and then reachable":
     let autonatClientStub = AutonatClientStub.new(expectedDials = 6)
@@ -572,9 +574,14 @@ suite "Autonat Service":
     check autonatService.reachabilityObservers.add(reachabilityHandler)
 
     await startAutonatSwitch(switch1, autonatService)
-    switch1.peerInfo.addrs.add(
-      [ma("/dns4/localhost/") & switch1.peerInfo.addrs[0][1].tryGet()]
-    )
+    let local = switch1.localPeerInfo
+    var addrs = local.current().addrs
+    addrs.add(ma("/dns4/localhost/") & addrs[0][1].tryGet())
+    check local
+      .publishAddresses(
+        AddressResolution(revision: local.addressRevision, addrs: addrs)
+      )
+      .get()
 
     await switch2.start()
 
@@ -695,7 +702,7 @@ suite "Autonat Service":
     check reachabilityConfidence(NetworkReachability.Reachable) == 1
 
     # Make sure remote peer can't create a connection to us
-    check switch1.connManager.connCount(switch2.peerInfo.peerId) == 1
+    check switch1.connManager.connCount(switch2.peerId) == 1
 
     await allFuturesRaising(
       stopAutonatSwitch(switch1, autonatService1),

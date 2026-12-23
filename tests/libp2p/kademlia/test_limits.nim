@@ -107,7 +107,10 @@ suite "KadDHT - Limits":
 
     let probes = move kad.admissionProbes
     await noCancel probes.values.toSeq().cancelAndWait()
-    kad.livenessSem.release()
+    when compiles(kad.livenessSem.release2()):
+      kad.livenessSem.release2()
+    else:
+      kad.livenessSem.release()
 
   test "updateShortlist caps shortlist at maxShortlistSize":
     let kad = setupKad()
@@ -291,7 +294,7 @@ suite "KadDHT - Limits":
       record: Opt.some(Record(key: newKey, value: Value.init(newValue))),
     )
     let conn = await kads[1].switch.dial(
-      kads[0].switch.peerInfo.peerId, kads[0].switch.peerInfo.addrs, kads[0].codec
+      kads[0].switch.peerId, kads[0].switch.peerAddrs, kads[0].codec
     )
     await kads[0].handlePutValue(conn, request)
 
@@ -301,10 +304,8 @@ suite "KadDHT - Limits":
 
   asyncTest "handlePutValue drops a record whose key is empty or over MaxRecordKeyLen":
     let kad = setupKad()
-    let stream = TestBufferStream.new(
-      proc(data: sink seq[byte]) {.async: (raises: [CancelledError, LPStreamError]).} =
-        raiseAssert "handlePutValue replied to an invalid key"
-    )
+    let stream =
+      TestBufferStream.failOnWrite("handlePutValue replied to an invalid key")
     for keyLen in [0, MaxRecordKeyLen + 1]:
       let key = Key.fromBytes(newSeq[byte](keyLen))
       let request = Message(
@@ -407,8 +408,8 @@ suite "KadDHT - Limits":
     kads[0].rpcSem = newAsyncSemaphore(1)
 
     let target = kads[1].rtable.selfId
-    let f1 = kads[0].dispatchFindNode(kads[1].switch.peerInfo.peerId, target)
-    let f2 = kads[0].dispatchFindNode(kads[1].switch.peerInfo.peerId, target)
+    let f1 = kads[0].dispatchFindNode(kads[1].switch.peerId, target)
+    let f2 = kads[0].dispatchFindNode(kads[1].switch.peerId, target)
     # Yield so both coroutines get a chance to start; with a 1-slot semaphore
     # f1 holds the slot (suspended in dial) while f2 is blocked on acquire.
     await stepsAsync(1)

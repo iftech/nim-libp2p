@@ -10,6 +10,10 @@ import ../../../utils/[opt, shortlog]
 
 export results
 
+const
+  PubSubSubscriptionTopicUnsetCause = "Subsciption topic must be set"
+  PubSubMessageTopicUnsetCause = "Message topic must be set"
+
 proc expectedFields[T](
     t: typedesc[T], existingFieldNames: seq[string]
 ) {.raises: [CatchableError].} =
@@ -518,27 +522,28 @@ proc withIMReceiving*(_: typedesc[RPCMsg], preamble: sink Preamble): RPCMsg =
 template isSubscribe*(s: SubOpts): bool =
   s.subscribe.get(false)
 
-func anonymize*(msg: Message, anonymize: bool): Message =
+func anonymize*(msg: sink Message, anonymize: bool): Message =
+  var anonymous = msg
   if anonymize:
-    Message(data: msg.data, topic: msg.topic)
-  else:
-    msg
+    anonymous.fromPeer = PeerId()
+    anonymous.seqno = @[]
+    anonymous.signature = @[]
+    anonymous.key = @[]
+  return anonymous
 
-func anonymize*(msg: RPCMsg, anonymize: bool): RPCMsg =
-  if anonymize and msg.messages.len > 0:
-    var anonMsg = msg
-    for m in anonMsg.messages.mitems:
+func anonymize*(msg: sink RPCMsg, anonymize: bool): RPCMsg =
+  var anonymous = msg
+  if anonymize:
+    for m in anonymous.messages.mitems:
       m.fromPeer = PeerId()
       m.seqno = @[]
       m.signature = @[]
       m.key = @[]
-    anonMsg
-  else:
-    msg
+  return anonymous
 
 func validate*(sub: SubOpts): LPResult[void] =
   if sub.topic.isNone:
-    return err("Subsciption topic must be set")
+    return err(PubSubSubscriptionTopicUnsetCause)
   ok()
 
 func validate*(msg: RPCMsg): LPResult[void] =
@@ -547,5 +552,5 @@ func validate*(msg: RPCMsg): LPResult[void] =
     ?sub.validate()
   for message in msg.messages:
     if message.topic.len == 0:
-      return err("Message topic must be set")
+      return err(PubSubMessageTopicUnsetCause)
   ok()

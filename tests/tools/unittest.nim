@@ -4,7 +4,7 @@
 import chronos, unittest2, std/[macros, strutils]
 import ./trackers
 
-export checkTrackers # TODO: maybe consider importing it on demand?
+export checkTrackers
 export unittest2 except suite
 
 const
@@ -88,6 +88,17 @@ template asyncTest*(name: string, timeout: untyped, body: untyped): untyped =
       except AsyncTimeoutError:
         checkpoint "[TIMEOUT] Timed out waiting for the test body to cancel."
       raise exc
+
+proc isBlockedAfter*[T](
+    fut: Future[T], timeout: Duration, cancel = false
+): Future[bool] {.async: (raises: [CancelledError]).} =
+  ## Report whether `fut` is still pending after `timeout`.
+  ## With `cancel`, also cancel `fut`; otherwise the caller owns its cleanup.
+  await sleepAsync(timeout) #nolint
+  let blocked = not fut.finished()
+  if cancel:
+    await fut.cancelAndWait()
+  return blocked
 
 template isErrOf*(res: untyped, T: typedesc): bool =
   res.isErr() and res.error of T

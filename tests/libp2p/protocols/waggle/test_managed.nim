@@ -16,7 +16,7 @@ import
     transports/tcptransport,
     upgrademngrs/upgrade,
   ]
-import ../../../tools/[unittest, crypto, multiaddress, bufferstream]
+import ../../../tools/[unittest, crypto, multiaddress, bufferstream, futures]
 
 const topic = @[byte 0, 255, 1]
 
@@ -57,6 +57,16 @@ suite "Waggle configuration":
       check TopicConfig(publishFanout: invalid, forwardFanout: 1).validate().isErr
       check TopicConfig(publishFanout: 1, forwardFanout: invalid).validate().isErr
     check TopicConfig(publishFanout: 1, forwardFanout: 1, gossipFanout: -1).validate().isErr
+
+  test "topic queue limits can inherit the connection budget but cannot be negative":
+    let invalidLimit = Result[void, string].err(WaggleInvalidQueueLimit)
+    var config = WaggleConfig().defaultTopicConfig
+    check config.validate().isOk
+    config.maxQueued = -1
+    check config.validate() == invalidLimit
+    config.maxQueued = 0
+    config.maxQueuedBytes = -1
+    check config.validate() == invalidLimit
 
   test "protocol limits and default topic config are validated":
     check WaggleConfig().validate().isOk
@@ -107,14 +117,14 @@ suite "Waggle managed dissemination":
       if node.onEvent != nil:
         node.onEvent(event)
       if node.integrate and event.kind == WaggleEventKind.Received and
-          event.message.pieces.isSome:
+          event.message.objectId.isSome and event.message.pieces.isSome:
         let pieces = event.message.pieces.get()
         doAssert pieces.len == 1 and pieces[0] <= 7
         let have = node.have or pieces[0]
         if have != node.have:
           node.have = have
           discard node.protocol.publish(
-            event.topicId, BitShard(id: event.message.objectId, have: have)
+            event.topicId, BitShard(id: event.message.objectId.get(), have: have)
           )
 
     if managed:
@@ -139,6 +149,19 @@ suite "Waggle managed dissemination":
     if start:
       await node.protocol.start()
     return node
+
+  proc firstEvent(node: Node, kind: WaggleEventKind): Future[WaggleEvent] {.async.} =
+    for event in node.events:
+      if event.kind == kind:
+        return event
+    let received = newFuture[WaggleEvent]()
+    node.onEvent = proc(event: WaggleEvent) {.gcsafe, raises: [].} =
+      if event.kind == kind and not received.finished:
+        received.complete(event)
+    try:
+      return await received
+    finally:
+      node.onEvent = nil
 
   proc connect(a, b: Node): Future[(Muxer, Muxer)] {.async.} =
     let accepting = listener.accept()
@@ -289,14 +312,14 @@ suite "Waggle managed dissemination":
     require rejected.len == 1
     check rejected[0].peerId == b.peer
     check rejected[0].topicId == topic
-    check rejected[0].message.objectId == shard.id
+    check rejected[0].message.objectId.get() == shard.id
     check rejected[0].reason == "Outgoing message exceeds maximum length"
     check a.events.allIt(it.kind != WaggleEventKind.InvalidData)
     check a.protocol.publish(topic, BitShard(id: @[byte 1], have: 1)).get() == 1
     checkUntilTimeout:
       b.events.anyIt(it.kind == WaggleEventKind.Received)
     check b.events.allIt(
-      it.kind != WaggleEventKind.Received or it.message.objectId != shard.id
+      it.kind != WaggleEventKind.Received or it.message.objectId.get() != shard.id
     )
 
   asyncTest "stopping in a failure callback skips remaining peer preparations":
@@ -350,7 +373,7 @@ suite "Waggle managed dissemination":
     check a.protocol.publish(topic, BitShard(id: @[byte 2], have: 1)).get() == 1
     checkUntilTimeout:
       b.events.anyIt(
-        it.kind == WaggleEventKind.Received and it.message.objectId == @[byte 2] and
+        it.kind == WaggleEventKind.Received and it.message.objectId.get() == @[byte 2] and
           it.message.pieces == Opt.some(@[byte 1]) and
           it.message.piecesMetadata == Opt.some(@[byte 1])
       )
@@ -380,12 +403,10 @@ suite "Waggle managed dissemination":
     let p =
       Waggle.new(config = WaggleConfig(maxTopics: 1, maxTopicSize: 3), rng = rng())
     let config = TopicConfig(publishFanout: 1, forwardFanout: 1, gossipFanout: 1)
-    check p.setTopicConfig(@[byte 1, 2, 3, 4], config).error ==
-      "Waggle topic exceeds maximum length"
+    check p.setTopicConfig(@[byte 1, 2, 3, 4], config).error == WaggleTopicTooLongCause
     check p.subscribe(topic).get().added
     check p.setTopicConfig(topic, config).isOk
-    check p.setTopicConfig(@[byte 2], config).error ==
-      "Waggle topic configuration limit reached"
+    check p.setTopicConfig(@[byte 2], config).error == WaggleTopicConfigLimitCause
     check await p.unsubscribe(topic)
     check p.subscribe(@[byte 2]).get().added
     check p.setTopicConfig(@[byte 2], config).isOk
@@ -401,7 +422,7 @@ suite "Waggle managed dissemination":
       waggle.setTopicConfig(topic, initialConfig).isOk
       # otherTopic holds no configuration, so the limit refuses it
       waggle.setTopicConfig(otherTopic, initialConfig).error ==
-        "Waggle topic configuration limit reached"
+        WaggleTopicConfigLimitCause
       # topic already holds a configuration, so replacing it adds no configuration and returns no error
       waggle.setTopicConfig(topic, updatedConfig).isOk
 
@@ -413,10 +434,10 @@ suite "Waggle managed dissemination":
       config = WaggleConfig(maxTopics: 1, maxTopicSize: topic.len), rng = rng()
     )
     check:
-      p.subscribe(oversizedTopic).error == "Waggle topic exceeds maximum length"
+      p.subscribe(oversizedTopic).error == WaggleTopicTooLongCause
       # the refused topic is not registered, so maxTopics still has room for topic
       p.subscribe(topic).get().added
-      p.subscribe(otherTopic).error == "Waggle topic subscription limit reached"
+      p.subscribe(otherTopic).error == WaggleSubscriptionLimitCause
       # topic is already registered, so the repeat subscribe adds nothing and returns no error
       not p.subscribe(topic).get().added
 
@@ -451,7 +472,11 @@ suite "Waggle managed dissemination":
     check await b.protocol.unsubscribe(topic)
     checkUntilTimeout:
       a.protocol.subscribers(topic).len == 0 and
-        a.events.anyIt(it.kind == WaggleEventKind.Unsubscribed)
+        a.events.anyIt(
+          it.kind == WaggleEventKind.Unsubscribed and
+            it.closeReason == WaggleCloseReason.Unsubscribed and
+            it.resetCode == Opt.some(WaggleUnsubscribe)
+        )
     check b.protocol.subscribe(topic).get().added
     checkUntilTimeout:
       a.protocol.subscribers(topic).len == 1
@@ -499,12 +524,57 @@ suite "Waggle managed dissemination":
       await b.protocol.send(
         a.peer,
         topic,
-        ObjectPieces(objectId: @[byte 1], piecesMetadata: Opt.some(@[byte 255])),
+        ObjectPieces(
+          objectId: Opt.some(@[byte 1]), piecesMetadata: Opt.some(@[byte 255])
+        ),
       )
     ).get()
     checkUntilTimeout:
       a.events.anyIt(it.kind == WaggleEventKind.InvalidData)
     check a.protocol.subscribers(topic).len == 1
+
+  asyncTest "a one-way Yamux subscriber can half-close, receive and then unsubscribe":
+    let publisher = await newNode()
+    let subscriber = await newNode()
+    let (_, muxer) = await connect(publisher, subscriber)
+    let stream = await muxer.newStream()
+    check await MultistreamSelect.new().select(stream, WaggleCodec)
+    await stream.writeLp(TopicSubscription(topicId: topic).encode())
+    await stream.closeWrite()
+    let subscribed = await publisher.firstEvent(WaggleEventKind.Subscribed)
+    check subscribed.topicId == topic
+    let msg = ObjectPieces(pieces: Opt.some(@[byte 1]))
+    check (await publisher.protocol.send(subscriber.peer, topic, msg)).get()
+    check ObjectPieces.decode(await stream.readLp(100)).get() == msg
+    await stream.reset(WaggleUnsubscribe)
+    let ended = await publisher.firstEvent(WaggleEventKind.Unsubscribed)
+    check ended.closeReason == WaggleCloseReason.Unsubscribed
+
+  asyncTest "managed messages without object IDs reach the application without caching":
+    let a = await newNode()
+    let b = await newNode(integrate = true)
+    let (aPeer, bPeer) = (a.peer, b.peer)
+    let subscribed = newAsyncEvent()
+    a.onEvent = proc(event: WaggleEvent) {.gcsafe, raises: [].} =
+      if event.kind == WaggleEventKind.Subscribed and event.peerId == bPeer and
+          event.topicId == topic:
+        subscribed.fire()
+
+    require b.protocol.subscribe(topic).get().added
+    discard await connect(a, b)
+    await subscribed.wait()
+    for frame in [ObjectPieces(), ObjectPieces(pieces: Opt.some(@[byte 1]))]:
+      let msg = frame
+      let received = newAsyncEvent()
+      b.onEvent = proc(event: WaggleEvent) {.gcsafe, raises: [].} =
+        if event.kind == WaggleEventKind.Received and event.peerId == aPeer and
+            event.topicId == topic and event.message == msg:
+          received.fire()
+
+      require (await a.protocol.send(b.peer, topic, msg)).get()
+      await received.wait()
+    check b.have == 0
+    check not b.protocol.removeObject(topic, @[])
 
   asyncTest "topic whitelist and configuration limits apply locally and remotely":
     let a = await newNode()
@@ -530,8 +600,11 @@ suite "Waggle managed dissemination":
     ).isErr
     discard b.protocol.subscribe(@[byte 2]).get()
     discard await connect(a, b)
-    checkUntilTimeout:
-      b.protocol.subscribers(topic).len == 1
+    let subscribed = await b.firstEvent(WaggleEventKind.Subscribed)
+    check subscribed.topicId == topic
+    let ended = await b.firstEvent(WaggleEventKind.ReceiveStreamClosed)
+    check ended.closeReason == WaggleCloseReason.NotInterested
+    check ended.resetCode == Opt.some(WaggleNotInterested)
     check a.protocol.subscribers(@[byte 2]).len == 0
 
   asyncTest "stopping Waggle preserves the shared connection":
@@ -575,11 +648,143 @@ suite "Waggle managed dissemination":
     for peer in b.protocol.subscribers(topic):
       check (
         await b.protocol.send(
-          peer, topic, ObjectPieces(objectId: @[byte 1], pieces: Opt.some(@[byte 1]))
+          peer,
+          topic,
+          ObjectPieces(objectId: Opt.some(@[byte 1]), pieces: Opt.some(@[byte 1])),
         )
       ).get()
     checkUntilTimeout:
       a.events.countIt(it.kind == WaggleEventKind.Received) == 1
+
+  proc queueEvents(node: Node, kinds: set[WaggleEventKind]): AsyncQueue[WaggleEvent] =
+    let events = newAsyncQueue[WaggleEvent]()
+    node.onEvent = proc(event: WaggleEvent) {.gcsafe, raises: [].} =
+      if event.kind in kinds:
+        try:
+          events.addLastNoWait(event)
+        except AsyncQueueFullError:
+          raiseAssert "an unbounded queue is never full"
+
+    events
+
+  asyncTest "raw topic handlers receive every frame in order with per-stream backpressure":
+    let a = await newNode()
+    let b = await newNode()
+    let closed = a.queueEvents({WaggleEventKind.ReceiveStreamClosed})
+    let subscribed = b.queueEvents({WaggleEventKind.Subscribed})
+    let gate = newAsyncEvent()
+    let messages = newAsyncQueue[ObjectPieces]()
+    proc raw(
+        peer: PeerId, id: TopicId, msg: ObjectPieces
+    ) {.async: (raises: [CancelledError]).} =
+      doAssert peer == b.peer and id == topic
+      await messages.addLast(msg)
+      await gate.wait()
+
+    check a.protocol.subscribe(topic, raw).get().added
+    check not a.protocol.subscribe(topic, raw).get().added
+    check a.protocol.subscribe(topic).isErr
+    discard await connect(a, b)
+    discard await subscribed.popFirst()
+    check b.protocol.subscribers(topic) == @[a.peer]
+    let msg = ObjectPieces(objectId: Opt.some(@[byte 1]))
+    for i in 0 ..< 2:
+      check (await b.protocol.send(a.peer, topic, msg)).get()
+    check (await messages.popFirst()) == msg
+    check messages.empty()
+    check a.events.mapIt(it.kind) == @[WaggleEventKind.ReceiveStreamOpened]
+    gate.fire()
+    check (await messages.popFirst()) == msg
+    check await a.protocol.unsubscribe(topic)
+    discard await closed.popFirst()
+    check messages.empty()
+    check a.events.mapIt(it.kind) ==
+      @[WaggleEventKind.ReceiveStreamOpened, WaggleEventKind.ReceiveStreamClosed]
+    check a.events[0].connectionId == a.events[1].connectionId
+    check a.protocol.subscribe(topic).get().added
+
+  asyncTest "a blocked raw stream isolates other topics and peers and cancels on unsubscribe":
+    let a = await newNode()
+    let b = await newNode()
+    let c = await newNode()
+    let bSubscribed = b.queueEvents({WaggleEventKind.Subscribed})
+    let cSubscribed = c.queueEvents({WaggleEventKind.Subscribed})
+    let other = @[byte 2]
+    let blocked = newAsyncEvent()
+    let delivered = newAsyncQueue[(PeerId, TopicId)]()
+    var cancelled = false
+    proc raw(
+        peer: PeerId, id: TopicId, msg: ObjectPieces
+    ) {.async: (raises: [CancelledError]).} =
+      if peer == b.peer and id == topic:
+        blocked.fire()
+        try:
+          await waitForCancellation()
+        finally:
+          cancelled = true
+      else:
+        await delivered.addLast((peer, id))
+
+    for id in [topic, other]:
+      check a.protocol.subscribe(id, raw).get().added
+    discard await connect(a, b)
+    discard await connect(a, c)
+    for i in 0 ..< 2:
+      discard await bSubscribed.popFirst()
+    while (await cSubscribed.popFirst()).topicId != topic:
+      discard
+    check:
+      b.protocol.subscribers(topic) == @[a.peer]
+      b.protocol.subscribers(other) == @[a.peer]
+      c.protocol.subscribers(topic) == @[a.peer]
+    let msg = ObjectPieces(objectId: Opt.some(@[byte 42]))
+    check (await b.protocol.send(a.peer, topic, msg)).get()
+    await blocked.wait()
+    check (await b.protocol.send(a.peer, other, msg)).get()
+    check (await c.protocol.send(a.peer, topic, msg)).get()
+    let first = await delivered.popFirst()
+    let second = await delivered.popFirst()
+    let deliveries = [first, second]
+    check:
+      (b.peer, other) in deliveries
+      (c.peer, topic) in deliveries
+      not cancelled
+    check await a.protocol.unsubscribe(topic)
+    check cancelled
+    check (await b.protocol.send(a.peer, other, msg)).get()
+    check (await delivered.popFirst()) == (b.peer, other)
+    check delivered.empty()
+
+  asyncTest "raw handlers survive reconnect and restart":
+    let a = await newNode(managed = true)
+    let b = await newNode(managed = true)
+    let subscriptions =
+      b.queueEvents({WaggleEventKind.Subscribed, WaggleEventKind.Unsubscribed})
+    let ids = newAsyncQueue[ObjectId]()
+    proc raw(
+        peer: PeerId, id: TopicId, msg: ObjectPieces
+    ) {.async: (raises: [CancelledError]).} =
+      await ids.addLast(msg.objectId.get())
+
+    check a.protocol.subscribe(topic, raw).get().added
+    let (am, _) = await connect(a, b)
+    for i in 1 .. 3:
+      check (await subscriptions.popFirst()).kind == WaggleEventKind.Subscribed
+      check b.protocol.subscribers(topic) == @[a.peer]
+      let msg = ObjectPieces(objectId: Opt.some(@[byte i]))
+      check (await b.protocol.send(a.peer, topic, msg)).get()
+      check (await ids.popFirst()) == msg.objectId.get()
+      if i == 1:
+        await am.close()
+        check (await subscriptions.popFirst()).kind == WaggleEventKind.Unsubscribed
+        check b.protocol.subscribers(topic).len == 0
+        discard await connect(a, b)
+      elif i == 2:
+        await a.protocol.stop()
+        check (await subscriptions.popFirst()).kind == WaggleEventKind.Unsubscribed
+        check b.protocol.subscribers(topic).len == 0
+        await a.protocol.start()
+    check ids.empty()
 
   asyncTest "explicit subscribe reopens a receiver after remote stop":
     let a = await newNode(managed = true)
@@ -614,7 +819,7 @@ suite "Waggle managed dissemination":
         c.events.countIt(it.kind == WaggleEventKind.Subscribed) == 2
     check b.protocol.subscribers(topic) == @[a.peer]
     check c.protocol.subscribers(topic) == @[a.peer]
-    check not a.events.anyIt(it.reason == "Duplicate Waggle topic stream")
+    check not a.events.anyIt(it.reason == WaggleDuplicateStreamCause)
 
   asyncTest "failure callbacks can change topics while connections are registered":
     let a = await newNode(managed = true, maxStreamsPerPeer = 1)
@@ -677,7 +882,7 @@ suite "Waggle managed dissemination":
     let handle = b.protocol.handler
     var corrupted = false
     proc corruptOnce(
-        stream: Stream, proto: string
+        stream: Stream, proto: ProtoCodec
     ) {.async: (raises: [CancelledError]).} =
       if not corrupted:
         corrupted = true
@@ -813,12 +1018,7 @@ suite "Waggle managed dissemination":
       maxStreams = 2
       subscribeCount = 10
 
-    proc write(
-        data: sink seq[byte]
-    ) {.async: (raises: [CancelledError, LPStreamError]).} =
-      discard
-
-    let stream = TestBufferStream.new(write)
+    let stream = TestBufferStream.new()
     stream.peerId = PeerId.random()
     let mux = StalledMuxer(connection: stream, gate: newAsyncEvent())
     var rejected = 0
@@ -836,7 +1036,7 @@ suite "Waggle managed dissemination":
     checkUntilTimeout:
       mux.opened == maxStreams
     check rejected == subscribeCount - maxStreams
-    let incoming = TestBufferStream.new(write)
+    let incoming = TestBufferStream.new()
     incoming.peerId = stream.peerId
     await p.handler(incoming, WaggleCodec)
     check incoming.closed
@@ -950,7 +1150,7 @@ suite "Waggle managed dissemination":
       let a = await newNode()
       let b = await newNode()
       proc corrupt(
-          stream: Stream, proto: string
+          stream: Stream, proto: ProtoCodec
       ) {.async: (raises: [CancelledError]).} =
         try:
           try:

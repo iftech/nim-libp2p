@@ -123,12 +123,10 @@ suite "KadDHT - Probe backoff":
     let kads = setupKadSwitches(2)
     startAndDeferStop(kads)
 
-    let peerId = kads[1].switch.peerInfo.peerId
+    let peerId = kads[1].switch.peerId
     kads[0].probeFailures[peerId] =
       ProbeFailure(count: 2, until: Moment.now() - 1.seconds)
-    kads[0].admitPeers(
-      @[PeerInfo(peerId: peerId, addrs: kads[1].switch.peerInfo.addrs)]
-    )
+    kads[0].admitPeers(@[PeerInfo(peerId: peerId, addrs: kads[1].switch.peerAddrs)])
 
     checkUntilTimeout:
       kads[0].hasKey(peerId.toKey())
@@ -138,11 +136,11 @@ suite "KadDHT - Probe backoff":
     let kads = setupKadSwitches(2)
     startAndDeferStop(kads)
 
-    let peerId = kads[1].switch.peerInfo.peerId
+    let peerId = kads[1].switch.peerId
     let serviceTable =
       RoutingTable.new(randomServiceId(), registry = kads[0].rtable.registry)
     kads[0].admitPeers(
-      serviceTable, @[PeerInfo(peerId: peerId, addrs: kads[1].switch.peerInfo.addrs)]
+      serviceTable, @[PeerInfo(peerId: peerId, addrs: kads[1].switch.peerAddrs)]
     )
     check kads[0].admissionProbes.len == 1
 
@@ -158,11 +156,9 @@ suite "KadDHT - Probe backoff":
     let kads = setupKadSwitches(2)
     startAndDeferStop(kads)
 
-    let peerId = kads[1].switch.peerInfo.peerId
+    let peerId = kads[1].switch.peerId
     await kads[0].msgSender.stop()
-    kads[0].admitPeers(
-      @[PeerInfo(peerId: peerId, addrs: kads[1].switch.peerInfo.addrs)]
-    )
+    kads[0].admitPeers(@[PeerInfo(peerId: peerId, addrs: kads[1].switch.peerAddrs)])
 
     check:
       kads[0].admissionProbes.len == 0

@@ -92,7 +92,7 @@ suite "AutoTLS against a local ACME server and broker", timeout = 3 * IssueTimeo
     let cert = (await issuerService.getCertWhenReady().wait(IssueTimeout)).get()
 
     let server = makeStandardSwitchBuilder(@[TcpAutoAddress, WssAutoAddress])
-      .withPrivateKey(issuer.peerInfo.privateKey)
+      .withPrivateKey(issuer.localPeerInfo.privateKey)
       .withAutotls(newAutotlsConfig())
       .withYamux()
       .build()
@@ -117,11 +117,11 @@ suite "AutoTLS against a local ACME server and broker", timeout = 3 * IssueTimeo
       .initTAddress()
       .tryGet().port
     let serverDomain =
-      NodeIP.replace('.', '-') & "." & encodePeerId(server.peerInfo.peerId).get() & "." &
+      NodeIP.replace('.', '-') & "." & encodePeerId(server.peerId).get() & "." &
       DefaultDomainSuffix
 
     await client.connect(
-      server.peerInfo.peerId, @[ma("/dns4/" & serverDomain & "/tcp/" & $port & "/wss")]
+      server.peerId, @[ma("/dns4/" & serverDomain & "/tcp/" & $port & "/wss")]
     )
     check client.isConnected(server)
     checkUntilTimeout:

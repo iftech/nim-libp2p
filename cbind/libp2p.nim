@@ -55,9 +55,10 @@ type LibP2P* = ref object
   kad: Opt[KadDHT]
   relayClient: Opt[RelayClient]
   topicHandlers: Table[string, TopicHandler]
-  customProtocols: Table[string, LPProtocol]
+  customProtocols: Table[ProtoCodec, LPProtocol]
   streams: StreamRegistry
   running: bool
+  discoStop: Future[void]
 
 declareLibrary("libp2p", LibP2P)
 
@@ -197,6 +198,7 @@ type DecodeXprRequest {.ffi.} = object
 type LookupRequest {.ffi.} = object
   serviceId: string
   serviceData: seq[byte]
+  timeoutMs: int64 ## past it, the lookup returns the records found so far
 
 type ReservationResponse {.ffi.} = object
   addrs: seq[string]
@@ -258,9 +260,13 @@ const PubsubDropDepth = EventQueueCapacity * 3 div 4
 var droppingEvents {.threadvar.}: bool
 
 proc admitEvent(event: string, limit = EventQueueCapacity): bool =
-  # A full queue marks the library stuck for good; only this thread enqueues.
+  # Only this thread enqueues, so the queue cannot grow between check and send.
   let q = ffiCurrentEventQueue
-  if not q.isNil() and q[].eventQueueLen() < limit:
+  var queued = limit
+  if not q.isNil():
+    withLock q[].lock:
+      queued = q[].count
+  if queued < limit:
     droppingEvents = false
     return true
 
@@ -613,9 +619,8 @@ proc libp2pPublicKey*(lib: LibP2P): Future[Result[seq[byte], string]] {.ffi.} =
   ok(rawBytes)
 
 func callTimeout(timeoutMs: int64): Duration =
-  ## The caller's limit on one call; `<= 0` leaves only libp2p's own timeouts.
-  ## nim-ffi never cancels a handler, so nothing else limits the call.
-  if timeoutMs <= 0:
+  ## The caller's limit on one call; out of range leaves only libp2p's own timeouts.
+  if timeoutMs <= 0 or timeoutMs > MaxDurationMs:
     InfiniteDuration
   else:
     chronos.milliseconds(timeoutMs)
@@ -693,9 +698,9 @@ proc libp2pDial*(
   # connection the caller did not open.
   let dialing =
     if multiaddresses.len == 0:
-      lib.switch.dial(peerId, req.proto)
+      lib.switch.dial(peerId, ProtoCodec(req.proto))
     else:
-      lib.switch.dial(peerId, multiaddresses, @[req.proto], req.forceDial)
+      lib.switch.dial(peerId, multiaddresses, @[ProtoCodec(req.proto)], req.forceDial)
   let stream =
     try:
       await dialing.wait(callTimeout(req.timeoutMs))
@@ -716,7 +721,7 @@ proc libp2pDialCircuitRelay*(
     return err(error)
   let stream =
     try:
-      await lib.switch.dial(dstPeerId, @[relayCircuitAddr], req.proto).wait(
+      await lib.switch.dial(dstPeerId, @[relayCircuitAddr], ProtoCodec(req.proto)).wait(
         callTimeout(req.timeoutMs)
       )
     except AsyncTimeoutError:
@@ -853,14 +858,15 @@ proc libp2pMountProtocol*(
   if lib.switch.isNil():
     return err("libp2p switch is not initialized")
 
+  let codec = ProtoCodec(proto)
   let peerInfo = lib.switch.peerInfo
-  if lib.customProtocols.hasKey(proto) or proto in peerInfo.protocols:
+  if lib.customProtocols.hasKey(codec) or codec in peerInfo.protocols:
     return err(proto, "protocol already mounted")
 
   # Capture the registry ref, not `lib`: a closure over `lib` stored back into `lib.customProtocols` would cycle and leak under `--mm:refc`.
   let streams = lib.streams
   proc handle(
-      stream: Stream, selectedProto: string
+      stream: Stream, selectedProto: ProtoCodec
   ) {.async: (raises: [CancelledError]).} =
     if streams.closed:
       return
@@ -875,7 +881,7 @@ proc libp2pMountProtocol*(
       discard streams.release(streamId)
     onIncomingStream(
       IncomingStreamEvent(
-        proto: selectedProto, streamId: streamId, peerId: $stream.peerId
+        proto: $selectedProto, streamId: streamId, peerId: $stream.peerId
       )
     )
     if not await releaseWaiter.withTimeout(StreamReleaseTimeoutMs.milliseconds):
@@ -883,7 +889,7 @@ proc libp2pMountProtocol*(
         streamId, peerId = shortLog(stream.peerId)
       await stream.reset()
 
-  let mountedProtocol = LPProtocol.new(codecs = @[proto], handler = handle)
+  let mountedProtocol = LPProtocol.new(codecs = @[codec], handler = handle)
   await mountedProtocol.start()
 
   try:
@@ -892,7 +898,7 @@ proc libp2pMountProtocol*(
     await mountedProtocol.stop()
     return err(e)
 
-  lib.customProtocols[proto] = mountedProtocol
+  lib.customProtocols[codec] = mountedProtocol
   ok(true)
 
 proc libp2pGossipsubPublish*(
@@ -1087,11 +1093,29 @@ proc runningServiceDiscovery(lib: LibP2P): Result[ServiceDiscovery, string] =
     return err("switch not started; call libp2p_ctx_start first")
   ok(ServiceDiscovery(kad))
 
+const DiscoStoppingErr =
+  "service discovery stopping; wait for libp2p_ctx_service_disco_stop to complete"
+
+func discoStopping(lib: LibP2P): bool =
+  # KadDHT.stop clears `started` before its teardown ends, so the flags cannot tell.
+  not lib.discoStop.isNil() and not lib.discoStop.finished()
+
+proc startedServiceDiscovery(lib: LibP2P): Result[ServiceDiscovery, string] =
+  let disco = runningServiceDiscovery(lib).valueOr:
+    return err(error)
+  if lib.discoStopping():
+    return err(DiscoStoppingErr)
+  if not disco.started:
+    return err("service discovery stopped; call libp2p_ctx_service_disco_start first")
+  if disco.stopping:
+    return err(DiscoStoppingErr)
+  ok(disco)
+
 proc libp2pKadRandomRecords*(
     lib: LibP2P
 ): Future[Result[ExtendedRecordsResponse, string]] {.ffi.} =
   ## Extended peer records collected from a random DHT walk.
-  let disco = runningServiceDiscovery(lib).valueOr:
+  let disco = startedServiceDiscovery(lib).valueOr:
     return err(error)
   let records = await disco.lookupRandom()
   ok(toExtendedRecordsResponse(records))
@@ -1100,14 +1124,21 @@ proc libp2pServiceDiscoStart*(lib: LibP2P): Future[Result[bool, string]] {.ffi.}
   ## Resumes discovery after `libp2p_ctx_service_disco_stop`; `libp2p_ctx_start` already starts it.
   let disco = runningServiceDiscovery(lib).valueOr:
     return err(error)
+  if lib.discoStopping() or (disco.stopping and disco.started):
+    return err(DiscoStoppingErr)
   await disco.start()
   ok(true)
 
 proc libp2pServiceDiscoStop*(lib: LibP2P): Future[Result[bool, string]] {.ffi.} =
-  ## Stops the discovery loops while the switch keeps running.
+  ## Stops discovery while the switch runs; the other discovery calls fail until a resume.
+  ## `libp2p_ctx_service_disco_start` registers the kept adverts again.
   let disco = runningServiceDiscovery(lib).valueOr:
     return err(error)
-  await disco.stop()
+  if lib.discoStopping():
+    return err(DiscoStoppingErr)
+  let stopFut = disco.stop()
+  lib.discoStop = stopFut
+  await stopFut
   ok(true)
 
 proc libp2pServiceDiscoStartAdvertising*(
@@ -1116,7 +1147,7 @@ proc libp2pServiceDiscoStartAdvertising*(
   ## Advertises `serviceId` in this node's record, or publishes a non-empty
   ## `advertisement` (a signed XPR that must list `serviceId`) under its signer's key.
   ## A second call for the same `serviceId` replaces the advertisement.
-  let disco = runningServiceDiscovery(lib).valueOr:
+  let disco = startedServiceDiscovery(lib).valueOr:
     return err(error)
 
   disco.startAdvertising(
@@ -1131,7 +1162,7 @@ proc libp2pServiceDiscoStopAdvertising*(
     lib: LibP2P, serviceId: string
 ): Future[Result[bool, string]] {.ffi.} =
   ## Stops advertising `serviceId`.
-  let disco = runningServiceDiscovery(lib).valueOr:
+  let disco = startedServiceDiscovery(lib).valueOr:
     return err(error)
   await disco.stopAdvertising(serviceId)
   ok(true)
@@ -1139,17 +1170,16 @@ proc libp2pServiceDiscoStopAdvertising*(
 proc libp2pServiceDiscoRegisterInterest*(
     lib: LibP2P, serviceId: string
 ): Future[Result[bool, string]] {.ffi.} =
-  ## Registers interest in `serviceId` so its providers are cached locally.
-  let disco = runningServiceDiscovery(lib).valueOr:
+  ## Registers interest in `serviceId`; false when it is already registered.
+  let disco = startedServiceDiscovery(lib).valueOr:
     return err(error)
-  discard disco.registerInterest(serviceId)
-  ok(true)
+  ok(disco.registerInterest(serviceId))
 
 proc libp2pServiceDiscoUnregisterInterest*(
     lib: LibP2P, serviceId: string
 ): Future[Result[bool, string]] {.ffi.} =
   ## Drops the interest previously registered for `serviceId`.
-  let disco = runningServiceDiscovery(lib).valueOr:
+  let disco = startedServiceDiscovery(lib).valueOr:
     return err(error)
   disco.unregisterInterest(serviceId)
   ok(true)
@@ -1158,10 +1188,10 @@ proc libp2pServiceDiscoLookup*(
     lib: LibP2P, req: LookupRequest
 ): Future[Result[ExtendedRecordsResponse, string]] {.ffi.} =
   ## Looks up the extended peer records advertising `serviceId`.
-  let disco = runningServiceDiscovery(lib).valueOr:
+  let disco = startedServiceDiscovery(lib).valueOr:
     return err(error)
   let service = ServiceInfo(id: req.serviceId, data: Opt.some(req.serviceData))
-  let res = await disco.lookup(service)
+  let res = await disco.lookup(service, callTimeout(req.timeoutMs))
   let ads = res.valueOr:
     return err(error)
   ok(toExtendedRecordsResponse(ads))
@@ -1170,7 +1200,7 @@ proc libp2pServiceDiscoRandomLookup*(
     lib: LibP2P
 ): Future[Result[ExtendedRecordsResponse, string]] {.ffi.} =
   ## Extended peer records from a random walk, whatever they advertise.
-  let disco = runningServiceDiscovery(lib).valueOr:
+  let disco = startedServiceDiscovery(lib).valueOr:
     return err(error)
   let records = await disco.lookupRandom()
   ok(toExtendedRecordsResponse(records))
@@ -1201,7 +1231,9 @@ proc libp2pCreateXpr*(
 
   let peerRecord = ExtendedPeerRecord.init(peerInfo.peerId, addresses, seqNo, services)
 
-  let xpr = SignedExtendedPeerRecord.build(peerInfo.privateKey, peerRecord).valueOr:
+  let xpr = SignedExtendedPeerRecord.build(
+    lib.switch.localPeerInfo.privateKey, peerRecord
+  ).valueOr:
     return err(error)
 
   ok(xpr.encode())
@@ -1258,7 +1290,7 @@ proc libp2pPeerstoreGetPeerInfo*(
   try:
     var entry = PeerStoreEntryResponse(peerId: $pid)
     entry.addrs = peerStore[AddressBook][pid].mapIt($it)
-    entry.protocols = peerStore[ProtoBook][pid]
+    entry.protocols = peerStore[ProtoBook][pid].mapIt($it)
     if peerStore[KeyBook].contains(pid):
       entry.publicKey = peerStore[KeyBook][pid].getBytes().valueOr:
         seq[byte].default
@@ -1283,7 +1315,7 @@ proc libp2pPeerstoreAddPeer*(
   let peerStore = lib.switch.peerStore
   peerStore[AddressBook].extend(pid, addrs)
   if req.protocols.len > 0:
-    peerStore[ProtoBook].extend(pid, req.protocols)
+    peerStore[ProtoBook].extend(pid, req.protocols.mapIt(ProtoCodec(it)))
   ok(true)
 
 proc libp2pPeerstoreSetPeerAddresses*(
@@ -1305,7 +1337,7 @@ proc libp2pPeerstoreSetPeerProtocols*(
   ## Replaces the peer store's protocol list for `peerId`.
   let pid = PeerId.init(req.peerId).valueOr:
     return err(error)
-  lib.switch.peerStore[ProtoBook][pid] = req.protocols
+  lib.switch.peerStore[ProtoBook][pid] = req.protocols.mapIt(ProtoCodec(it))
   ok(true)
 
 proc libp2pPeerstoreDeletePeer*(

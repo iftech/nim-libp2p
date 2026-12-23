@@ -40,6 +40,13 @@ The identity key is Ed25519, not the crypto module's default ECDSA: when
 these programs were written (July 2026) py-libp2p did not deserialize ECDSA
 identity keys.
 
+## In CI
+
+The `run-noise-pq-interop` job in `.github/workflows/interop.yml` builds both
+programs and runs the Nim dialer against the Nim listener. It fails if either
+exits with a non-zero code. It does not cover the other three
+implementations; the matrix below does.
+
 ## Results
 
 These two programs are the Nim side of a 4x4 matrix with the TypeScript,

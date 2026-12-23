@@ -48,6 +48,18 @@ suite "PrivateKey testing tools":
     let key = PrivateKey.random()
     check key.getPublicKey().isOk()
 
+  test "random key pair has matching keys":
+    let pair = KeyPair.random()
+    check pair.seckey.getPublicKey().get() == pair.pubkey
+
+  test "random key pair uses the requested scheme":
+    for scheme in SupportedSchemes - {PKScheme.RSA}:
+      let pair = KeyPair.random(scheme)
+      check:
+        pair.seckey.scheme == scheme
+        pair.pubkey.scheme == scheme
+        pair.seckey.getPublicKey().get() == pair.pubkey
+
   test "random generates keys with the requested scheme":
     when supported(PKScheme.Ed25519):
       check PrivateKey.random(PKScheme.Ed25519).scheme == PKScheme.Ed25519

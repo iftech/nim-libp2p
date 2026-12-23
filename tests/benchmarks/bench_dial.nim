@@ -60,7 +60,7 @@ proc bench(src: Switch, peerId: PeerId, scenario: Scenario) {.async.} =
     let addrs = stalls.mapIt(it.address) & scenario.address
     for ranking in [false, true]:
       let dialer = Dialer.new(
-        src.peerInfo.peerId,
+        src.peerId,
         src.connManager,
         src.peerStore,
         src.transports,
@@ -83,10 +83,8 @@ proc main() {.async.} =
   await dst.start()
 
   let scenarios = [
-    Scenario(transport: "tcp", address: dst.peerInfo.addrs.filterIt(TCP.match(it))[0]),
-    Scenario(
-      transport: "quic", address: dst.peerInfo.addrs.filterIt(QUIC_V1.match(it))[0]
-    ),
+    Scenario(transport: "tcp", address: dst.peerAddrs.filterIt(TCP.match(it))[0]),
+    Scenario(transport: "quic", address: dst.peerAddrs.filterIt(QUIC_V1.match(it))[0]),
   ]
 
   echo &"dial timeout {dialBenchTimeoutMs} ms, {dialBenchRounds} rounds, " &
@@ -94,6 +92,6 @@ proc main() {.async.} =
   echo "| good  |   N | ranking | ok  | p50 ms  | max ms  |"
   echo "|-------|----:|---------|-----|--------:|--------:|"
   for scenario in scenarios:
-    await src.bench(dst.peerInfo.peerId, scenario)
+    await src.bench(dst.peerId, scenario)
 
 waitFor main()

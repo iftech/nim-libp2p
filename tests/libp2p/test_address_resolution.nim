@@ -10,11 +10,11 @@ import
 import ../tools/[unittest, switch_builder, multiaddress, lifecycle]
 
 type AddressConsumerProtocol = ref object of LPProtocol
-  peerInfo: PeerInfo
+  localPeerInfo: LocalPeerInfo
   observed: seq[MultiAddress]
 
 method start*(self: AddressConsumerProtocol) {.async: (raises: [CancelledError]).} =
-  self.observed = self.peerInfo.addrs
+  self.observed = self.localPeerInfo.current().addrs
   await procCall start(LPProtocol(self))
 
 type MappingService = ref object of Service
@@ -160,16 +160,17 @@ suite "Explicit address resolution":
     switch.services.add(first)
     switch.services.add(second)
     var publications: int
-    switch.peerInfo.addObserver(
-      proc(peer: PeerInfo) =
-        inc publications
+    switch.localPeerInfo.addObserver(
+      proc(peer: PeerInfo, kind: PeerInfoChangeKind) =
+        if kind == PeerInfoChangeKind.AddressesChanged:
+          inc publications
     )
     await switch.start()
     check:
       publications == 1
       first.calls == 1
       second.calls == 1
-      switch.peerInfo.addrs.len == switch.addressManager.boundAddrs.len + 2
+      switch.peerAddrs.len == switch.addressManager.boundAddrs.len + 2
     let revision = switch.addressManager.revision
     await switch.stop()
     check:
@@ -186,9 +187,10 @@ suite "Explicit address resolution":
     service.fail = true
     switch.services.add(service)
     var publications: int
-    switch.peerInfo.addObserver(
-      proc(peer: PeerInfo) =
-        inc publications
+    switch.localPeerInfo.addObserver(
+      proc(peer: PeerInfo, kind: PeerInfoChangeKind) =
+        if kind == PeerInfoChangeKind.AddressesChanged:
+          inc publications
     )
     expect LPError:
       await switch.start()
@@ -206,9 +208,10 @@ suite "Explicit address resolution":
     service.gate = newAsyncEvent()
     switch.services.add(service)
     var publications: int
-    switch.peerInfo.addObserver(
-      proc(peer: PeerInfo) =
-        inc publications
+    switch.localPeerInfo.addObserver(
+      proc(peer: PeerInfo, kind: PeerInfoChangeKind) =
+        if kind == PeerInfoChangeKind.AddressesChanged:
+          inc publications
     )
     let pending = switch.start()
     await service.entered.wait()
@@ -230,9 +233,10 @@ suite "Explicit address resolution":
     service.gate = newAsyncEvent()
     switch.services.add(service)
     var publications: int
-    switch.peerInfo.addObserver(
-      proc(peer: PeerInfo) =
-        inc publications
+    switch.localPeerInfo.addObserver(
+      proc(peer: PeerInfo, kind: PeerInfoChangeKind) =
+        if kind == PeerInfoChangeKind.AddressesChanged:
+          inc publications
     )
     let pending = switch.start()
     await service.entered.wait()
@@ -372,11 +376,11 @@ suite "Explicit address resolution":
     firstGate.fire()
     checkUntilTimeout:
       calls == 2
-    check candidate in switch.peerInfo.addrs
+    check candidate in switch.peerAddrs
     secondGate.fire()
     await pending
     checkUntilTimeout:
-      switch.peerInfo.addressRevision == switch.addressManager.revision
+      switch.localPeerInfo.addressRevision == switch.addressManager.revision
 
   asyncTest "explicit refresh sees external mapper changes":
     let switch = makeStandardSwitch(ma("/memorytransport/*"))
@@ -394,10 +398,10 @@ suite "Explicit address resolution":
       AddrSource.PortMapped,
     )
     await switch.refreshAddresses()
-    check extra notin switch.peerInfo.addrs
+    check extra notin switch.peerAddrs
     includeExtra = true
     await switch.refreshAddresses()
-    check extra in switch.peerInfo.addrs
+    check extra in switch.peerAddrs
 
   asyncTest "cancelling a refresh caller leaves the shared worker running":
     let switch = makeStandardSwitch(ma("/memorytransport/*"))
@@ -423,7 +427,7 @@ suite "Explicit address resolution":
     check not other.finished()
     gate.fire()
     await other
-    check extra in switch.peerInfo.addrs
+    check extra in switch.peerAddrs
 
   asyncTest "an unpublished resolution does not consume a pending publication":
     let switch = makeStandardSwitch(ma("/memorytransport/*"))
@@ -432,23 +436,23 @@ suite "Explicit address resolution":
     switch.addressManager.setAnnouncedAddrs(announced)
     check not (await switch.addressManager.resolve()).stale
     checkUntilTimeout:
-      switch.peerInfo.addrs == announced
-      switch.peerInfo.addressRevision == switch.addressManager.revision
+      switch.peerAddrs == announced
+      switch.localPeerInfo.addressRevision == switch.addressManager.revision
 
   asyncTest "refresh before startup defers publication":
     let switch = makeStandardSwitch(ma("/memorytransport/*"))
     await switch.refreshAddresses()
     check:
-      switch.peerInfo.addrs.len == 0
-      switch.peerInfo.addressRevision < switch.addressManager.revision
+      switch.peerAddrs.len == 0
+      switch.localPeerInfo.addressRevision < switch.addressManager.revision
       not switch.addressManager.isRunning
 
   asyncTest "protocol startup sees the final initial publication":
     let switch = makeStandardSwitch(ma("/memorytransport/*"))
-    let protocol = AddressConsumerProtocol(peerInfo: switch.peerInfo)
-    protocol.codec = "/test/address-consumer/1.0.0"
+    let protocol = AddressConsumerProtocol(localPeerInfo: switch.localPeerInfo)
+    protocol.codec = ProtoCodec("/test/address-consumer/1.0.0")
     protocol.handler = proc(
-        stream: Stream, proto: string
+        stream: Stream, proto: ProtoCodec
     ) {.async: (raises: [CancelledError]).} =
       discard
 
@@ -457,5 +461,5 @@ suite "Explicit address resolution":
 
     check:
       protocol.observed.len > 0
-      protocol.observed == switch.peerInfo.addrs
+      protocol.observed == switch.peerAddrs
       protocol.observed == switch.addressManager.boundAddrs

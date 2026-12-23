@@ -4,6 +4,7 @@
 {.push raises: [].}
 
 import chronos, results, chronicles
+import ../../protocodec
 import nimcrypto/[utils, sha2, hmac]
 import ../../stream/[connection]
 import ../../peerid
@@ -16,9 +17,9 @@ import secure, noisecommon, ../../crypto/[crypto, chacha20poly1305, curve25519]
 # public here, and keep the key-bearing state and handshake helpers internal.
 export noisecommon except
   KeyPair, CipherState, SymmetricState, HandshakeResult, HandshakeTimeout, genKeyPair,
-  dh, hasKey, init, mixKey, mixHash, encryptAndHash, decryptAndHash, toHandshakeResult,
-  receiveHSMessage, sendHSMessage, encodeHandshakePayload, newNoiseConnection, `$`,
-  writeValue, RemoteIdentity, authenticateRemote
+  hasKey, init, mixKey, mixKeyDh, mixHash, encryptAndHash, decryptAndHash,
+  toHandshakeResult, receiveHSMessage, sendHSMessage, encodeHandshakePayload,
+  newNoiseConnection, `$`, writeValue, RemoteIdentity, authenticateRemote
 
 when defined(libp2p_dump):
   import ../../utils/debug
@@ -28,7 +29,7 @@ logScope:
 
 const
   # https://godoc.org/github.com/libp2p/go-libp2p-noise#pkg-constants
-  NoiseCodec* = "/noise"
+  NoiseCodec* = ProtoCodec("/noise") ## Protocol id of Noise.
 
   ProtocolXXName = "Noise_XX_25519_ChaChaPoly_SHA256"
 
@@ -51,7 +52,7 @@ type
     localPublicKey: seq[byte]
     noiseKeys: noisecommon.KeyPair
     commonPrologue: seq[byte]
-    muxers: seq[string]
+    muxers: seq[ProtoCodec]
     outgoing: bool
 
 redactType(HandshakeState, exported = false)
@@ -77,29 +78,29 @@ template write_s(): untyped =
 template dh_ee(): untyped =
   trace "Noise dh ee"
   # Calls MixKey(DH(e, re)).
-  hs.ss.mixKey(dh(hs.e.privateKey, hs.re))
+  hs.ss.mixKeyDh(hs.e.privateKey, hs.re)
 
 template dh_es(): untyped =
   trace "Noise dh es"
   # Calls MixKey(DH(e, rs)) if initiator, MixKey(DH(s, re)) if responder.
   when initiator:
-    hs.ss.mixKey(dh(hs.e.privateKey, hs.rs))
+    hs.ss.mixKeyDh(hs.e.privateKey, hs.rs)
   else:
-    hs.ss.mixKey(dh(hs.s.privateKey, hs.re))
+    hs.ss.mixKeyDh(hs.s.privateKey, hs.re)
 
 template dh_se(): untyped =
   trace "Noise dh se"
   # Calls MixKey(DH(s, re)) if initiator, MixKey(DH(e, rs)) if responder.
   when initiator:
-    hs.ss.mixKey(dh(hs.s.privateKey, hs.re))
+    hs.ss.mixKeyDh(hs.s.privateKey, hs.re)
   else:
-    hs.ss.mixKey(dh(hs.e.privateKey, hs.rs))
+    hs.ss.mixKeyDh(hs.e.privateKey, hs.rs)
 
 # might be used for other token/handshakes
 template dh_ss(): untyped {.used.} =
   trace "Noise dh ss"
   # Calls MixKey(DH(s, rs)).
-  hs.ss.mixKey(dh(hs.s.privateKey, hs.rs))
+  hs.ss.mixKeyDh(hs.s.privateKey, hs.rs)
 
 template read_e(): untyped =
   trace "Noise read e", size = msg.len
@@ -251,7 +252,7 @@ proc new*(
     privateKey: PrivateKey,
     outgoing: bool = true,
     commonPrologue: seq[byte] = @[],
-    muxers: seq[string] = @[],
+    muxers: seq[ProtoCodec] = @[],
 ): T =
   let pkBytes = privateKey
     .getPublicKey()

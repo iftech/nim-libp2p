@@ -3,7 +3,7 @@
 
 {.used.}
 
-import std/importutils
+import std/[importutils, sets]
 import chronos, metrics, sequtils, results, stew/byteutils
 import
   ../../libp2p/[
@@ -11,6 +11,7 @@ import
     dialcandidate,
     muxers/muxer,
     nameresolving/mockresolver,
+    nameresolving/nameresolver,
     peerstore,
     rankeddial,
     stream/bridgestream,
@@ -28,6 +29,10 @@ import
 
 privateAccess(PeerStore)
 
+const ImmediateBackoff =
+  DialBackoffConfig(tolerance: 0, base: 1.minutes, factor: 2, maxDelay: 1.minutes)
+  ## One failure holds an address or a peer off for the rest of the test.
+
 proc replaceIdentifyHandler(sw: Switch, handler: LPProtoHandler) =
   for holder in sw.ms.handlers:
     if IdentifyCodec in holder.protos:
@@ -35,7 +40,7 @@ proc replaceIdentifyHandler(sw: Switch, handler: LPProtoHandler) =
 
 proc stallIdentify(sw: Switch) =
   ## Never answer identify, so only the identify budget can end the dial.
-  proc stall(stream: Stream, proto: string) {.async: (raises: [CancelledError]).} =
+  proc stall(stream: Stream, proto: ProtoCodec) {.async: (raises: [CancelledError]).} =
     await stream.join()
 
   sw.replaceIdentifyHandler(stall)
@@ -43,7 +48,7 @@ proc stallIdentify(sw: Switch) =
 proc stallAfterIdentify(sw: Switch) =
   ## Answer identify, then hold the stream open so no EOF ever arrives.
   let pusher = IdentifyPush.new()
-  proc hold(stream: Stream, proto: string) {.async: (raises: [CancelledError]).} =
+  proc hold(stream: Stream, proto: ProtoCodec) {.async: (raises: [CancelledError]).} =
     try:
       await pusher.push(sw.peerInfo, stream)
     except LPStreamError:
@@ -76,13 +81,39 @@ proc rankedDialMetrics(): RankedDialMetrics =
 
 proc makeRankedDialer(src: Switch, transports: seq[Transport]): Dialer =
   Dialer.new(
-    src.peerInfo.peerId,
-    src.connManager,
-    src.peerStore,
-    transports,
-    src.ms,
-    dialRanking = true,
+    src.peerId, src.connManager, src.peerStore, transports, src.ms, dialRanking = true
   )
+
+proc makeDialer(
+    transport: Transport,
+    resolver: NameResolver,
+    dialRanking = false,
+    dialBackoff = Opt.none(DialBackoffConfig),
+): Dialer =
+  Dialer.new(
+    PeerId.random(),
+    ConnManager.new(),
+    PeerStore.new(nil),
+    @[transport],
+    MultistreamSelect.new(),
+    resolver,
+    dialRanking = dialRanking,
+    dialBackoff = dialBackoff,
+  )
+
+type BackoffCase = object
+  label: string
+  held, fresh: seq[MultiAddress]
+  heldDialed, freshDialed: HashSet[MultiAddress]
+
+template dialedBy(
+    transport: FailingDialTransport, body: untyped
+): HashSet[MultiAddress] =
+  ## The addresses that one failed dial reaches the transport with.
+  transport.dialedAddrs.setLen(0)
+  expect DialFailedError:
+    body
+  transport.dialedAddrs.toHashSet()
 
 suite "Dialer":
   teardown:
@@ -96,13 +127,13 @@ suite "Dialer":
     await dst.start()
 
     await src.connect(dst)
-    check src.connManager.connCount(dst.peerInfo.peerId) == 1
+    check src.connManager.connCount(dst.peerId) == 1
 
     await src.connect(dst)
-    check src.connManager.connCount(dst.peerInfo.peerId) == 1
+    check src.connManager.connCount(dst.peerId) == 1
 
     await src.connect(dst, true, false)
-    check src.connManager.connCount(dst.peerInfo.peerId) == 2
+    check src.connManager.connCount(dst.peerId) == 2
 
     await allFutures(src.stop(), dst.stop())
 
@@ -127,7 +158,7 @@ suite "Dialer":
 
     expect DialFailedError:
       await src.connect(dst)
-    check src.peerInfo.peerId notin dst.connManager.connectedPeers()
+    check src.peerId notin dst.connManager.connectedPeers()
 
     await allFuturesRaising(switches.mapIt(it.stop()))
 
@@ -159,7 +190,7 @@ suite "Dialer":
       await stall.stop()
 
     let dialer = Dialer.new(
-      src.peerInfo.peerId,
+      src.peerId,
       src.connManager,
       src.peerStore,
       src.transports,
@@ -183,7 +214,7 @@ suite "Dialer":
     await dst.start()
 
     let dialer = Dialer.new(
-      src.peerInfo.peerId,
+      src.peerId,
       src.connManager,
       src.peerStore,
       src.transports,
@@ -201,9 +232,9 @@ suite "Dialer":
 
     await stall.waitAccepted()
 
-    let dialed = await dialer.connect(dst.peerInfo.addrs[0], allowUnknownPeerId = true)
+    let dialed = await dialer.connect(dst.peerAddrs[0], allowUnknownPeerId = true)
 
-    check dialed == dst.peerInfo.peerId
+    check dialed == dst.peerId
 
   asyncTest "Ranked dialing stops at the candidate limit":
     let src = makeStandardSwitch()
@@ -213,7 +244,7 @@ suite "Dialer":
 
     let transport = FailingDialTransport.new(Upgrade(), rng())
     let dialer = Dialer.new(
-      src.peerInfo.peerId,
+      src.peerId,
       src.connManager,
       src.peerStore,
       @[Transport(transport)],
@@ -230,29 +261,88 @@ suite "Dialer":
 
     check transport.dialedAddrs.len == MaxDialCandidates
 
-  asyncTest "Dialing without ranking tries every address":
-    let src = makeStandardSwitch()
-    await src.start()
-    defer:
-      await src.stop()
+  asyncTest "Dialing without ranking stops at the candidate limit":
+    let resolver = MockResolver.new()
+    resolver.ipResponses[("many.test", false)] =
+      (0 ..< MaxDialCandidates * 2).mapIt("192.0.2." & $it)
 
-    let transport = FailingDialTransport.new(Upgrade(), rng())
-    let dialer = Dialer.new(
-      src.peerInfo.peerId,
-      src.connManager,
-      src.peerStore,
-      @[Transport(transport)],
-      src.ms,
-    )
+    # Each name stays under the limit, so only the shared count can stop the dial.
+    const IpsPerName = MaxDialCandidates div 2 + 1
+    for subnet, name in ["first.test", "second.test"]:
+      resolver.ipResponses[(name, false)] =
+        (0 ..< IpsPerName).mapIt("198.51." & $subnet & "." & $it)
 
-    var addrs: seq[MultiAddress]
-    for i in 0 ..< MaxDialCandidates * 2:
-      addrs.add(ma("/memorytransport/addr-" & $i))
+    let wire = (0 ..< MaxDialCandidates * 2).mapIt(ma("/memorytransport/addr-" & $it))
+    for addrs in [
+      wire,
+      @[ma("/dns4/many.test/tcp/4001")],
+      @[ma("/dns4/first.test/tcp/4001"), ma("/dns4/second.test/tcp/4001")],
+    ]:
+      checkpoint $addrs[0]
+      let transport = FailingDialTransport.new(Upgrade(), rng(), handlesAny = true)
+      let dialer = makeDialer(transport, resolver)
 
-    expect DialFailedError:
-      await dialer.connect(PeerId.random(), addrs)
+      expect DialFailedError:
+        await dialer.connect(PeerId.random(), addrs)
 
-    check transport.dialedAddrs.len == addrs.len
+      check len(transport.dialedAddrs) == MaxDialCandidates
+
+  asyncTest "Addresses on backoff do not count toward the candidate limit":
+    let resolver = MockResolver.new()
+    resolver.ipResponses[("held.test", false)] =
+      (0 ..< MaxDialCandidates).mapIt("192.0.2." & $it)
+    resolver.ipResponses[("fresh.test", false)] =
+      (0 ..< MaxDialCandidates).mapIt("198.51.100." & $it)
+
+    let
+      heldWire = (0 ..< MaxDialCandidates).mapIt(ma("/memorytransport/held-" & $it))
+      freshWire = (0 ..< MaxDialCandidates).mapIt(ma("/memorytransport/fresh-" & $it))
+      cases = [
+        BackoffCase(
+          label: "wire",
+          held: heldWire,
+          fresh: freshWire,
+          heldDialed: heldWire.toHashSet(),
+          freshDialed: freshWire.toHashSet(),
+        ),
+        BackoffCase(
+          label: "named",
+          held: @[ma("/dns4/held.test/tcp/4001")],
+          fresh: @[ma("/dns4/fresh.test/tcp/4001")],
+          heldDialed: resolver.ipResponses[("held.test", false)]
+            .mapIt(ma("/ip4/" & it & "/tcp/4001"))
+            .toHashSet(),
+          freshDialed: resolver.ipResponses[("fresh.test", false)]
+            .mapIt(ma("/ip4/" & it & "/tcp/4001"))
+            .toHashSet(),
+        ),
+      ]
+
+    for ranked in [false, true]:
+      for c in cases:
+        checkpoint c.label & ", ranked: " & $ranked
+        let
+          peerId = PeerId.random()
+          transport = FailingDialTransport.new(Upgrade(), rng(), handlesAny = true)
+          dialer = makeDialer(
+            transport, resolver, ranked, dialBackoff = Opt.some(ImmediateBackoff)
+          )
+
+        # tryDial backs the addresses off without failing the peer.
+        let tried = transport.dialedBy:
+          discard await dialer.tryDial(peerId, c.held)
+        let mixed = transport.dialedBy:
+          await dialer.connect(peerId, c.held & c.fresh)
+        let forced = transport.dialedBy:
+          await dialer.connect(peerId, c.held, forceDial = true)
+        let bypassed = transport.dialedBy:
+          await dialer.connect(peerId, c.held, bypassBackoff = true)
+
+        check:
+          tried == c.heldDialed
+          mixed == c.freshDialed
+          forced == c.heldDialed
+          bypassed == c.heldDialed
 
   asyncTest "Ranked dialing skips the addresses no transport handles":
     let src = makeStandardSwitch()
@@ -262,7 +352,7 @@ suite "Dialer":
 
     let transport = FailingDialTransport.new(Upgrade(), rng())
     let dialer = Dialer.new(
-      src.peerInfo.peerId,
+      src.peerId,
       src.connManager,
       src.peerStore,
       @[Transport(transport)],
@@ -292,7 +382,7 @@ suite "Dialer":
 
     let resolver = StallingResolver.new()
     let dialer = Dialer.new(
-      src.peerInfo.peerId,
+      src.peerId,
       src.connManager,
       src.peerStore,
       src.transports,
@@ -302,9 +392,9 @@ suite "Dialer":
     )
 
     let stalling = ma("/dnsaddr/stalls.example")
-    await dialer.connect(dst.peerInfo.peerId, @[stalling] & dst.peerInfo.addrs)
+    await dialer.connect(dst.peerId, @[stalling] & dst.peerAddrs)
 
-    check src.connManager.connCount(dst.peerInfo.peerId) == 1
+    check src.connManager.connCount(dst.peerId) == 1
     check resolver.cancelled
 
   asyncTest "Ranked dialing does not wait for a stalled sibling resolution":
@@ -318,10 +408,10 @@ suite "Dialer":
 
     let resolver = StallingResolver.new()
     resolver.txtResponses["_dnsaddr.mixed.example"] =
-      @["dnsaddr=" & $dst.peerInfo.addrs[0], "dnsaddr=/dns4/stalls.example/tcp/1234"]
+      @["dnsaddr=" & $dst.peerAddrs[0], "dnsaddr=/dns4/stalls.example/tcp/1234"]
 
     let dialer = Dialer.new(
-      src.peerInfo.peerId,
+      src.peerId,
       src.connManager,
       src.peerStore,
       src.transports,
@@ -332,9 +422,9 @@ suite "Dialer":
     )
 
     let mixed = MultiAddress.init("/dnsaddr/mixed.example").tryGet()
-    await dialer.connect(dst.peerInfo.peerId, @[mixed])
+    await dialer.connect(dst.peerId, @[mixed])
 
-    check src.connManager.connCount(dst.peerInfo.peerId) == 1
+    check src.connManager.connCount(dst.peerId) == 1
     check resolver.cancelled
 
   asyncTest "Ranked dialing dials a name that answers while another one stalls":
@@ -347,11 +437,10 @@ suite "Dialer":
       await allFutures(src.stop(), dst.stop())
 
     let resolver = StallingResolver.new()
-    resolver.txtResponses["_dnsaddr.good.example"] =
-      @["dnsaddr=" & $dst.peerInfo.addrs[0]]
+    resolver.txtResponses["_dnsaddr.good.example"] = @["dnsaddr=" & $dst.peerAddrs[0]]
 
     let dialer = Dialer.new(
-      src.peerInfo.peerId,
+      src.peerId,
       src.connManager,
       src.peerStore,
       src.transports,
@@ -363,9 +452,9 @@ suite "Dialer":
     let
       stalling = ma("/dnsaddr/stalls.example")
       good = ma("/dnsaddr/good.example")
-    await dialer.connect(dst.peerInfo.peerId, @[stalling, good])
+    await dialer.connect(dst.peerId, @[stalling, good])
 
-    check src.connManager.connCount(dst.peerInfo.peerId) == 1
+    check src.connManager.connCount(dst.peerId) == 1
     check resolver.cancelled
 
   asyncTest "Ranked dialing connects to a peer that advertises names only":
@@ -378,11 +467,10 @@ suite "Dialer":
       await allFutures(src.stop(), dst.stop())
 
     let resolver = MockResolver.new()
-    resolver.txtResponses["_dnsaddr.good.example"] =
-      @["dnsaddr=" & $dst.peerInfo.addrs[0]]
+    resolver.txtResponses["_dnsaddr.good.example"] = @["dnsaddr=" & $dst.peerAddrs[0]]
 
     let dialer = Dialer.new(
-      src.peerInfo.peerId,
+      src.peerId,
       src.connManager,
       src.peerStore,
       src.transports,
@@ -392,9 +480,9 @@ suite "Dialer":
     )
 
     let name = ma("/dnsaddr/good.example")
-    await dialer.connect(dst.peerInfo.peerId, @[name])
+    await dialer.connect(dst.peerId, @[name])
 
-    check src.connManager.connCount(dst.peerInfo.peerId) == 1
+    check src.connManager.connCount(dst.peerId) == 1
 
   asyncTest "Ranked dialing reaches the resolved addresses when the wire ones fail":
     let
@@ -406,12 +494,11 @@ suite "Dialer":
       await allFutures(src.stop(), dst.stop())
 
     let resolver = MockResolver.new()
-    resolver.txtResponses["_dnsaddr.good.example"] =
-      @["dnsaddr=" & $dst.peerInfo.addrs[0]]
+    resolver.txtResponses["_dnsaddr.good.example"] = @["dnsaddr=" & $dst.peerAddrs[0]]
 
     let failing = FailingDialTransport.new(Upgrade(), rng())
     let dialer = Dialer.new(
-      src.peerInfo.peerId,
+      src.peerId,
       src.connManager,
       src.peerStore,
       @[Transport(failing)] & src.transports,
@@ -423,10 +510,10 @@ suite "Dialer":
     let
       dead = ma("/memorytransport/addr-0")
       name = ma("/dnsaddr/good.example")
-    await dialer.connect(dst.peerInfo.peerId, @[dead, name])
+    await dialer.connect(dst.peerId, @[dead, name])
 
     check failing.dialedAddrs == @[dead]
-    check src.connManager.connCount(dst.peerInfo.peerId) == 1
+    check src.connManager.connCount(dst.peerId) == 1
 
   asyncTest "Ranked dialing gives up the lookups once the candidate limit is reached":
     let src = makeStandardSwitch()
@@ -438,7 +525,7 @@ suite "Dialer":
       resolver = StallingResolver.new()
       transport = FailingDialTransport.new(Upgrade(), rng())
       dialer = Dialer.new(
-        src.peerInfo.peerId,
+        src.peerId,
         src.connManager,
         src.peerStore,
         @[Transport(transport)],
@@ -470,7 +557,7 @@ suite "Dialer":
     let
       transport = FailingDialTransport.new(Upgrade(), rng(), handlesAny = true)
       dialer = Dialer.new(
-        src.peerInfo.peerId,
+        src.peerId,
         src.connManager,
         src.peerStore,
         @[Transport(transport)],
@@ -493,7 +580,7 @@ suite "Dialer":
 
     let transport = FailingDialTransport.new(Upgrade(), rng(), handlesAny = true)
     let dialer = Dialer.new(
-      src.peerInfo.peerId,
+      src.peerId,
       src.connManager,
       src.peerStore,
       @[Transport(transport)],
@@ -520,7 +607,7 @@ suite "Dialer":
     for ranked in [false, true]:
       let transport = FailingDialTransport.new(Upgrade(), rng(), handlesAny = true)
       let dialer = Dialer.new(
-        src.peerInfo.peerId,
+        src.peerId,
         src.connManager,
         src.peerStore,
         @[Transport(transport)],
@@ -552,7 +639,7 @@ suite "Dialer":
     for ranked in [false, true]:
       let transport = FailingDialTransport.new(Upgrade(), rng(), handlesAny = true)
       let dialer = Dialer.new(
-        src.peerInfo.peerId,
+        src.peerId,
         src.connManager,
         src.peerStore,
         @[Transport(transport)],
@@ -650,9 +737,9 @@ suite "Dialer":
       dialer = src.makeRankedDialer(@[Transport(stalling)] & src.transports)
       before = rankedDialMetrics()
 
-    await dialer.connect(dst.peerInfo.peerId, @[quic] & dst.peerInfo.addrs)
+    await dialer.connect(dst.peerId, @[quic] & dst.peerAddrs)
 
-    check src.connManager.connCount(dst.peerInfo.peerId) == 1
+    check src.connManager.connCount(dst.peerId) == 1
     check stalling.dialedAddrs == @[quic]
     check stalling.cancelledAddrs == @[quic]
     let after = rankedDialMetrics()
@@ -660,7 +747,7 @@ suite "Dialer":
       after.directWins == before.directWins + 1
       after.cancelled == before.cancelled + 1
       after.dials == before.dials + 1
-      after.candidates == before.candidates + float(1 + dst.peerInfo.addrs.len)
+      after.candidates == before.candidates + float(1 + dst.peerAddrs.len)
 
   asyncTest "An aborted ranked dial counts no cancelled attempts":
     let
@@ -677,8 +764,9 @@ suite "Dialer":
       dialer = src.makeRankedDialer(@[Transport(stalling)])
       before = rankedDialMetrics()
 
-    expect AsyncTimeoutError:
-      await dialer.connect(dst.peerInfo.peerId, @[quic]).wait(100.milliseconds)
+    check await dialer.connect(dst.peerId, @[quic]).isBlockedAfter(
+      100.milliseconds, cancel = true
+    )
 
     check stalling.cancelledAddrs == @[quic]
     check rankedDialMetrics().cancelled == before.cancelled
@@ -694,7 +782,7 @@ suite "Dialer":
 
     let transport = FailingDialTransport.new(Upgrade(), rng())
     let dialer = Dialer.new(
-      src.peerInfo.peerId,
+      src.peerId,
       src.connManager,
       src.peerStore,
       @[Transport(transport)],
@@ -724,19 +812,18 @@ suite "Dialer":
     let resolver = MockResolver.new()
     resolver.txtResponses["_dnsaddr.a.example"] = @["dnsaddr=/dnsaddr/b.example"]
     resolver.txtResponses["_dnsaddr.b.example"] = @[
-      "dnsaddr=" & $other.peerInfo.addrs[0] & "/p2p/" & $other.peerInfo.peerId,
-      "dnsaddr=" & $dst.peerInfo.addrs[0] & "/p2p/" & $dst.peerInfo.peerId,
+      "dnsaddr=" & $other.peerAddrs[0] & "/p2p/" & $other.peerId,
+      "dnsaddr=" & $dst.peerAddrs[0] & "/p2p/" & $dst.peerId,
     ]
 
     let dialer = Dialer.new(
-      src.peerInfo.peerId, src.connManager, src.peerStore, src.transports, src.ms,
-      resolver,
+      src.peerId, src.connManager, src.peerStore, src.transports, src.ms, resolver
     )
 
-    await dialer.connect(dst.peerInfo.peerId, @[ma("/dnsaddr/a.example")])
+    await dialer.connect(dst.peerId, @[ma("/dnsaddr/a.example")])
 
-    check src.connManager.connCount(dst.peerInfo.peerId) == 1
-    check src.connManager.connCount(other.peerInfo.peerId) == 0
+    check src.connManager.connCount(dst.peerId) == 1
+    check src.connManager.connCount(other.peerId) == 0
 
   asyncTest "An address that failed is skipped while it is on backoff":
     let src = makeStandardSwitch()
@@ -746,14 +833,12 @@ suite "Dialer":
 
     let transport = FailingDialTransport.new(Upgrade(), rng())
     let dialer = Dialer.new(
-      src.peerInfo.peerId,
+      src.peerId,
       src.connManager,
       src.peerStore,
       @[Transport(transport)],
       src.ms,
-      dialBackoff = Opt.some(
-        DialBackoffConfig(tolerance: 0, base: 1.minutes, factor: 2, maxDelay: 1.minutes)
-      ),
+      dialBackoff = Opt.some(ImmediateBackoff),
     )
 
     let address = MultiAddress.init("/memorytransport/addr-0").tryGet()
@@ -775,14 +860,12 @@ suite "Dialer":
 
     let transport = FailingDialTransport.new(Upgrade(), rng())
     let dialer = Dialer.new(
-      src.peerInfo.peerId,
+      src.peerId,
       src.connManager,
       src.peerStore,
       @[Transport(transport)],
       src.ms,
-      dialBackoff = Opt.some(
-        DialBackoffConfig(tolerance: 0, base: 1.minutes, factor: 2, maxDelay: 1.minutes)
-      ),
+      dialBackoff = Opt.some(ImmediateBackoff),
     )
 
     let addrs = @[MultiAddress.init("/memorytransport/addr-0").tryGet()]
@@ -802,14 +885,12 @@ suite "Dialer":
 
     let transport = FailingDialTransport.new(Upgrade(), rng())
     let dialer = Dialer.new(
-      src.peerInfo.peerId,
+      src.peerId,
       src.connManager,
       src.peerStore,
       @[Transport(transport)],
       src.ms,
-      dialBackoff = Opt.some(
-        DialBackoffConfig(tolerance: 0, base: 1.minutes, factor: 2, maxDelay: 1.minutes)
-      ),
+      dialBackoff = Opt.some(ImmediateBackoff),
     )
 
     let
@@ -838,14 +919,12 @@ suite "Dialer":
 
     let transport = FailingDialTransport.new(Upgrade(), rng())
     let dialer = Dialer.new(
-      src.peerInfo.peerId,
+      src.peerId,
       src.connManager,
       src.peerStore,
       @[Transport(transport)],
       src.ms,
-      dialBackoff = Opt.some(
-        DialBackoffConfig(tolerance: 0, base: 1.minutes, factor: 2, maxDelay: 1.minutes)
-      ),
+      dialBackoff = Opt.some(ImmediateBackoff),
     )
 
     let
@@ -882,7 +961,7 @@ suite "Dialer":
     await src.disconnect(dst)
     await src.connect(dst)
 
-    check src.connManager.connCount(dst.peerInfo.peerId) == 1
+    check src.connManager.connCount(dst.peerId) == 1
 
   asyncTest "Cancelling a dial at any point leaves nothing open", timeout = 90.seconds:
     let
@@ -895,8 +974,7 @@ suite "Dialer":
 
     var step = 0
     while true:
-      let dialFut =
-        src.dialer.dialAndUpgrade(Opt.some(dst.peerInfo.peerId), dst.peerInfo.addrs)
+      let dialFut = src.dialer.dialAndUpgrade(Opt.some(dst.peerId), dst.peerAddrs)
 
       if step == 0:
         discard # step 0 is cancelling right away
@@ -925,7 +1003,7 @@ suite "Dialer":
       await allFutures(src.stop(), dst.stop())
 
     let dialer = Dialer.new(
-      src.peerInfo.peerId,
+      src.peerId,
       src.connManager,
       src.peerStore,
       src.transports,
@@ -938,10 +1016,7 @@ suite "Dialer":
     for _ in 0 .. 1:
       expect DialFailedError:
         await dialer.connect(
-          dst.peerInfo.peerId,
-          dst.peerInfo.addrs,
-          forceDial = true,
-          reuseConnection = false,
+          dst.peerId, dst.peerAddrs, forceDial = true, reuseConnection = false
         )
 
   asyncTest "A remote that never closes the identify stream frees the dial":
@@ -968,7 +1043,7 @@ suite "Dialer":
   asyncTest "Cancelled negotiation resets its stream":
     let (stream, remote) = bridgedConnections()
     let dialer = Dialer.new(default(PeerId), nil, nil, @[], MultistreamSelect.new())
-    let negotiation = dialer.negotiateStream(stream, @["/test/1.0.0"])
+    let negotiation = dialer.negotiateStream(stream, @[ProtoCodec("/test/1.0.0")])
     defer:
       await stream.close()
       await remote.close()
@@ -980,7 +1055,7 @@ suite "Dialer":
   asyncTest "Malformed negotiation resets its stream":
     let (stream, remote) = bridgedConnections()
     let dialer = Dialer.new(default(PeerId), nil, nil, @[], MultistreamSelect.new())
-    let negotiation = dialer.negotiateStream(stream, @["/test/1.0.0"])
+    let negotiation = dialer.negotiateStream(stream, @[ProtoCodec("/test/1.0.0")])
     defer:
       await stream.close()
       await remote.close()
@@ -992,7 +1067,7 @@ suite "Dialer":
     check stream.wasResetLocally
 
   asyncTest "Known peer protocol uses optimistic negotiation":
-    const codec = "/test/optimistic/1.0.0"
+    const codec = ProtoCodec("/test/optimistic/1.0.0")
     let (stream, remote) = bridgedConnections()
     var selected: Stream
     defer:
@@ -1014,16 +1089,16 @@ suite "Dialer":
     check selected.getWrapped() == stream
     await selected.writeLp("early payload")
     check string.fromBytes(await remote.readLp(1024)) == "/multistream/1.0.0\n"
-    check string.fromBytes(await remote.readLp(1024)) == codec & "\n"
+    check string.fromBytes(await remote.readLp(1024)) == $codec & "\n"
     check string.fromBytes(await remote.readLp(1024)) == "early payload"
 
     await remote.writeLp("/multistream/1.0.0\n")
-    await remote.writeLp(codec & "\n")
+    await remote.writeLp($codec & "\n")
     await remote.writeLp("response")
     check string.fromBytes(await selected.readLp(1024)) == "response"
 
   asyncTest "Stale peer protocol fails on first read and resets the stream":
-    const codec = "/test/stale/1.0.0"
+    const codec = ProtoCodec("/test/stale/1.0.0")
     let (stream, remote) = bridgedConnections()
     var selected: Stream
     defer:
@@ -1042,7 +1117,7 @@ suite "Dialer":
 
     selected = await dialer.negotiateStream(stream, @[codec])
     check string.fromBytes(await remote.readLp(1024)) == "/multistream/1.0.0\n"
-    check string.fromBytes(await remote.readLp(1024)) == codec & "\n"
+    check string.fromBytes(await remote.readLp(1024)) == $codec & "\n"
 
     await remote.writeLp("/multistream/1.0.0\n")
     await remote.writeLp("na\n")
@@ -1051,10 +1126,10 @@ suite "Dialer":
     check stream.wasResetLocally
 
   asyncTest "Unknown peer protocol uses blocking negotiation":
-    const codec = "/test/blocking/1.0.0"
+    const codec = ProtoCodec("/test/blocking/1.0.0")
     let (stream, remote) = bridgedConnections()
     let peerStore = PeerStore.new(nil)
-    peerStore[ProtoBook][stream.peerId] = @["/test/other/1.0.0"]
+    peerStore[ProtoBook][stream.peerId] = @[ProtoCodec("/test/other/1.0.0")]
     let dialer =
       Dialer.new(default(PeerId), nil, peerStore, @[], MultistreamSelect.new())
 
@@ -1064,11 +1139,11 @@ suite "Dialer":
       await remote.close()
 
     check string.fromBytes(await remote.readLp(1024)) == "/multistream/1.0.0\n"
-    check string.fromBytes(await remote.readLp(1024)) == codec & "\n"
+    check string.fromBytes(await remote.readLp(1024)) == $codec & "\n"
     check not negotiation.finished()
 
     await remote.writeLp("/multistream/1.0.0\n")
-    await remote.writeLp(codec & "\n")
+    await remote.writeLp($codec & "\n")
     check (await negotiation) == stream
 
   asyncTest "tryDial raises DialFailedError when every dial fails":
@@ -1079,11 +1154,7 @@ suite "Dialer":
 
     let transport = FailingDialTransport.new(Upgrade(), rng())
     let dialer = Dialer.new(
-      src.peerInfo.peerId,
-      src.connManager,
-      src.peerStore,
-      @[Transport(transport)],
-      src.ms,
+      src.peerId, src.connManager, src.peerStore, @[Transport(transport)], src.ms
     )
 
     expect DialFailedError:
@@ -1106,7 +1177,7 @@ suite "MuxedUpgrade":
       await conn.close()
       await remote.close()
     let upgrader = MuxedUpgrade.new(
-      @[], [Secure(codecs: @["/test/secure"])], MultistreamSelect.new()
+      @[], [Secure(codecs: @[ProtoCodec("/test/secure")])], MultistreamSelect.new()
     )
     let upgrading = upgrader.tryUpgrade(conn, Opt.none(PeerId))
 

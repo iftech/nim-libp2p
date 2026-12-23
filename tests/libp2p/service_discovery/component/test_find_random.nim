@@ -39,7 +39,7 @@ suite "Service Discovery - XPR key binding":
     startAndDeferStop(discos)
     await connectStar(discos)
 
-    let servedKey = discos[2].switch.peerInfo.peerId
+    let servedKey = discos[2].switch.peerId
     check discos[2].seedLocalValue(servedKey, foreignXpr())
 
     check (await discos[1].lookupRandom()).len == 0
@@ -51,7 +51,9 @@ suite "Service Discovery - XPR key binding":
 
     let signer = discos[2].switch.peerInfo
     let service = makeServiceInfo()
-    let advert = makeAdvertisement(service.id, signer.privateKey, signer.addrs)
+    let advert = makeAdvertisement(
+      service.id, discos[2].switch.localPeerInfo.privateKey, signer.addrs
+    )
     check discos[0].startAdvertising(service, Opt.some(advert.encode())).isOk()
 
     checkUntilTimeout:
@@ -73,7 +75,7 @@ suite "Service Discovery Component - Find Random":
     let records = await discos[1].lookupRandom()
 
     check records.len == 4
-    let peerIds = discos.mapIt(it.switch.peerInfo.peerId)
+    let peerIds = discos.mapIt(it.switch.peerId)
     for record in records:
       check record.peerId in peerIds
 
@@ -83,7 +85,7 @@ suite "Service Discovery Component - Find Random":
     let discos = setupServiceDiscoveryNodes(1)
     startAndDeferStop(discos)
 
-    check await discos[0].lookupRandom().withTimeout(5.seconds)
+    discard await discos[0].lookupRandom()
 
   asyncTest "lookupRandom can be cancelled while the lookup is in flight":
     # Hold the peer's FIND_NODE request open. This is a synchronization point,
@@ -92,7 +94,7 @@ suite "Service Discovery Component - Find Random":
     let requestReceived = newFuture[void]("find-random-request-received")
     let handlerFinished = newFuture[void]("find-random-handler-finished")
     discos[1].handler = proc(
-        stream: Stream, proto: string
+        stream: Stream, proto: ProtoCodec
     ) {.async: (raises: [CancelledError]).} =
       defer:
         handlerFinished.completeOnce()
