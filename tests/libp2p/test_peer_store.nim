@@ -396,10 +396,19 @@ suite "AddressBook TTL / confidence":
       check book.len == 0
       check changes[] == @[peerId2, peerId1]
 
-  test "verified dial with zero capacity cannot exceed the cap":
-    let book = AddressBook(maxInactivePeers: 0)
+  test "verified dial at zero capacity survives until connection registration":
+    let store = PeerStore.new(nil, maxInactivePeers = 0)
+    let book = store[AddressBook]
+    let changes = newRecorder(book)
     book.markConnected(peerId1, addr1)
+    check book[peerId1] == @[addr1]
+    check book.entries(peerId1)[0].confidence == AddressConfidence.High
+    check changes[] == @[peerId1]
+    store.markPeerConnected(peerId1)
+    check book[peerId1] == @[addr1]
+    store.markPeerDisconnected(peerId1)
     check book.len == 0
+    check changes[] == @[peerId1, peerId1]
 
   test "verified dial survives admission before connection registration":
     let store = PeerStore.new(nil)

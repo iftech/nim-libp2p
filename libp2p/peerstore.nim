@@ -24,7 +24,7 @@ runnableExamples:
 {.push raises: [].}
 
 import
-  std/[lists, tables, sets, macros, sequtils],
+  std/[algorithm, lists, tables, sets, macros, sequtils],
   chronos,
   ./utils/heartbeat,
   ./crypto/crypto,
@@ -142,7 +142,8 @@ func new*(
     maxInactivePeers = 1000,
 ): PeerStore =
   ## maxInactivePeers bounds address retention for peers without active connections.
-  ## Negative values disable this limit. Zero retains only actively connected peers.
+  ## Negative values disable this limit. Zero retains only actively connected peers,
+  ## with one temporary slot for a verified dial awaiting connection registration.
   ## This is independent of capacity, which bounds the disconnect cleanup queue.
   # Self instead of T to avoid clashing with ifValue[T]'s type param under --lineDir:on
   Self(
@@ -306,20 +307,25 @@ proc trackInactive(
 
   book.untrack(id)
   let node = newDoublyLinkedNode(id)
-  var after = book.byConfidence[level].tail
-  if pruning:
-    while after != nil and book.inactive.getOrDefault(after.value).updated > updated:
-      after = after.prev
-  if after == nil:
-    book.byConfidence[level].prepend(node)
-  elif after.next == nil:
-    book.byConfidence[level].add(node)
-  else:
-    node.next = after.next
-    node.prev = after
-    node.next.prev = node
-    after.next = node
+  book.byConfidence[level].add(node)
   book.inactive[id] = InactivePeerEntry(level: level, updated: updated, node: node)
+
+proc reorderInactive(book: AddressBook) =
+  ## Restore recency after a batch of confidence changes in O(n log n).
+  var ordered: seq[InactivePeerEntry]
+  for entry in book.inactive.values:
+    ordered.add(entry)
+  ordered.sort(
+    proc(a, b: InactivePeerEntry): int =
+      cmp(a.updated, b.updated)
+  )
+  for queue in book.byConfidence.mitems:
+    queue = default(DoublyLinkedList[PeerId])
+  for entry in ordered:
+    entry.node.next = nil
+    entry.node.prev = nil
+  for entry in ordered:
+    book.byConfidence[entry.level].add(entry.node)
 
 proc evictionCandidate(book: AddressBook, id: PeerId, verifiedDial: bool): PeerId =
   ## Select the oldest peer at the weakest confidence level.
@@ -351,6 +357,10 @@ proc storeEntries(
   while book.maxInactivePeers >= 0 and book.inactive.len > book.maxInactivePeers:
     let victim = book.evictionCandidate(id, verifiedDial)
     if victim == id:
+      if verifiedDial:
+        # Keep one verified dial while connection registration is pending,
+        # including at zero capacity. Disconnect reapplies the configured cap.
+        break
       # A weaker newcomer cannot displace a stronger peer.
       book.untrack(id)
       book.book.del(id)
@@ -537,6 +547,14 @@ proc pruneExpired*(addressBook: AddressBook) =
   let now = Moment.now()
   for peerId in refresh:
     addressBook.refreshExpired(peerId, now)
+
+  # Reclassify the whole batch before notifying subscribers or evicting peers.
+  # This avoids a linear ordered insertion for every confidence change.
+  for (peerId, alive) in pending:
+    if alive.len > 0:
+      addressBook.trackInactive(peerId, alive, pruning = true)
+  if pending.len > 0:
+    addressBook.reorderInactive()
 
   for (peerId, alive) in pending:
     if alive.len > 0:
