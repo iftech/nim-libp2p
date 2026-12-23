@@ -371,6 +371,7 @@ proc scheduleAdmissionProbe(
     kad_admission_probes_dropped.inc()
     return false
 
+  kad_admission_probes_started.inc()
   let probe = kad.admitPeer(rtable, peerId, addrs, onAdmit)
   probe.addCallback(
     proc(udata: pointer) {.gcsafe, raises: [].} =
@@ -406,6 +407,10 @@ proc admitPeers*(
       continue
     kad.switch.recordAddrs(p.peerId, addrs)
     if rtable.tryRefreshAdmitted(p.peerId):
+      continue
+    if not rtable.hasSeatFor(p.peerId):
+      trace "Kad admission probe skipped: no seat to win", peerId = p.peerId
+      kad_admission_probes_not_useful.inc()
       continue
     if not kad.scheduleAdmissionProbe(rtable, p.peerId, addrs, onAdmit):
       continue
