@@ -226,6 +226,26 @@ suite "Service Discovery Component - Fault Stream":
       cancelled.cancels == 1
       cancelled.wasResetLocally()
 
+  asyncTest "a GET_ADS that times out resets its stream":
+    const QueryTimeout = 100.millis
+    # The GET_ADS goes out and its reply never arrives.
+    let stream = FaultStream.new(onRead = Fault.Hang)
+    defer:
+      await stream.close()
+    # GET_ADS requests give up after QueryTimeout.
+    let kadConfig =
+      KadDHTConfig.new(timeout = QueryTimeout, disableBootstrapping = true)
+    let node = setupServiceDiscoveryNode(kadConfig = kadConfig)
+
+    let found = await lookupOver(stream, "silent-service", node = node)
+    check:
+      found.get().len == 0
+      # node waited for the reply.
+      stream.reads == 1
+      # The timeout cancelled that wait.
+      stream.cancels == 1
+      stream.wasResetLocally()
+
   asyncTest "lookup keeps a GET_ADS reply only when its type is GET_ADS":
     let serviceName = "typed-reply-service"
     let ad = makeAdvertisement(serviceName).encode().get()

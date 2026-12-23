@@ -64,6 +64,28 @@ suite "Service Discovery Component - Lookup Get Ads":
     check found.get().len == 1
     check found.containsPeer(advertiserNode)
 
+  asyncTest "a stopped registrar returns no ads when targeted by lookup":
+    let registrarNode = setupServiceDiscoveryNode()
+    let discovererNode = setupServiceDiscoveryNode()
+    startAndDeferStop(@[registrarNode, discovererNode])
+    await connect(registrarNode, discovererNode)
+
+    let serviceName = "stopped-service"
+    let serviceId = serviceName.hashServiceId()
+    # The registrar caches an ad for the lookup to find.
+    registrarNode.registrar.seedAd(serviceId, makeAdvertisement(serviceName))
+
+    # A started registrar answers the lookup with its cached ad.
+    check (await discovererNode.lookup(serviceId)).get().len == 1
+
+    # Discovery stops on the registrar while its switch keeps running.
+    await registrarNode.stop()
+
+    let found = await discovererNode.lookup(serviceId)
+    check:
+      # The stopped registrar refuses the GET_ADS.
+      found.get().len == 0
+
   asyncTest "lookup queries closer peers learned during the same lookup":
     let conf = ServiceDiscoveryConfig.new(safetyParam = 0.0)
     # The relay sits in bucket 0 and the holder in bucket 1, so the discoverer's
@@ -118,24 +140,82 @@ suite "Service Discovery Component - Lookup Get Ads":
       ads[0] in found.get()
       ads[1] in found.get()
 
-  asyncTest "GET_ADS respects F_return limit":
-    let conf = ServiceDiscoveryConfig.new(safetyParam = 0.0, fReturn = 2)
-    let registrarNode = setupServiceDiscoveryNode(discoConfig = conf)
+  asyncTest "two seqNos of one advertiser each consume the lookup quota":
+    # TODO: iftech/nim-libp2p#3483
+    const fLookup = 2
+    let conf = ServiceDiscoveryConfig.new(fLookup = fLookup)
     let discovererNode = setupServiceDiscoveryNode(discoConfig = conf)
+
+    let (queriedFirst, queriedSecond, serviceName) =
+      setupRegistrarsInDistinctBuckets(conf)
+    let serviceId = serviceName.hashServiceId()
+
+    startAndDeferStop(@[discovererNode, queriedFirst, queriedSecond])
+    await connect(discovererNode, queriedFirst)
+    await connect(discovererNode, queriedSecond)
+
+    let advertiserKey = PrivateKey.random()
+    let olderAd = makeAdvertisement(serviceName, privateKey = advertiserKey, seqNo = 1)
+    let newerAd = makeAdvertisement(serviceName, privateKey = advertiserKey, seqNo = 2)
+    let otherAd = makeAdvertisement(serviceName)
+
+    # The lookup reads discovererNode's own registrar before walking the buckets.
+    discovererNode.registrar.seedAd(serviceId, olderAd)
+    # queriedFirst answers with the advertiser's newer seqNo.
+    queriedFirst.registrar.seedAd(serviceId, newerAd)
+    # queriedSecond, in the next bucket, answers with another advertiser's ad.
+    queriedSecond.registrar.seedAd(serviceId, otherAd)
+
+    let found = await discovererNode.lookup(serviceId)
+    check:
+      # The advertiser's two seqNos fill the lookup quota.
+      found.get().len == fLookup
+      olderAd in found.get()
+      newerAd in found.get()
+      # The quota is full before the lookup reaches queriedSecond.
+      otherAd notin found.get()
+
+  asyncTest "GET_ADS respects F_return limit":
+    const fReturn = 2
+    let conf = ServiceDiscoveryConfig.new(fReturn = fReturn)
+    # fReturn is set on registrarNode only.
+    let registrarNode = setupServiceDiscoveryNode(discoConfig = conf)
+    let discovererNode = setupServiceDiscoveryNode()
     startAndDeferStop(@[registrarNode, discovererNode])
     await connect(registrarNode, discovererNode)
 
     let serviceName = "limited-service"
     let serviceId = serviceName.hashServiceId()
 
-    for _ in 0 ..< 4:
-      let ad = makeAdvertisement(serviceName)
-      let now = Moment.now()
-      registrarNode.acceptAd(now, serviceId, ad)
+    # registrarNode caches more ads than fReturn.
+    let ads = newSeqWith(fReturn + 2, makeAdvertisement(serviceName))
+    registrarNode.registrar.seedAds(serviceId, ads)
 
     let found = await discovererNode.lookup(serviceId)
-    check found.isOk()
-    check found.get().len <= 2
+    check:
+      # registrarNode sends only fReturn of its cached ads.
+      found.get().len == fReturn
+
+  asyncTest "a discoverer keeps every ad of a reply beyond its own F_return":
+    const fReturn = 2
+    let conf = ServiceDiscoveryConfig.new(fReturn = fReturn)
+    let registrarNode = setupServiceDiscoveryNode()
+    # fReturn is set on discovererNode only.
+    let discovererNode = setupServiceDiscoveryNode(discoConfig = conf)
+    startAndDeferStop(@[registrarNode, discovererNode])
+    await connect(registrarNode, discovererNode)
+
+    let serviceName = "over-f-return-service"
+    let serviceId = serviceName.hashServiceId()
+
+    # registrarNode caches more ads than fReturn.
+    let ads = newSeqWith(fReturn + 2, makeAdvertisement(serviceName))
+    registrarNode.registrar.seedAds(serviceId, ads)
+
+    let found = await discovererNode.lookup(serviceId)
+    check:
+      # discovererNode keeps every ad registrarNode sends.
+      found.get().len == ads.len
 
   asyncTest "discoverer discards ads with the service not matching the key":
     let registrarNode = setupServiceDiscoveryNode()

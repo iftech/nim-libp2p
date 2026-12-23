@@ -43,6 +43,7 @@ jobs:
               ("Nimbus soak", "nimbus_soak.yml"),
               ("Daily test all (latest dependencies)", "daily_test_all_latest_deps.yml"),
               ("Daily test all (without feature flags)", "daily_test_all_no_flags.yml"),
+              ("Daily test all (Linux i386)", "daily_test_all_i386.yml"),
               ("Daily runnable examples", "daily_runnable_examples.yml"),
               ("Daily interop", "daily_interop.yml"),
           ]
