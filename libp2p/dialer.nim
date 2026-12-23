@@ -42,9 +42,14 @@ const
 logScope:
   topics = "libp2p dialer"
 
-declareCounter(libp2p_total_dial_attempts, "total attempted dials")
-declareCounter(libp2p_successful_dials, "dialed successful peers")
-declareCounter(libp2p_failed_dials, "failed dials")
+declareCounter(libp2p_total_dial_attempts, "transport dial attempts started")
+declareCounter(
+  libp2p_successful_dials,
+  "transport dial attempts that succeeded before connection upgrade",
+)
+declareCounter(
+  libp2p_failed_dials, "transport dial attempts that failed before connection upgrade"
+)
 declarePublicHistogram libp2p_dial_duration_ms,
   "dial and connection upgrade duration in milliseconds",
   ["result"],

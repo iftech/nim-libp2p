@@ -14,10 +14,12 @@ logScope:
 
 when defined(libp2p_mplex_metrics):
   declareHistogram libp2p_mplex_qlen,
-    "message queue length",
+    "in-flight writes already on the channel when a write starts",
     buckets = [0.0, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0, 128.0, 256.0, 512.0]
-  declareCounter libp2p_mplex_qlenclose, "closed because of max queuelen"
-  declareHistogram libp2p_mplex_qtime, "message queuing time"
+  declareCounter libp2p_mplex_qlenclose,
+    "connections closed because a channel reached the in-flight write limit"
+  declareHistogram libp2p_mplex_qtime,
+    "time spent waiting for an mplex channel write to complete in seconds"
 
 when defined(libp2p_network_protocols_metrics):
   declareCounter libp2p_protocols_bytes,

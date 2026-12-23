@@ -16,7 +16,7 @@ declarePublicCounter cd_message_bytes_sent,
 declarePublicCounter cd_message_bytes_received,
   "service discovery message bytes received", ["type"]
 declarePublicHistogram cd_message_duration_ms,
-  "service discovery message round trip duration in milliseconds",
+  "service discovery request round trip duration in milliseconds for received responses",
   ["type"],
   buckets = [10.0, 25.0, 50.0, 100.0, 250.0, 500.0, 1000.0, 2500.0, 5000.0, 10000.0]
 

@@ -13,7 +13,7 @@ declarePublicCounter kad_messages_received, "kad messages received", ["type"]
 declarePublicCounter kad_message_bytes_sent, "kad message bytes sent", ["type"]
 declarePublicCounter kad_message_bytes_received, "kad message bytes received", ["type"]
 declarePublicHistogram kad_message_duration_ms,
-  "kad message round trip duration in milliseconds",
+  "outbound Kademlia RPC duration in milliseconds, including failed RPCs",
   ["type"],
   buckets = [10.0, 25.0, 50.0, 100.0, 250.0, 500.0, 1000.0, 2500.0, 5000.0, 10000.0]
 declarePublicCounter kad_responses_with_closer_peers,

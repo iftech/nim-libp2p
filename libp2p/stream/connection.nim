@@ -60,15 +60,18 @@ func shortLog*(conn: Connection): string =
 chronicles.formatIt(Connection):
   shortLog(it)
 
-declarePublicCounter libp2p_network_bytes, "total traffic", labels = ["direction"]
+declarePublicCounter libp2p_network_bytes,
+  "bytes read from or written to transport streams", labels = ["direction"]
 declarePublicCounter libp2p_stream_timeouts,
   "stream inactivity timeouts", labels = ["type", "direction"]
 
 when defined(libp2p_agents_metrics):
-  declarePublicGauge libp2p_peers_identity, "peers identities", labels = ["agent"]
-  declarePublicCounter libp2p_peers_traffic_read, "incoming traffic", labels = ["agent"]
+  declarePublicGauge libp2p_peers_identity,
+    "active transport connections tracked by peer agent", labels = ["agent"]
+  declarePublicCounter libp2p_peers_traffic_read,
+    "transport bytes read from peers by agent", labels = ["agent"]
   declarePublicCounter libp2p_peers_traffic_write,
-    "outgoing traffic", labels = ["agent"]
+    "transport bytes written to peers by agent", labels = ["agent"]
 
 method initStream*(s: Connection) =
   if s.objName.len == 0:

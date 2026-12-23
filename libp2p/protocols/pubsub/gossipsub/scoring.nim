@@ -17,7 +17,7 @@ logScope:
 
 declareGauge(
   libp2p_gossipsub_peers_scores,
-  "the scores of the peers in gossipsub",
+  "most recently calculated peer score for each agent",
   labels = ["agent"],
 )
 declareCounter(
@@ -27,42 +27,42 @@ declareCounter(
 )
 declareGauge(
   libp2p_gossipsub_peers_score_firstMessageDeliveries,
-  "Detailed gossipsub scoring metric",
+  "first message deliveries for the most recently evaluated peer and topic per agent",
   labels = ["agent"],
 )
 declareGauge(
   libp2p_gossipsub_peers_score_meshMessageDeliveries,
-  "Detailed gossipsub scoring metric",
+  "mesh message deliveries for the most recently evaluated peer and topic per agent",
   labels = ["agent"],
 )
 declareGauge(
   libp2p_gossipsub_peers_score_meshFailurePenalty,
-  "Detailed gossipsub scoring metric",
+  "mesh failure penalty for the most recently evaluated peer and topic per agent",
   labels = ["agent"],
 )
 declareGauge(
   libp2p_gossipsub_peers_score_invalidMessageDeliveries,
-  "Detailed gossipsub scoring metric",
+  "invalid message deliveries for the most recently evaluated peer and topic per agent",
   labels = ["agent"],
 )
 declareGauge(
   libp2p_gossipsub_peers_score_appScore,
-  "Detailed gossipsub scoring metric",
+  "application score for the most recently evaluated peer per agent",
   labels = ["agent"],
 )
 declareGauge(
   libp2p_gossipsub_peers_score_slowPeerPenalty,
-  "Detailed gossipsub scoring metric",
+  "slow peer penalty for the most recently evaluated peer per agent",
   labels = ["agent"],
 )
 declareGauge(
   libp2p_gossipsub_peers_score_behaviourPenalty,
-  "Detailed gossipsub scoring metric",
+  "behaviour penalty for the most recently evaluated peer per agent",
   labels = ["agent"],
 )
 declareGauge(
   libp2p_gossipsub_peers_score_colocationFactor,
-  "Detailed gossipsub scoring metric",
+  "IP colocation factor for the most recently evaluated peer per agent",
   labels = ["agent"],
 )
 declarePublicCounter(
