@@ -77,10 +77,7 @@ suite "GossipSub Component - Gossip Protocol":
     tryPublish await nodes[0].publish(topic, "Hello!".toBytes()), 3
 
     # None of the nodes should have received an iHave message
-    checkUntilTimeout:
-      block:
-        let receivedIHaves = messages[].mapIt(it[].len)
-        filterIt(receivedIHaves, it > 0).len == 0
+    check messages[].allIt(len(it[]) == 0)
 
   asyncTest "adaptive gossip dissemination, with gossipFactor priority":
     let
