@@ -137,15 +137,19 @@ runLint:
           "and can make tests depend on timing. Prefer awaiting a future, `AsyncEvent`, " &
           "or `AsyncQueue` (or other future-based synchronization) that signals the expected outcome."
 
-    # RNG-taking PeerId.random calls instead of shared test helpers.
+    # Allow only no-argument or decimal integer literal PeerId.random calls.
+    # Count variables and expressions are intentionally flagged by this text check.
     check patterns:
       severity = error
       settings:
-        forbidden =
-          [r"\bPeerId\.random\s*\(\s*rng\b", r"\bPeerId\.random\s*\([^(),\r\n]+,\s*\S"]
+        forbidden = [
+          r"\bPeerId\.random\s*\([^,)\r\n]*\)",
+          r"\bPeerId\.random\s*\([^(),\r\n]+,\s*\S",
+        ]
+        allowed =
+          [r"^PeerId\.random\s*\(\s*\)$", r"^PeerId\.random\s*\(\s*[0-9]+\s*\)$"]
         findingMsg =
-          "Use the shared `PeerId.random` test helper without the RNG " &
-          "argument; keep the count argument for batches."
+          "Use the shared `PeerId.random` test helper with no arguments or a decimal integer literal count."
 
     # Unconditional failures written as check false.
     check patterns:
