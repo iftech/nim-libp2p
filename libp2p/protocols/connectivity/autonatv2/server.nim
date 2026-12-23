@@ -16,6 +16,7 @@ import
     peerid,
     wire,
     utils/ipaddr,
+    utils/linked_metrics,
   ],
   ../../protocol,
   ./types
@@ -26,6 +27,14 @@ logScope:
 declareCounter(
   libp2p_autonatv2_dial_back_refusals_total,
   "dial requests refused because no dial back permit was free",
+)
+declareCounter(
+  libp2p_autonatv2_dial_back_refusals_current,
+  "dial requests refused because no dial back permit was free",
+  name = "libp2p_autonatv2_dial_back_refusals",
+)
+let libp2p_autonatv2_dial_back_refusals = linkCounters(
+  libp2p_autonatv2_dial_back_refusals_current, libp2p_autonatv2_dial_back_refusals_total
 )
 
 type AutonatV2Config* = object
@@ -233,7 +242,7 @@ proc handleDialRequest(
     return
 
   if not self.dialBackSem.tryAcquire():
-    libp2p_autonatv2_dial_back_refusals_total.inc()
+    libp2p_autonatv2_dial_back_refusals.inc()
     debug "Too many concurrent dial backs, refusing request", peerId = stream.peerId
     await stream.sendDialResponse(ResponseStatus.EDialRefused)
     return

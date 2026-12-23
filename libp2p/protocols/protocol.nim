@@ -7,7 +7,7 @@ import std/tables
 import chronos, results, metrics
 import ../stream/connection
 import ../protocodec
-import ../utils/opt
+import ../utils/[opt, linked_metrics]
 
 export results, protocodec
 
@@ -15,6 +15,16 @@ declareCounter(
   libp2p_protocol_stream_cap_rejections_total,
   "protocol stream budget rejections",
   labels = ["protocol", "direction", "scope"],
+)
+declareCounter(
+  libp2p_protocol_stream_cap_rejections_current,
+  "protocol stream budget rejections",
+  labels = ["protocol", "direction", "scope"],
+  name = "libp2p_protocol_stream_cap_rejections",
+)
+let libp2p_protocol_stream_cap_rejections = linkCounters(
+  libp2p_protocol_stream_cap_rejections_current,
+  libp2p_protocol_stream_cap_rejections_total,
 )
 
 declareGauge(
@@ -177,9 +187,7 @@ proc reserveIncoming*(p: LPProtocol, peerId: PeerId): bool =
 
   let (canAccept, scope) = p.budgetReason(peerId, Direction.In)
   if not canAccept:
-    libp2p_protocol_stream_cap_rejections_total.inc(
-      labelValues = [$p.codec, dirIn, scope]
-    )
+    libp2p_protocol_stream_cap_rejections.inc(labelValues = [$p.codec, dirIn, scope])
     return false
 
   budget.totalIncoming.inc
@@ -222,9 +230,7 @@ proc reserveOutgoing*(p: LPProtocol, peerId: PeerId): bool =
 
   let (canAccept, scope) = p.budgetReason(peerId, Direction.Out)
   if not canAccept:
-    libp2p_protocol_stream_cap_rejections_total.inc(
-      labelValues = [$p.codec, dirOut, scope]
-    )
+    libp2p_protocol_stream_cap_rejections.inc(labelValues = [$p.codec, dirOut, scope])
     return false
 
   budget.totalOutgoing.inc

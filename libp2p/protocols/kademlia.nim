@@ -499,9 +499,7 @@ proc setMode(kad: KadDHT, isServer: bool, now: Moment) {.async: (raises: []).} =
       kad_server_mode.inc()
     else:
       kad_server_mode.dec()
-  kad_mode_transitions_total.inc(
-    labelValues = [if isServer: "to_server" else: "to_client"]
-  )
+  kad_mode_transitions.inc(labelValues = [if isServer: "to_server" else: "to_client"])
   if not isServer:
     await kad.resetServerStreams()
   info "Kad DHT changed mode", isServer
@@ -552,7 +550,7 @@ proc observeReachability(
   let hadPending = kad.autoModePolicy.deadline().isSome()
   let deadline = kad.autoModePolicy.observe(reachability, now).valueOr:
     if hadPending:
-      kad_mode_transitions_suppressed_total.inc(labelValues = ["opposite"])
+      kad_mode_transitions_suppressed.inc(labelValues = ["opposite"])
     return
 
   if deadline <= now:
@@ -561,7 +559,7 @@ proc observeReachability(
 
   if not hadPending:
     kad.autoModePolicy.holdReason().ifValue(reason):
-      kad_mode_transitions_suppressed_total.inc(labelValues = [$reason])
+      kad_mode_transitions_suppressed.inc(labelValues = [$reason])
   kad.armModeTimer(deadline)
 
 proc enableAutoMode*(
@@ -596,7 +594,7 @@ method start*(kad: KadDHT) {.async: (raises: [CancelledError]).} =
   kad.stopping = false
   if kad.autoModeHandler.isSome():
     if kad.isServer:
-      kad_mode_transitions_total.inc(labelValues = ["to_client"])
+      kad_mode_transitions.inc(labelValues = ["to_client"])
     kad.isServer = false
     kad.autoModePolicy = kad.autoModePolicy.restarted(isServer = kad.isServer)
     await kad.observeReachability(kad.currentReachability())
