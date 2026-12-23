@@ -1,17 +1,30 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # Copyright (c) Status Research & Development GmbH
 
-import std/unittest
+import std/[os, unittest]
+import lint
+import lint/evaluation
 import ../completed_cancel_linter
-import ./ast_helpers
 
 suite "Completed Cancel Linter":
   test "Redundant guards, suppression, and allowed cancellation":
-    const input = staticRead("fixtures/completed_cancel.nim")
-    let findings = completedCancel.evaluateSnippet(input)
+    var config = lintConfig:
+      step "Cancellation":
+        check completedCancel:
+          severity = hint
+    config.sources = @[currentSourcePath().parentDir / "fixtures/completed_cancel.nim"]
+    let outcome = evaluate(config)
+
+    require outcome.complete
+    check outcome.exitMode == ExitMode.emClean
+    check outcome.report.checksRun == 1
+    check outcome.report.checksSkipped == 0
+    require outcome.report.fileReports.len == 1
+    require outcome.report.fileReports[0].stepReports.len == 1
+    let findings = outcome.report.fileReports[0].stepReports[0].findings
 
     require findings.len == 2
-    check findings[0].line == 2
-    check findings[0].col == 0
-    check findings[1].line == 6
-    check findings[1].col == 0
+    check findings[0].finding.line == 2
+    check findings[0].finding.col == 0
+    check findings[1].finding.line == 6
+    check findings[1].finding.col == 0
