@@ -40,6 +40,8 @@ runLint:
       severity = hint
     check globals:
       severity = error
+      settings:
+        forbidden = {vars}
     check globals:
       severity = hint
       settings:
