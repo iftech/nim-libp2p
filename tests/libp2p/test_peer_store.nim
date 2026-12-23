@@ -342,6 +342,38 @@ suite "AddressBook TTL / confidence":
     )
     recorded
 
+  privateAccess(AddressBook)
+
+  test "inactive peer cap evicts least recently updated among weakest peers":
+    let book = AddressBook(maxInactivePeers: 2)
+    let third = PeerId.random()
+    book.extend(peerId1, [addr1], AddressConfidence.Low)
+    book.extend(peerId2, [addr2], AddressConfidence.Low)
+    book.extend(peerId1, [addr1], AddressConfidence.Low)
+    let changes = newRecorder(book)
+    book.set(third, [addr1])
+    check book.len == 2
+    check changes[] == @[peerId2, third]
+    book.markConnected(peerId1, addr1)
+    book.extend(peerId2, [addr2], AddressConfidence.Low)
+    check peerId2 notin book
+    check changes[] == @[peerId2, third, peerId1]
+
+  test "connected peers are exempt until disconnect":
+    let store = PeerStore.new(nil)
+    let book = store[AddressBook]
+    book.maxInactivePeers = 1
+    book.set(peerId1, [addr1])
+    store.markPeerConnected(peerId1)
+    book.extend(peerId2, [addr2], AddressConfidence.Low)
+    check book.len == 2
+    store.markPeerDisconnected(peerId1)
+    check book.len == 1
+    check peerId1 in book
+    store.del(peerId1)
+    book.set(peerId2, [addr2])
+    check peerId2 in book
+
   test "isExpired - Low expires after low TTL":
     let ttls = AddressConfidenceTtls(low: 1.seconds, medium: 1.hours, high: 24.hours)
     let entry = AddressEntry(
