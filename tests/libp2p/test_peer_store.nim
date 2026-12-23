@@ -342,6 +342,127 @@ suite "AddressBook TTL / confidence":
     )
     recorded
 
+  privateAccess(AddressBook)
+
+  test "inactive peer cap evicts least recently updated among weakest peers":
+    let book = AddressBook(maxInactivePeers: 2)
+    let third = PeerId.random()
+    book.extend(peerId1, [addr1], AddressConfidence.Low)
+    book.extend(peerId2, [addr2], AddressConfidence.Low)
+    book.extend(peerId1, [addr1], AddressConfidence.Low)
+    let changes = newRecorder(book)
+    book.set(third, [addr1])
+    check book.len == 2
+    check changes[] == @[peerId2, third]
+    book.markConnected(peerId1, addr1)
+    book.extend(peerId2, [addr2], AddressConfidence.Low)
+    check peerId2 notin book
+    check changes[] == @[peerId2, third, peerId1]
+
+  test "disconnect eviction notifies subscribers exactly once":
+    let store = PeerStore.new(nil, maxInactivePeers = 0)
+    let book = store[AddressBook]
+    store.markPeerConnected(peerId1)
+    book.set(peerId1, [addr1])
+    let changes = newRecorder(book)
+    store.markPeerDisconnected(peerId1)
+    check peerId1 notin book
+    check changes[] == @[peerId1]
+    store.markPeerDisconnected(peerId1)
+    check changes[] == @[peerId1]
+
+  test "constructor configures inactive peer retention independently of cleanup":
+    for limit in [-1, 0, 1, 3]:
+      let store = PeerStore.new(nil, capacity = 0, maxInactivePeers = limit)
+      let book = store[AddressBook]
+      for i in 0 ..< 3:
+        book.extend(PeerId.random(), [addr1])
+      check book.len == (if limit < 0: 3 else: limit)
+      store.markPeerConnected(peerId1)
+      book.set(peerId1, [addr2])
+      check book[peerId1] == @[addr2]
+
+  test "lowered capacity removes existing addresses with notification":
+    for useSet in [false, true]:
+      let book = AddressBook(maxInactivePeers: 2)
+      book.set(peerId1, [addr1])
+      book.set(peerId2, [addr2])
+      let changes = newRecorder(book)
+      book.maxInactivePeers = 0
+      if useSet:
+        book.set(peerId1, [addr2])
+      else:
+        book.extend(peerId1, [addr2])
+      check book.len == 0
+      check changes[] == @[peerId2, peerId1]
+
+  test "releasing an unregistered dial restores zero inactive retention":
+    let store = PeerStore.new(nil, maxInactivePeers = 0)
+    let book = store[AddressBook]
+    book.markConnected(peerId1, addr1)
+    book.releasePendingDial(peerId1)
+    check book.len == 0
+    book.markConnected(peerId1, addr1)
+    store.markPeerConnected(peerId1)
+    book.releasePendingDial(peerId1)
+    check book[peerId1] == @[addr1]
+
+  test "verified dial at zero capacity survives until connection registration":
+    let store = PeerStore.new(nil, maxInactivePeers = 0)
+    let book = store[AddressBook]
+    let changes = newRecorder(book)
+    book.markConnected(peerId1, addr1)
+    check book[peerId1] == @[addr1]
+    check book.entries(peerId1)[0].confidence == AddressConfidence.High
+    check changes[] == @[peerId1]
+    store.markPeerConnected(peerId1)
+    check book[peerId1] == @[addr1]
+    store.markPeerDisconnected(peerId1)
+    check book.len == 0
+    check changes[] == @[peerId1, peerId1]
+
+  test "verified dial survives admission before connection registration":
+    let store = PeerStore.new(nil)
+    let book = store[AddressBook]
+    book.maxInactivePeers = 1
+    book.set(peerId1, [addr1], AddressConfidence.Infinite)
+    let changes = newRecorder(book)
+    book.markConnected(peerId2, addr2)
+    check changes[] == @[peerId1, peerId2]
+    check book.len == 1
+    check book[peerId2] == @[addr2]
+    store.markPeerConnected(peerId2)
+    store.markPeerDisconnected(peerId2)
+    check book[peerId2] == @[addr2]
+
+  test "partial expiry preserves eviction order even when confidence drops":
+    for level in [AddressConfidence.Low, AddressConfidence.High]:
+      let book = AddressBook(maxInactivePeers: 2)
+      book.extend(peerId1, [addr1], AddressConfidence.Medium)
+      book.extend(peerId1, [addr2], level)
+      book.set(peerId2, [addr2])
+      book.book[peerId1][1].lastUpdated = Moment.now() - 25.hours
+      book.pruneExpired()
+      check book[peerId1] == @[addr1]
+      book.set(PeerId.random(), [addr1])
+      check peerId1 notin book
+      check peerId2 in book
+
+  test "connected peers are exempt until disconnect":
+    let store = PeerStore.new(nil)
+    let book = store[AddressBook]
+    book.maxInactivePeers = 1
+    book.set(peerId1, [addr1])
+    store.markPeerConnected(peerId1)
+    book.extend(peerId2, [addr2], AddressConfidence.Low)
+    check book.len == 2
+    store.markPeerDisconnected(peerId1)
+    check book.len == 1
+    check peerId1 in book
+    store.del(peerId1)
+    book.set(peerId2, [addr2])
+    check peerId2 in book
+
   test "isExpired - Low expires after low TTL":
     let ttls = AddressConfidenceTtls(low: 1.seconds, medium: 1.hours, high: 24.hours)
     let entry = AddressEntry(

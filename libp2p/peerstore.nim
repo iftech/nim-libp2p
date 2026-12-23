@@ -24,7 +24,7 @@ runnableExamples:
 {.push raises: [].}
 
 import
-  std/[tables, sets, macros, sequtils],
+  std/[algorithm, lists, tables, sets, macros, sequtils],
   chronos,
   ./utils/heartbeat,
   ./crypto/crypto,
@@ -95,9 +95,17 @@ type
     medium*: Duration = 1.hours
     high*: Duration = 24.hours
 
+  InactivePeerEntry = object
+    level: AddressConfidence
+    updated: Moment
+    node: DoublyLinkedNode[PeerId]
+
   AddressBook* = ref object of PeerBook[seq[AddressEntry]]
     ttls*: AddressConfidenceTtls
     connectedPeers: HashSet[PeerId]
+    maxInactivePeers: int = 1000
+    inactive: Table[PeerId, InactivePeerEntry]
+    byConfidence: array[AddressConfidence, DoublyLinkedList[PeerId]]
 
   KeyBook* = ref object of PeerBook[PublicKey]
 
@@ -121,6 +129,7 @@ type
       ## Gate on an inbound peer address: storage, redistribution, hole punch, lookup.
     allowUndialableAddrs*: bool ## Local test setups store a wildcard host too.
     addressTtls*: AddressConfidenceTtls ## Per-confidence TTLs for address expiry.
+    maxInactivePeers: int = 1000
     identifyCloseTimeout: Duration ## Grace for the remote's EOF after identify.
     pruneHandle: Future[void]
 
@@ -130,11 +139,17 @@ func new*(
     capacity = 1000,
     addressTtls = AddressConfidenceTtls(),
     identifyCloseTimeout = IdentifyCloseTimeout,
+    maxInactivePeers = 1000,
 ): PeerStore =
+  ## maxInactivePeers bounds address retention for peers without active connections.
+  ## Negative values disable this limit. Zero retains only actively connected peers,
+  ## with one temporary slot for a verified dial awaiting connection registration.
+  ## This is independent of capacity, which bounds the disconnect cleanup queue.
   # Self instead of T to avoid clashing with ifValue[T]'s type param under --lineDir:on
   Self(
     identify: identify,
     capacity: capacity,
+    maxInactivePeers: maxInactivePeers,
     addressPolicy: defaultAddressPolicy,
     addressTtls: addressTtls,
     identifyCloseTimeout: identifyCloseTimeout,
@@ -167,6 +182,15 @@ proc del*[T](peerBook: PeerBook[T], peerId: PeerId): bool =
   peerBook.book.del(peerId)
   peerBook.notifyChangeHandlers(peerId)
   return true
+
+proc untrack(book: AddressBook, id: PeerId) =
+  var item: InactivePeerEntry
+  if book.inactive.pop(id, item):
+    book.byConfidence[item.level].remove(item.node)
+
+proc del*(book: AddressBook, id: PeerId): bool =
+  book.untrack(id)
+  PeerBook[seq[AddressEntry]](book).del(id)
 
 func contains*[T](peerBook: PeerBook[T], peerId: PeerId): bool =
   peerId in peerBook.book
@@ -265,6 +289,101 @@ proc addressesChanged(
       return true
   false
 
+proc trackInactive(
+    book: AddressBook, id: PeerId, entries: seq[AddressEntry], pruning: bool
+): bool =
+  ## Preserve recency during pruning, otherwise move to the newest position.
+  var level = AddressConfidence.Low
+  for entry in entries:
+    level = max(level, entry.confidence)
+  var updated = Moment.now()
+  if pruning:
+    book.inactive.withValue(id, previous):
+      if previous.level == level:
+        return false
+      # Custom TTLs can expire a stronger address first. Preserve recency
+      # even when moving the peer into a different confidence queue.
+      updated = previous.updated
+
+  book.untrack(id)
+  let node = newDoublyLinkedNode(id)
+  book.byConfidence[level].add(node)
+  book.inactive[id] = InactivePeerEntry(level: level, updated: updated, node: node)
+  true
+
+proc reorderInactive(book: AddressBook) =
+  ## Restore recency after a batch of confidence changes in O(n log n).
+  var ordered: seq[InactivePeerEntry]
+  for entry in book.inactive.values:
+    ordered.add(entry)
+  ordered.sort(
+    proc(a, b: InactivePeerEntry): int =
+      cmp(a.updated, b.updated)
+  )
+  for queue in book.byConfidence.mitems:
+    queue = default(DoublyLinkedList[PeerId])
+  for entry in ordered:
+    entry.node.next = nil
+    entry.node.prev = nil
+  for entry in ordered:
+    book.byConfidence[entry.level].add(entry.node)
+
+proc evictionCandidate(book: AddressBook, id: PeerId, verifiedDial: bool): Opt[PeerId] =
+  ## Select the oldest peer at the weakest confidence level.
+  ## A verified dial can precede registration of the active connection.
+  for queue in book.byConfidence:
+    if queue.head != nil:
+      let victim = queue.head.value
+      if victim == id and verifiedDial and book.inactive.len > 1:
+        continue
+      return Opt.some(victim)
+  Opt.none(PeerId)
+
+proc storeEntries(
+    book: AddressBook,
+    id: PeerId,
+    entries: seq[AddressEntry],
+    verifiedDial = false,
+    pruning = false,
+) =
+  ## Bound all inactive peers independently of PeerStore's disconnect queue.
+  ## Each queue is ordered by last update so admission never scans the book.
+  let changed =
+    verifiedDial or pruning or
+    book.addressesChanged(id, book.book.getOrDefault(id), entries)
+  if id notin book.connectedPeers:
+    discard book.trackInactive(id, entries, pruning)
+
+  let existed = id in book.book
+  book.book[id] = entries
+  while book.maxInactivePeers >= 0 and book.inactive.len > book.maxInactivePeers:
+    let victim = book.evictionCandidate(id, verifiedDial).valueOr:
+      error "AddressBook has inactive peers but no eviction candidate",
+        inactivePeers = book.inactive.len, maxInactivePeers = book.maxInactivePeers
+      break
+    if victim == id:
+      if verifiedDial:
+        # Keep one verified dial while connection registration is pending,
+        # including at zero capacity. Disconnect reapplies the configured cap.
+        break
+      # A weaker newcomer cannot displace a stronger peer.
+      book.untrack(id)
+      book.book.del(id)
+      if existed:
+        book.notifyChangeHandlers(id)
+      return
+    discard book.del(victim)
+  if changed:
+    book.notifyChangeHandlers(id)
+
+proc releasePendingDial*(book: AddressBook, id: PeerId) =
+  ## Reapply inactive retention after an unregistered dial closes.
+  ## An independently registered connection keeps its address protection.
+  if id notin book.connectedPeers:
+    let entries = book.book.getOrDefault(id)
+    if entries.len > 0:
+      book.storeEntries(id, entries)
+
 proc refreshExpired(addressBook: AddressBook, peerId: PeerId, now = Moment.now()) =
   var entries = addressBook.book.getOrDefault(peerId)
   if entries.len == 0:
@@ -347,9 +466,7 @@ proc set*(
   let now = Moment.now()
   let previous = addressBook.book.getOrDefault(peerId)
   let newEntries = replacementEntries(previous, addrs, confidence, now)
-  addressBook.book[peerId] = newEntries
-  if addressBook.addressesChanged(peerId, previous, newEntries):
-    addressBook.notifyChangeHandlers(peerId)
+  addressBook.storeEntries(peerId, newEntries)
 
 proc `[]=`*(addressBook: AddressBook, peerId: PeerId, addrs: openArray[MultiAddress]) =
   addressBook.set(peerId, addrs)
@@ -376,8 +493,6 @@ proc markConnected*(addressBook: AddressBook, peerId: PeerId, ma: MultiAddress) 
   ## Upgrades the address to High confidence and refreshes its lastUpdated.
   ## If the address is not yet in the book it is added.
   ## At capacity, evicts the oldest entry of the lowest confidence, even Infinite.
-  defer:
-    addressBook.notifyChangeHandlers(peerId)
 
   let now = Moment.now()
   var entries = addressBook.book.getOrDefault(peerId)
@@ -388,7 +503,7 @@ proc markConnected*(addressBook: AddressBook, peerId: PeerId, ma: MultiAddress) 
     ReplaceTimestamp,
     forceInsert = true,
   )
-  addressBook.book[peerId] = entries
+  addressBook.storeEntries(peerId, entries, verifiedDial = true)
 
 proc extend*(
     addressBook: AddressBook,
@@ -423,10 +538,7 @@ proc extend*(
       ReplaceTimestamp,
     )
   if entries.len > 0: # empty only when previous and addrs are both empty
-    addressBook.book[key] = entries
-
-  if addressBook.addressesChanged(key, previous, entries):
-    addressBook.notifyChangeHandlers(key)
+    addressBook.storeEntries(key, entries)
 
 proc pruneExpired*(addressBook: AddressBook) =
   ## Remove all per-address entries whose TTL has elapsed.
@@ -449,10 +561,19 @@ proc pruneExpired*(addressBook: AddressBook) =
   for peerId in refresh:
     addressBook.refreshExpired(peerId, now)
 
+  # Reclassify the whole batch before notifying subscribers or evicting peers.
+  # This avoids a linear ordered insertion for every confidence change.
+  var reclassified = false
   for (peerId, alive) in pending:
     if alive.len > 0:
-      addressBook.book[peerId] = alive
-      addressBook.notifyChangeHandlers(peerId)
+      if addressBook.trackInactive(peerId, alive, pruning = true):
+        reclassified = true
+  if reclassified:
+    addressBook.reorderInactive()
+
+  for (peerId, alive) in pending:
+    if alive.len > 0:
+      addressBook.storeEntries(peerId, alive, pruning = true)
     else:
       discard addressBook.del(peerId)
 
@@ -496,6 +617,7 @@ proc getOrCreateBook[T](p: PeerStore, typ: type[T]): T =
   let book = T.new()
   when T is AddressBook and AddressBook is T:
     book.ttls = p.addressTtls
+    book.maxInactivePeers = p.maxInactivePeers
   book.deletor = proc(pid: PeerId) =
     # Manual method because generic method don't work
     discard T(p.books.getOrDefault(name)).del(pid)
@@ -540,14 +662,20 @@ proc del*(peerStore: PeerStore, peerId: PeerId) =
 
 proc markPeerConnected*(peerStore: PeerStore, peerId: PeerId) =
   ## Mark `peerId` as actively connected so known addresses do not TTL-expire.
-  peerStore[AddressBook].connectedPeers.incl(peerId)
+  let book = peerStore[AddressBook]
+  book.untrack(peerId)
+  book.connectedPeers.incl(peerId)
   peerStore.removeFromCleanupQueue(peerId)
 
 proc markPeerDisconnected*(peerStore: PeerStore, peerId: PeerId) =
   ## Drop active connection state after refreshing known addresses for redial.
   let addressBook = peerStore[AddressBook]
   addressBook.refreshExpired(peerId)
-  addressBook.connectedPeers.excl(peerId)
+  if addressBook.connectedPeers.missingOrExcl(peerId):
+    return
+  let entries = addressBook.entries(peerId)
+  if entries.len > 0:
+    addressBook.storeEntries(peerId, entries)
 
 proc addressPruneLoop(
     peerStore: PeerStore, interval: Duration

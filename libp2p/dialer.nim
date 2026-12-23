@@ -781,7 +781,10 @@ proc tryDial*(
     )
   ).valueOr:
     raise error.toException(DialFailedError, "tryDial failed")
-  await mux.close()
+  try:
+    await mux.close()
+  finally:
+    self.peerStore[AddressBook].releasePendingDial(mux.connection.peerId)
   mux.connection.observedAddr
 
 method dial*(
