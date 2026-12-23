@@ -29,16 +29,6 @@ when defined(libp2p_expensive_metrics):
     libp2p_pubsub_sent_messages, "number of messages sent", labels = ["id", "topic"]
   )
   declareCounter(
-    libp2p_pubsub_skipped_received_messages,
-    "number of received skipped messages",
-    labels = ["id"],
-  )
-  declareCounter(
-    libp2p_pubsub_skipped_sent_messages,
-    "number of sent skipped messages",
-    labels = ["id"],
-  )
-  declareCounter(
     libp2p_pubsub_outbound_queue_dropped_messages,
     "outbound pubsub messages dropped from queues",
     labels = ["priority", "reason"],
