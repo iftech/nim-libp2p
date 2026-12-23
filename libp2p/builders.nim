@@ -46,7 +46,7 @@ export
   natservice.AutonatV2ServiceConfig, natservice.AutonatV2Service, natservice.natService,
   mdns.MdnsPeer, mdns.MdnsPeerFound, mdns.MdnsService, mdns.MdnsMinQueryInterval,
   mdns.MdnsMaxQueryInterval, mdns.MdnsDefaultQueryInterval,
-  mdns.MdnsDefaultMaxPendingCallbacks
+  mdns.MdnsDefaultMaxPendingCallbacks, quictransport.QuicKeyExchange
 
 const
   BuilderRngInitCause = "Could not initialize RNG"

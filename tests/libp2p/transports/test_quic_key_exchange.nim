@@ -114,3 +114,33 @@ suite "QUIC key exchange":
     server.acceptOnlyX25519()
 
     check not await dialer.dials(server)
+
+  # A transport that is not started has no listener to dial from, so these
+  # dialers go through the dial-only endpoint instead.
+
+  asyncTest "a hybrid-only dialer without a listener connects to a default listener":
+    let server = await createQuicTransport(isServer = true)
+    let dialer = await createQuicTransport(keyExchange = QuicKeyExchange.HybridOnly)
+    defer:
+      await allFutures(server.stop(), dialer.stop())
+
+    check await dialer.dials(server)
+
+  asyncTest "a default dialer without a listener connects to a classical-only listener":
+    # Control for the next test: the classical-only listener does work.
+    let server = await createQuicTransport(isServer = true)
+    let dialer = await createQuicTransport()
+    defer:
+      await allFutures(server.stop(), dialer.stop())
+    server.acceptOnlyX25519()
+
+    check await dialer.dials(server)
+
+  asyncTest "a hybrid-only dialer without a listener refuses a classical-only listener":
+    let server = await createQuicTransport(isServer = true)
+    let dialer = await createQuicTransport(keyExchange = QuicKeyExchange.HybridOnly)
+    defer:
+      await allFutures(server.stop(), dialer.stop())
+    server.acceptOnlyX25519()
+
+    check not await dialer.dials(server)
