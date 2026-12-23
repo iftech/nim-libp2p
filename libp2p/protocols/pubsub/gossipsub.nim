@@ -117,6 +117,8 @@ declareCounter(
   libp2p_gossipsub_over_topics_high_subscription,
   "number of subscriptions rejected for exceeding topicsHigh",
 )
+# Overlaps received_messages_dropped{reason="duplicate"}: counts distinct peers
+# seen during completed validations, rather than every duplicate message.
 declareCounter(
   libp2p_gossipsub_duplicate_during_validation,
   "number of duplicates received during message validation",
@@ -129,6 +131,12 @@ declareCounter(
   "bytes saved by gossipsub optimizations",
   labels = ["kind"],
 )
+declarePublicCounter(
+  libp2p_gossipsub_received_messages_dropped,
+  "Decoded received application messages dropped by reason",
+  labels = ["reason"],
+)
+# Duplicates libp2p_gossipsub_received_messages_dropped{reason="duplicate"}.
 declareCounter(libp2p_gossipsub_duplicate, "number of duplicates received")
 declareCounter(libp2p_gossipsub_received, "number of messages received (deduplicated)")
 declarePublicGauge(
@@ -648,6 +656,7 @@ proc validateAndRelay(
 ) {.async: (raises: []).} =
   defer:
     g.releaseValidationSlot(peer, saltedId)
+  var dropMetricHandled = false
   try:
     let topic = msg.topic
 
@@ -681,16 +690,26 @@ proc validateAndRelay(
     of ValidationResult.Reject:
       trace "Dropping message after validation, reason: reject",
         msgId = shortLog(msgId), peer
+      libp2p_gossipsub_received_messages_dropped.inc(
+        labelValues = ["validation_reject"]
+      )
+      dropMetricHandled = true
       await g.punishInvalidMessage(peer, msg)
       return
     of ValidationResult.Ignore:
       trace "Dropping message after validation, reason: ignore",
         msgId = shortLog(msgId), peer
+      libp2p_gossipsub_received_messages_dropped.inc(
+        labelValues = ["validation_ignore"]
+      )
+      dropMetricHandled = true
       return
     of ValidationResult.Accept:
       discard
 
     if topic notin g.topics:
+      libp2p_gossipsub_received_messages_dropped.inc(labelValues = ["unsubscribed"])
+      dropMetricHandled = true
       return # Topic was unsubscribed while validating
 
     # store in cache only after validation
@@ -741,10 +760,15 @@ proc validateAndRelay(
       toSendPeers.len.int64, labelValues = [g.topicLabel(topic)]
     )
 
+    dropMetricHandled = true
     await handleData(g, topic, msg.data)
   except CancelledError:
+    if not dropMetricHandled:
+      libp2p_gossipsub_received_messages_dropped.inc(labelValues = ["cancelled"])
     trace "validateAndRelay cancelled"
   except PeerRateLimitError as exc:
+    if not dropMetricHandled:
+      libp2p_gossipsub_received_messages_dropped.inc(labelValues = ["rate_limited"])
     trace "validateAndRelay failed", err = exc.msg
 
 proc dataAndTopicsIdSize(msgs: seq[Message]): int =
@@ -833,6 +857,13 @@ template processRPC(
 ) =
   # Inline the shared pipeline so ordinary RPCs do not allocate another future.
   var rpcMsg = move(incoming)
+  # Remaining decoded messages are discarded if processing exits early.
+  var remainingMessages = rpcMsg.messages.len
+  defer:
+    if remainingMessages > 0:
+      libp2p_gossipsub_received_messages_dropped.inc(
+        remainingMessages.int64, labelValues = ["processing_interrupted"]
+      )
   when defined(libp2p_expensive_metrics):
     for m in rpcMsg.messages:
       libp2p_pubsub_received_messages.inc(labelValues = [$peer.peerId, m.topic])
@@ -843,6 +874,11 @@ template processRPC(
 
   # trigger hooks - these may modify the message
   peer.recvObservers(rpcMsg)
+  if rpcMsg.messages.len < remainingMessages:
+    libp2p_gossipsub_received_messages_dropped.inc(
+      (remainingMessages - rpcMsg.messages.len).int64, labelValues = ["observer"]
+    )
+  remainingMessages = rpcMsg.messages.len
 
   var extensionsRpcMsg = rpcMsg
   extensionsRpcMsg.subscriptions = @[]
@@ -879,12 +915,16 @@ template processRPC(
     if topic notin g.topics:
       trace "Dropping message of topic without subscription",
         topic = shortLog(topic), peer
+      libp2p_gossipsub_received_messages_dropped.inc(labelValues = ["unsubscribed"])
+      dec remainingMessages
       continue
 
     let msgIdResult = g.msgIdProvider(msg)
 
     if msgIdResult.isErr:
       trace "Message dropped after ID generation failed", err = msgIdResult.error
+      libp2p_gossipsub_received_messages_dropped.inc(labelValues = ["message_id"])
+      dec remainingMessages
       await g.punishInvalidMessage(peer, msg)
       continue
 
@@ -899,6 +939,8 @@ template processRPC(
       trace "Message dropped",
         peerId = peer.peerId, reason = "signatureVerificationFailed"
 
+      libp2p_gossipsub_received_messages_dropped.inc(labelValues = ["signature"])
+      dec remainingMessages
       await g.punishInvalidMessage(peer, msg)
       continue
 
@@ -906,6 +948,8 @@ template processRPC(
       # if we have seqno should be 8 bytes long
       trace "Dropping message due to invalid seqno length",
         msgId = shortLog(msgId), peer
+      libp2p_gossipsub_received_messages_dropped.inc(labelValues = ["sequence_number"])
+      dec remainingMessages
       await g.punishInvalidMessage(peer, msg)
       continue
 
@@ -928,6 +972,8 @@ template processRPC(
         g.rewardDelivered(peer, topic, false, delay)
 
       libp2p_gossipsub_duplicate.inc()
+      libp2p_gossipsub_received_messages_dropped.inc(labelValues = ["duplicate"])
+      dec remainingMessages
 
       # onto the next message
       continue
@@ -944,6 +990,7 @@ template processRPC(
     # wait, not drop: msgId is already seen, so a drop loses the message
     await g.acquireValidationSlot(peer, msgIdSalted)
     g.pendingTasks.trackFut(g.validateAndRelay(msg, msgId, msgIdSalted, peer))
+    dec remainingMessages
 
   rpcMsg.control.ifValue(control):
     g.handleControl(peer, control)
@@ -967,6 +1014,10 @@ proc receiveTopicRPC(
     g: GossipSub, peer: PubSubPeer, incoming: sink RPCMsg, msgSize: int
 ) {.async: (raises: [CancelledError]).} =
   try:
+    if g.isGraylisted(peer, peer.score):
+      libp2p_gossipsub_received_messages_dropped.inc(
+        incoming.messages.len.int64, labelValues = ["graylisted"]
+      )
     ignoreGraylistedRPC(g, peer, msgSize)
     processRPC(g, peer, incoming, msgSize, true)
   except PeerRateLimitError as exc:
@@ -1001,14 +1052,23 @@ method rpcHandler*(
 
   if gossipExtensionsSupported(peer.codec):
     if not g.extensionsState.negotiateTopicStreams(peer.peerId, rpcMsg):
+      libp2p_gossipsub_received_messages_dropped.inc(
+        rpcMsg.messages.len.int64, labelValues = ["negotiation"]
+      )
       return
   elif g.extensionsState.peerHasTopicStreams(peer.peerId):
     # A topic stream may arrive before an incompatible control protocol is known.
     g.pendingTasks.trackFut(g.disconnectPeer(peer))
+    libp2p_gossipsub_received_messages_dropped.inc(
+      rpcMsg.messages.len.int64, labelValues = ["negotiation"]
+    )
     return
   if graylisted:
     # Discard payloads, but retain the actual first control RPC for negotiation.
     g.extensionsState.negotiateExtensions(peer.peerId, rpcMsg)
+    libp2p_gossipsub_received_messages_dropped.inc(
+      rpcMsg.messages.len.int64, labelValues = ["graylisted"]
+    )
     return
   processRPC(g, peer, rpcMsg, msgSize, false)
 

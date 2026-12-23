@@ -1107,6 +1107,9 @@ suite "GossipSub":
     let msg = Message.init(peer.peerId, "bar".toBytes(), topic, 1'u64)
     let msgId = gossipSub.msgIdProvider(msg).get()
     let data = RPCMsg.withMessages(msg).encode(false)
+    let interrupted = metricValue(
+      libp2p_gossipsub_received_messages_dropped, ["processing_interrupted"]
+    )
     peer.validationSlots = newAsyncSemaphore(1)
     await peer.validationSlots.acquire()
     let receiving = gossipSub.rpcHandler(peer, data)
@@ -1114,6 +1117,10 @@ suite "GossipSub":
       gossipSub.hasSeen(gossipSub.salt(msgId))
       not receiving.finished()
     await receiving.cancelAndWait()
+    check:
+      metricValue(
+        libp2p_gossipsub_received_messages_dropped, ["processing_interrupted"]
+      ) == interrupted + 1
     when compiles(peer.validationSlots.release2()):
       peer.validationSlots.release2()
     else:

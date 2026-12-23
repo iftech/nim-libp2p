@@ -29,16 +29,6 @@ when defined(libp2p_expensive_metrics):
     libp2p_pubsub_sent_messages, "number of messages sent", labels = ["id", "topic"]
   )
   declareCounter(
-    libp2p_pubsub_skipped_received_messages,
-    "number of received skipped messages",
-    labels = ["id"],
-  )
-  declareCounter(
-    libp2p_pubsub_skipped_sent_messages,
-    "number of sent skipped messages",
-    labels = ["id"],
-  )
-  declareCounter(
     libp2p_pubsub_outbound_queue_dropped_messages,
     "outbound pubsub messages dropped from queues",
     labels = ["priority", "reason"],
@@ -48,6 +38,12 @@ when defined(libp2p_expensive_metrics):
     "encoded outbound pubsub bytes dropped from queues",
     labels = ["priority", "reason"],
   )
+
+declarePublicCounter(
+  libp2p_pubsub_encoded_send_attempts_rejected,
+  "Encoded send attempts rejected before outbound queue admission by reason",
+  labels = ["reason"],
+)
 
 declareCounter(
   libp2p_pubsub_send_stream_opens,
@@ -1032,14 +1028,17 @@ proc sendEncoded*(
   doAssert(not isNil(p), "pubsubpeer nil!")
 
   if p.stopped:
+    libp2p_pubsub_encoded_send_attempts_rejected.inc(labelValues = ["stopped"])
     return newFutureCompleted[void]()
 
   if msg.len <= 0:
     warn "empty message, skipping", peer = p, messageSize = msg.len
+    libp2p_pubsub_encoded_send_attempts_rejected.inc(labelValues = ["empty"])
     newFutureCompleted[void]()
   elif msg.len > p.maxMessageSize:
     warn "trying to send a msg too big for pubsub",
       maxSize = p.maxMessageSize, msgSize = msg.len
+    libp2p_pubsub_encoded_send_attempts_rejected.inc(labelValues = ["oversized"])
     newFutureCompleted[void]()
   else:
     let action = p.admitMessage(priority, msg.len)
