@@ -16,6 +16,7 @@ import
     peerid,
     wire,
     utils/ipaddr,
+    utils/linked_metrics,
   ],
   ../../protocol,
   ./types
@@ -24,9 +25,10 @@ logScope:
   topics = "libp2p autonat"
 
 declareCounter(
-  libp2p_autonatv2_dial_back_refusals_total,
+  libp2p_autonatv2_dial_back_refusals,
   "dial requests refused because no dial back permit was free",
 )
+declareLegacyCounter(libp2p_autonatv2_dial_back_refusals)
 
 type AutonatV2Config* = object
   dialTimeout: Duration
@@ -233,7 +235,7 @@ proc handleDialRequest(
     return
 
   if not self.dialBackSem.tryAcquire():
-    libp2p_autonatv2_dial_back_refusals_total.inc()
+    libp2p_autonatv2_dial_back_refusals.inc()
     debug "Too many concurrent dial backs, refusing request", peerId = stream.peerId
     await stream.sendDialResponse(ResponseStatus.EDialRefused)
     return
