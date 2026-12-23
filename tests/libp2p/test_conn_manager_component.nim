@@ -554,9 +554,8 @@ suite "Connection Manager Watermark/Scoring Component":
     node.connManager.protect(peerId, "keep")
 
     await node.disconnect(peerId)
-    checkUntilTimeout:
-      not node.isConnected(peerId)
 
     check:
+      not node.isConnected(peerId)
       node.connManager.peerScore(peerId) == value
       node.connManager.isProtected(peerId)
