@@ -87,8 +87,7 @@ suite "AutoTLS certificate issuance and renewal":
     await service.start(switch)
 
     # A renewal attempt fails on its first ACME request, which is enough to see it.
-    checkUntilTimeout:
-      acmeApi.requestedUris.len > 0
+    await acmeApi.waitForRequests(1)
 
   asyncTest "a certificate expiring in 90 minutes is not renewed under a 1 hour buffer":
     service = newService()
@@ -112,8 +111,7 @@ suite "AutoTLS certificate issuance and renewal":
     await service.start(switch)
 
     # Every attempt fails on its first ACME request, so a request is an attempt.
-    checkUntilTimeoutCustom(15.seconds, 500.milliseconds):
-      acmeApi.requestedUris.len >= 4
+    await acmeApi.waitForRequests(4)
 
     let certResult = await service.getCertWhenReady()
     check:
@@ -221,8 +219,7 @@ suite "AutoTLS certificate issuance and renewal":
     )
     await service.start(switch)
 
-    checkUntilTimeout:
-      acmeApi.requestedUris.len >= 2
+    await acmeApi.waitForRequests(2)
 
   asyncTest "a service stopped during issuance makes no further attempt":
     acmeApi.stalls = true
@@ -588,8 +585,7 @@ suite "AutoTLS on a switch":
     defer:
       await startFut.cancelAndWait()
 
-    checkUntilTimeout:
-      authClient.payloads.len == 1
+    await authClient.waitForPayloads(1)
 
     let addrs = parseJson(authClient.payloads[0])["addresses"]
     check addrs.len > 0
@@ -624,8 +620,7 @@ suite "AutoTLS on a switch":
     check switch.addressManager.candidates.anyIt(it.address == wsAddr)
 
     installedCert.expiry = now()
-    checkUntilTimeout:
-      acmeApi.requestedUris.len > 0
+    await acmeApi.waitForRequests(1)
 
     check switch.addressManager.candidates.anyIt(it.address == wsAddr)
 
