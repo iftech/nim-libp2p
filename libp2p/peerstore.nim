@@ -288,6 +288,49 @@ proc addressesChanged(
       return true
   false
 
+proc trackInactive(
+    book: AddressBook, id: PeerId, entries: seq[AddressEntry], pruning: bool
+) =
+  ## Preserve recency during pruning, otherwise move to the newest position.
+  var level = AddressConfidence.Low
+  for entry in entries:
+    level = max(level, entry.confidence)
+  var updated = Moment.now()
+  if pruning:
+    book.inactive.withValue(id, previous):
+      if previous.level == level:
+        return
+      # Custom TTLs can expire a stronger address first. Preserve recency
+      # even when moving the peer into a different confidence queue.
+      updated = previous.updated
+
+  book.untrack(id)
+  let node = newDoublyLinkedNode(id)
+  var after = book.byConfidence[level].tail
+  if pruning:
+    while after != nil and book.inactive.getOrDefault(after.value).updated > updated:
+      after = after.prev
+  if after == nil:
+    book.byConfidence[level].prepend(node)
+  elif after.next == nil:
+    book.byConfidence[level].add(node)
+  else:
+    node.next = after.next
+    node.prev = after
+    node.next.prev = node
+    after.next = node
+  book.inactive[id] = InactivePeerEntry(level: level, updated: updated, node: node)
+
+proc evictionCandidate(book: AddressBook, id: PeerId, verifiedDial: bool): PeerId =
+  ## Select the oldest peer at the weakest confidence level.
+  ## A verified dial can precede registration of the active connection.
+  for queue in book.byConfidence:
+    if queue.head != nil:
+      let victim = queue.head.value
+      if victim == id and verifiedDial and book.inactive.len > 1:
+        continue
+      return victim
+
 proc storeEntries(
     book: AddressBook,
     id: PeerId,
@@ -301,56 +344,20 @@ proc storeEntries(
     verifiedDial or pruning or
     book.addressesChanged(id, book.book.getOrDefault(id), entries)
   if id notin book.connectedPeers:
-    var level = AddressConfidence.Low
-    for entry in entries:
-      level = max(level, entry.confidence)
-    var updated = Moment.now()
-    if pruning:
-      book.inactive.withValue(id, previous):
-        if previous.level == level:
-          book.book[id] = entries
-          if changed:
-            book.notifyChangeHandlers(id)
-          return
-        # Custom TTLs can expire a stronger address first. Preserve recency
-        # even when moving the peer into a different confidence queue.
-        updated = previous.updated
-
-    book.untrack(id)
-    let node = newDoublyLinkedNode(id)
-    var after = book.byConfidence[level].tail
-    if pruning:
-      while after != nil and book.inactive.getOrDefault(after.value).updated > updated:
-        after = after.prev
-    if after == nil:
-      book.byConfidence[level].prepend(node)
-    elif after.next == nil:
-      book.byConfidence[level].add(node)
-    else:
-      node.next = after.next
-      node.prev = after
-      node.next.prev = node
-      after.next = node
-    book.inactive[id] = InactivePeerEntry(level: level, updated: updated, node: node)
+    book.trackInactive(id, entries, pruning)
 
   let existed = id in book.book
   book.book[id] = entries
   while book.maxInactivePeers >= 0 and book.inactive.len > book.maxInactivePeers:
-    for queue in book.byConfidence:
-      if queue.head != nil:
-        let victim = queue.head.value
-        # A verified dial can precede registration of the active connection.
-        if victim == id and verifiedDial and book.inactive.len > 1:
-          continue
-        if victim == id:
-          # A weaker newcomer cannot displace a stronger peer.
-          book.untrack(id)
-          book.book.del(id)
-          if existed:
-            book.notifyChangeHandlers(id)
-          return
-        discard book.del(victim)
-        break
+    let victim = book.evictionCandidate(id, verifiedDial)
+    if victim == id:
+      # A weaker newcomer cannot displace a stronger peer.
+      book.untrack(id)
+      book.book.del(id)
+      if existed:
+        book.notifyChangeHandlers(id)
+      return
+    discard book.del(victim)
   if changed:
     book.notifyChangeHandlers(id)
 
