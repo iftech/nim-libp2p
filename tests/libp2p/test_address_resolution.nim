@@ -354,6 +354,7 @@ suite "Explicit address resolution":
     let
       firstGate = newAsyncEvent()
       entered = newAsyncEvent()
+      secondEntered = newAsyncEvent()
       secondGate = newAsyncEvent()
       candidate = ma("/ip4/8.8.8.8/tcp/1234")
     var calls: int
@@ -366,6 +367,7 @@ suite "Explicit address resolution":
           entered.fire()
           await firstGate.wait()
         else:
+          secondEntered.fire()
           await secondGate.wait()
         input,
       AddrSource.Upnp,
@@ -374,8 +376,8 @@ suite "Explicit address resolution":
     await entered.wait()
     switch.addressManager.add(candidate, AddrSource.Listen)
     firstGate.fire()
-    checkUntilTimeout:
-      calls == 2
+    await secondEntered.wait()
+    check calls == 2
     check candidate in switch.peerAddrs
     secondGate.fire()
     await pending
