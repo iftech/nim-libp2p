@@ -359,6 +359,33 @@ suite "AddressBook TTL / confidence":
     check peerId2 notin book
     check changes[] == @[peerId2, third, peerId1]
 
+  test "verified dial survives admission before connection registration":
+    let store = PeerStore.new(nil)
+    let book = store[AddressBook]
+    book.maxInactivePeers = 1
+    book.set(peerId1, [addr1], AddressConfidence.Infinite)
+    let changes = newRecorder(book)
+    book.markConnected(peerId2, addr2)
+    check changes[] == @[peerId1, peerId2]
+    check book.len == 1
+    check book[peerId2] == @[addr2]
+    store.markPeerConnected(peerId2)
+    store.markPeerDisconnected(peerId2)
+    check book[peerId2] == @[addr2]
+
+  test "partial expiry preserves eviction order even when confidence drops":
+    for level in [AddressConfidence.Low, AddressConfidence.High]:
+      let book = AddressBook(maxInactivePeers: 2)
+      book.extend(peerId1, [addr1], AddressConfidence.Medium)
+      book.extend(peerId1, [addr2], level)
+      book.set(peerId2, [addr2])
+      book.book[peerId1][1].lastUpdated = Moment.now() - 25.hours
+      book.pruneExpired()
+      check book[peerId1] == @[addr1]
+      book.set(PeerId.random(), [addr1])
+      check peerId1 notin book
+      check peerId2 in book
+
   test "connected peers are exempt until disconnect":
     let store = PeerStore.new(nil)
     let book = store[AddressBook]
