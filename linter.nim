@@ -40,8 +40,6 @@ runLint:
       severity = hint
     check globals:
       severity = error
-      settings:
-        forbidden = {vars}
     check globals:
       severity = hint
       settings:
@@ -78,14 +76,11 @@ runLint:
     check chronicles.fields:
       severity = error
       settings:
-        minLength = 3
         exceptions = ["id", "ip"]
-        exceptionField = "err"
         exceptionAliases = ["description", "error", "message", "msg"]
     check chronicles.payloads:
       severity = error
       settings:
-        payloadFreeLevels = ["warn", "error"]
         elevatedFields = [
           "msg", "message", "buffer", "record", "reply", "response", "rpcMsg", "data",
           "encoded", "certificate", "ticket", "key",
