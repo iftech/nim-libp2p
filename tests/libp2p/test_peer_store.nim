@@ -359,6 +359,18 @@ suite "AddressBook TTL / confidence":
     check peerId2 notin book
     check changes[] == @[peerId2, third, peerId1]
 
+  test "disconnect eviction notifies subscribers exactly once":
+    let store = PeerStore.new(nil, maxInactivePeers = 0)
+    let book = store[AddressBook]
+    store.markPeerConnected(peerId1)
+    book.set(peerId1, [addr1])
+    let changes = newRecorder(book)
+    store.markPeerDisconnected(peerId1)
+    check peerId1 notin book
+    check changes[] == @[peerId1]
+    store.markPeerDisconnected(peerId1)
+    check changes[] == @[peerId1]
+
   test "constructor configures inactive peer retention independently of cleanup":
     for limit in [-1, 0, 1, 3]:
       let store = PeerStore.new(nil, capacity = 0, maxInactivePeers = limit)

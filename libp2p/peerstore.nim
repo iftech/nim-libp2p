@@ -637,8 +637,8 @@ proc markPeerDisconnected*(peerStore: PeerStore, peerId: PeerId) =
   if addressBook.connectedPeers.missingOrExcl(peerId):
     return
   let entries = addressBook.entries(peerId)
-  if entries.len > 0 and not addressBook.storeEntries(peerId, entries):
-    addressBook.notifyChangeHandlers(peerId)
+  if entries.len > 0:
+    discard addressBook.storeEntries(peerId, entries)
 
 proc addressPruneLoop(
     peerStore: PeerStore, interval: Duration
