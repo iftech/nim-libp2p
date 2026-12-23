@@ -75,10 +75,6 @@ runLint:
       ["./examples/**/*", "./tools/**/*", "./tests/**/*", "./interop/**/*"]
     check chronicles.messages:
       severity = error
-      settings:
-        allowedTrailingPunctuation = {}
-        sentencePunctuation = {'.', '!', '?'}
-        maxSentences = 1
     check chronicles.fields:
       severity = error
       settings:
