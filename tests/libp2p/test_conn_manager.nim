@@ -54,7 +54,7 @@ proc newWatermark*(
   return ConnManager.new(watermark = Opt.some(wtCfg), scoring = scCfg)
 
 proc storeMuxers(connMngr: ConnManager, count: uint): Future[seq[PeerId]] {.async.} =
-  let peers = PeerId.random(count.int)
+  let peers = PeerId.random(count.int) # Integer count, not an RNG. #nolint
   for fut in peers.mapIt(connMngr.storeMuxer(makeMuxer(it))):
     check (await fut).isOk()
   return peers

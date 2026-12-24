@@ -278,7 +278,7 @@ suite "Peer testing suite":
       not MultiHash.validate(padded)
       PeerId.init(padded).isErr()
 
-  test "Test PeerId.random(rng) proc":
+  test "Test PeerId.random(rng) proc": # API name in a string, not a call. #nolint
     # Exercise the public RNG-taking API, not the test helpers.
     let randomPeer1 = PeerId.random(rng()) #nolint
     require randomPeer1.isOk()
