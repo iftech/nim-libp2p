@@ -51,10 +51,16 @@ declarePublicCounter kad_store_errors, "failed store calls, by method", ["op"]
 # Mode metrics
 declarePublicGauge kad_server_mode,
   "number of Kad DHT instances serving inbound queries"
-declarePublicCounter kad_mode_transitions_total,
-  "mode changes applied, by direction (to_server, to_client)", ["direction"]
-declarePublicCounter kad_mode_transitions_suppressed_total,
-  "auto mode changes held back, by reason (window, cooldown, opposite)", ["reason"]
+declarePublicCounter(
+  kad_mode_transitions,
+  "mode changes applied, by direction (to_server, to_client)",
+  labels = ["direction"],
+)
+declarePublicCounter(
+  kad_mode_transitions_suppressed,
+  "auto mode changes held back, by reason (window, cooldown, opposite)",
+  labels = ["reason"],
+)
 
 # Routing table metrics
 declarePublicGauge kad_routing_table_peers, "total peers in routing table"
