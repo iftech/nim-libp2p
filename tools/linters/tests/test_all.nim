@@ -4,5 +4,6 @@
 {.push warning[UnusedImport]: off.}
 
 import ./test_completed_cancel_linter
+import ./test_err_cause_linter
 
 {.pop.}
