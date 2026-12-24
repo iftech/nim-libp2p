@@ -7,7 +7,7 @@ import std/[oids, strformat]
 import pkg/[chronos, chronicles, metrics]
 import ./coder, ../muxer, ../../stream/[bufferstream, connection], ../../peerinfo
 when defined(libp2p_mplex_metrics):
-  import ../../utils/metrics_helpers
+  import ../../utils/[linked_metrics, metrics_helpers]
 
 export connection
 
@@ -22,6 +22,7 @@ when defined(libp2p_mplex_metrics):
     "connections closed because a channel reached the in-flight write limit"
   declareHistogram libp2p_mplex_qtime_seconds,
     "time spent waiting for an mplex channel write to complete in seconds"
+  declareLegacyHistogram(libp2p_mplex_qtime_seconds, "libp2p_mplex_qtime")
 
 when defined(libp2p_network_protocols_metrics):
   declareCounter libp2p_protocols_bytes,
