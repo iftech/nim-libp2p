@@ -4,6 +4,7 @@
 {.push raises: [].}
 
 import metrics
+import ../../utils/linked_metrics
 
 export metrics
 
@@ -11,10 +12,14 @@ export metrics
 declarePublicCounter cd_messages_sent, "service discovery messages sent", ["type"]
 declarePublicCounter cd_messages_received,
   "service discovery messages received", ["type"]
-declarePublicCounter cd_message_bytes_sent,
+declarePublicCounter cd_message_sent_bytes,
   "service discovery message bytes sent", ["type"]
-declarePublicCounter cd_message_bytes_received,
+declareLegacyMetric(cd_message_sent_bytes, "cd_message_bytes_sent")
+
+declarePublicCounter cd_message_received_bytes,
   "service discovery message bytes received", ["type"]
+declareLegacyMetric(cd_message_received_bytes, "cd_message_bytes_received")
+
 declarePublicHistogram cd_message_duration_ms,
   "service discovery request round trip duration in milliseconds for received responses",
   ["type"],

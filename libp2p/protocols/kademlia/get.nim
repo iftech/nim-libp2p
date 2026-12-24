@@ -175,7 +175,7 @@ method handleGetValue*(
       closerPeers: kad.findClosestPeers(key, stream.peerId),
     )
     let encoded = response.encode(kad.config.hideConnectionStatus)
-    kad_message_bytes_sent.inc(encoded.len.int64, labelValues = [$MessageType.getValue])
+    kad_message_sent_bytes.inc(encoded.len.int64, labelValues = [$MessageType.getValue])
     try:
       await stream.writeLp(encoded)
     except LPStreamError as exc:
@@ -195,7 +195,7 @@ method handleGetValue*(
     ),
   )
   let encoded = response.encode(kad.config.hideConnectionStatus)
-  kad_message_bytes_sent.inc(encoded.len.int64, labelValues = [$MessageType.getValue])
+  kad_message_sent_bytes.inc(encoded.len.int64, labelValues = [$MessageType.getValue])
   try:
     await stream.writeLp(encoded)
   except LPStreamError as exc:

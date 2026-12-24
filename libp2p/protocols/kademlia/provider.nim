@@ -556,7 +556,7 @@ method handleGetProviders*(
     providerPeers: providers.toSeq(),
   )
   let encoded = response.encode(kad.config.hideConnectionStatus)
-  kad_message_bytes_sent.inc(
+  kad_message_sent_bytes.inc(
     encoded.len.int64, labelValues = [$MessageType.getProviders]
   )
   try:
