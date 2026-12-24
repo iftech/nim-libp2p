@@ -160,7 +160,9 @@ WebSocket, Tor and the in-memory transport. QUIC is outside it. A QUIC
 connection is secured by QUIC's own TLS 1.3 handshake and never consults
 the mounted secure protocols, so mounting NoiseHFS alone says nothing about
 a switch's QUIC connections. A node that must not open a classical session
-also has to leave the QUIC transport out.
+also has to leave the QUIC transport out, or build it with
+`QuicKeyExchange.HybridOnly`, which restricts QUIC's TLS key exchange to
+X25519MLKEM768.
 
 ## What this does not protect
 

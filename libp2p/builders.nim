@@ -46,7 +46,7 @@ export
   natservice.AutonatV2ServiceConfig, natservice.AutonatV2Service, natservice.natService,
   mdns.MdnsPeer, mdns.MdnsPeerFound, mdns.MdnsService, mdns.MdnsMinQueryInterval,
   mdns.MdnsMaxQueryInterval, mdns.MdnsDefaultQueryInterval,
-  mdns.MdnsDefaultMaxPendingCallbacks
+  mdns.MdnsDefaultMaxPendingCallbacks, quictransport.QuicKeyExchange
 
 const
   BuilderRngInitCause = "Could not initialize RNG"
@@ -81,7 +81,8 @@ type
       ## any handshake, so an active attacker can force `/noise`; mount
       ## NoiseHFS alone when a classical session is not acceptable. This
       ## does not reach QUIC, which is secured by its own TLS handshake and
-      ## ignores the mounted secure protocols.
+      ## ignores the mounted secure protocols; see the `keyExchange`
+      ## parameter of `withQuicTransport` for that.
 
   KadMode* {.pure.} = enum
     Client ## never serves queries; only issues them
@@ -336,12 +337,16 @@ proc withQuicTransport*(
     inTimeout: Duration = DefaultChanTimeout,
     outTimeout: Duration = DefaultChanTimeout,
     engineConfig: QuicEngineConfig = DefaultQuicEngineConfig,
+    keyExchange: QuicKeyExchange = QuicKeyExchange.Default,
 ): SwitchBuilder =
+  ## `keyExchange = QuicKeyExchange.HybridOnly` makes QUIC refuse a peer that
+  ## offers only a classical key exchange. Together with mounting NoiseHFS
+  ## alone, it leaves a switch with no classical session on any transport.
   b.withTransport(
     proc(config: TransportConfig): Transport =
       QuicTransport.new(
         config.upgr, config.privateKey, config.rng, config.connManager, inTimeout,
-        outTimeout, engineConfig,
+        outTimeout, engineConfig, keyExchange,
       )
   )
 
