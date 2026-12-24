@@ -5,13 +5,8 @@
 
 import chronos
 import
-  ../../../libp2p/[
-    protocols/kademlia,
-    protocols/kademlia/kademlia_metrics,
-    switch,
-    builders,
-    utils/moment,
-  ]
+  ../../../libp2p/
+    [protocols/kademlia, protocols/kademlia/kademlia_metrics, switch, builders]
 import ../../tools/[lifecycle, metrics_utils, multiaddress, switch_builder, unittest]
 import ./utils.nim
 
@@ -117,7 +112,7 @@ suite "KadDHT Ping":
   asyncTest "Ping a peer that never replies returns read err":
     checkPingFails(kadPeerSilent(), $readStage)
 
-  asyncTest "Ping records round-trip duration in milliseconds":
+  asyncTest "Ping records round-trip duration in seconds":
     const replyDelay = 25.milliseconds
     let kads = setupKadSwitches(1)
     startAndDeferStop(kads)
@@ -130,22 +125,22 @@ suite "KadDHT Ping":
     startAndDeferStop(@[peer])
 
     let countBefore = metricValueByName(
-      kad_message_duration_ms, "kad_message_duration_ms_count", ["ping"]
+      kad_message_duration_seconds, "kad_message_duration_seconds_count", ["ping"]
     )
     let sumBefore = metricValueByName(
-      kad_message_duration_ms, "kad_message_duration_ms_sum", ["ping"]
+      kad_message_duration_seconds, "kad_message_duration_seconds_sum", ["ping"]
     )
 
     check (await kads[0].ping(peer.peerInfo)).isOk()
 
     let countAfter = metricValueByName(
-      kad_message_duration_ms, "kad_message_duration_ms_count", ["ping"]
+      kad_message_duration_seconds, "kad_message_duration_seconds_count", ["ping"]
     )
     let sumAfter = metricValueByName(
-      kad_message_duration_ms, "kad_message_duration_ms_sum", ["ping"]
+      kad_message_duration_seconds, "kad_message_duration_seconds_sum", ["ping"]
     )
-    let observedMs = sumAfter - sumBefore
+    let observedSeconds = sumAfter - sumBefore
     check:
       countAfter == countBefore + 1.0
-      observedMs >= replyDelay.toMilliseconds()
-      observedMs < 5000.0
+      observedSeconds >= replyDelay.nanoseconds.float64 / 1_000_000_000.0
+      observedSeconds < 5.0

@@ -7,7 +7,7 @@
 
 import chronos, results
 import ../../[multiaddress, peerid, switch]
-import ../../utils/moment
+import ../../utils/[metrics_helpers, moment]
 import ./[protobuf, types, kademlia_metrics]
 
 const
@@ -50,6 +50,7 @@ proc dispatchRpc*(
   kad_message_duration_ms.observe(
     Moment.since(started).toMilliseconds(), labelValues = [$msgType]
   )
+  kad_message_duration_seconds.observeDuration(started, [$msgType])
   sendRes.countSent(msgType, sentBytes)
 
   let replyBuf = sendRes.valueOr:
