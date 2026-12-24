@@ -4,6 +4,7 @@
 import std/[tables, sets, strutils]
 import chronos, chronicles, results, stew/byteutils
 import ../../peerid
+import ../../utils/metrics_helpers
 import ./[types, service_discovery_metrics]
 
 logScope:
@@ -66,10 +67,9 @@ proc recordProvider*(
   )
   interest.found.add(discovery)
 
-  let elapsedMs = elapsed.milliseconds.float64
-  cd_provider_discovery_ms.observe(elapsedMs)
+  cd_provider_discovery_seconds.observeDuration(interest.startedAt)
   if discovery.rank == 1:
-    cd_first_provider_discovery_ms.observe(elapsedMs)
+    cd_first_provider_discovery_seconds.observeDuration(interest.startedAt)
 
   trace "Provider found",
     serviceId, provider, rank = discovery.rank, elapsedMs = elapsed.milliseconds, source

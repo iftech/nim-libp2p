@@ -24,7 +24,7 @@ import
   nameresolving/nameresolver,
   rankeddial,
   upgrademngrs/upgrade,
-  utils/future,
+  utils/[future, metrics_helpers],
   errors
 
 export dial, dial_backoff, errors, results, MaxDialCandidates, MaxParallelDials
@@ -50,11 +50,10 @@ declareCounter(
 declareCounter(
   libp2p_failed_dials, "transport dial attempts that failed before connection upgrade"
 )
-declarePublicHistogram libp2p_dial_duration_ms,
-  "dial and connection upgrade duration in milliseconds",
+declarePublicHistogram libp2p_dial_duration_seconds,
+  "dial and connection upgrade duration in seconds",
   ["result"],
-  buckets =
-    [10.0, 25.0, 50.0, 100.0, 250.0, 500.0, 1000.0, 2500.0, 5000.0, 10000.0, 30000.0]
+  buckets = [0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0]
 
 const DefaultDialerTimeout* = 30.seconds
   ## Budget for reaching one peer. Every address it advertises shares it, and
@@ -128,9 +127,7 @@ proc dialAndUpgrade*(
       reach.failed.inc()
     else:
       reach.cancelled.inc()
-      libp2p_dial_duration_ms.observe(
-        (Moment.now() - dialStarted).milliseconds, labelValues = ["cancelled"]
-      )
+      libp2p_dial_duration_seconds.observeDuration(dialStarted, ["cancelled"])
 
   trace "Address dial started", peerId, address = addrs, hostname
   let dialed =
@@ -144,9 +141,7 @@ proc dialAndUpgrade*(
       attemptOutcome = "failed"
       trace "Address dial failed", err = e.msg, peerId, address = addrs, hostname
       libp2p_failed_dials.inc()
-      libp2p_dial_duration_ms.observe(
-        (Moment.now() - dialStarted).milliseconds, labelValues = ["failed"]
-      )
+      libp2p_dial_duration_seconds.observeDuration(dialStarted, ["failed"])
       self.dialBackoff.ifValue(backoff):
         backoff.recordFailure(backoffKey(addrs, peerId))
       return nil # Try the next address
@@ -170,9 +165,7 @@ proc dialAndUpgrade*(
         libp2p_failed_upgrades_outgoing.inc()
       else:
         libp2p_failed_upgrades_incoming.inc()
-      libp2p_dial_duration_ms.observe(
-        (Moment.now() - dialStarted).milliseconds, labelValues = ["upgrade_failed"]
-      )
+      libp2p_dial_duration_seconds.observeDuration(dialStarted, ["upgrade_failed"])
       self.dialBackoff.ifValue(backoff):
         backoff.recordFailure(backoffKey(addrs, peerId))
 
@@ -182,9 +175,7 @@ proc dialAndUpgrade*(
   doAssert not isNil(mux), "connection died after upgrade " & $dialed.dir
   attemptOutcome = "succeeded"
   trace "Peer connection established", peerId = mux.connection.peerId, address = addrs
-  libp2p_dial_duration_ms.observe(
-    (Moment.now() - dialStarted).milliseconds, labelValues = ["success"]
-  )
+  libp2p_dial_duration_seconds.observeDuration(dialStarted, ["success"])
 
   self.dialBackoff.ifValue(backoff):
     backoff.recordSuccess(backoffKey(addrs, peerId))

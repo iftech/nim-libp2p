@@ -5,7 +5,7 @@ import std/net
 import chronos, chronicles, results
 import ../../utils/future
 import ../../[peerid, switch, multiaddress, extended_peer_record]
-import ../../utils/moment
+import ../../utils/metrics_helpers
 import ../kademlia
 import ../kademlia/types
 import
@@ -97,9 +97,7 @@ proc send*(
       disco.recordDialFailure(peerId, addrs)
       disco.evictOnReset(peerId, e)
       return err(e, DiscoReadFailedCause)
-  cd_message_duration_ms.observe(
-    Moment.since(started).toMilliseconds(), labelValues = [$msgType]
-  )
+  cd_message_duration_seconds.observeDuration(started, [$msgType])
   replyRead = true
 
   cd_messages_received.inc(labelValues = [$msgType])
