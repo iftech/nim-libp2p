@@ -50,6 +50,11 @@ declareCounter(
 declareCounter(
   libp2p_failed_dials, "transport dial attempts that failed before connection upgrade"
 )
+declarePublicHistogram libp2p_dial_duration_ms,
+  "dial and connection upgrade duration in milliseconds",
+  ["result"],
+  buckets =
+    [10.0, 25.0, 50.0, 100.0, 250.0, 500.0, 1000.0, 2500.0, 5000.0, 10000.0, 30000.0]
 declarePublicHistogram libp2p_dial_duration_seconds,
   "dial and connection upgrade duration in seconds",
   ["result"],
@@ -127,6 +132,9 @@ proc dialAndUpgrade*(
       reach.failed.inc()
     else:
       reach.cancelled.inc()
+      libp2p_dial_duration_ms.observe(
+        (Moment.now() - dialStarted).milliseconds, labelValues = ["cancelled"]
+      )
       libp2p_dial_duration_seconds.observeDuration(dialStarted, ["cancelled"])
 
   trace "Address dial started", peerId, address = addrs, hostname
@@ -141,6 +149,9 @@ proc dialAndUpgrade*(
       attemptOutcome = "failed"
       trace "Address dial failed", err = e.msg, peerId, address = addrs, hostname
       libp2p_failed_dials.inc()
+      libp2p_dial_duration_ms.observe(
+        (Moment.now() - dialStarted).milliseconds, labelValues = ["failed"]
+      )
       libp2p_dial_duration_seconds.observeDuration(dialStarted, ["failed"])
       self.dialBackoff.ifValue(backoff):
         backoff.recordFailure(backoffKey(addrs, peerId))
@@ -165,6 +176,9 @@ proc dialAndUpgrade*(
         libp2p_failed_upgrades_outgoing.inc()
       else:
         libp2p_failed_upgrades_incoming.inc()
+      libp2p_dial_duration_ms.observe(
+        (Moment.now() - dialStarted).milliseconds, labelValues = ["upgrade_failed"]
+      )
       libp2p_dial_duration_seconds.observeDuration(dialStarted, ["upgrade_failed"])
       self.dialBackoff.ifValue(backoff):
         backoff.recordFailure(backoffKey(addrs, peerId))
@@ -175,6 +189,9 @@ proc dialAndUpgrade*(
   doAssert not isNil(mux), "connection died after upgrade " & $dialed.dir
   attemptOutcome = "succeeded"
   trace "Peer connection established", peerId = mux.connection.peerId, address = addrs
+  libp2p_dial_duration_ms.observe(
+    (Moment.now() - dialStarted).milliseconds, labelValues = ["success"]
+  )
   libp2p_dial_duration_seconds.observeDuration(dialStarted, ["success"])
 
   self.dialBackoff.ifValue(backoff):

@@ -67,8 +67,11 @@ proc recordProvider*(
   )
   interest.found.add(discovery)
 
+  let elapsedMs = elapsed.milliseconds.float64
+  cd_provider_discovery_ms.observe(elapsedMs)
   cd_provider_discovery_seconds.observeDuration(interest.startedAt)
   if discovery.rank == 1:
+    cd_first_provider_discovery_ms.observe(elapsedMs)
     cd_first_provider_discovery_seconds.observeDuration(interest.startedAt)
 
   trace "Provider found",

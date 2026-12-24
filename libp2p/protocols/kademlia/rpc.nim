@@ -7,7 +7,7 @@
 
 import chronos, results
 import ../../[multiaddress, peerid, switch]
-import ../../utils/metrics_helpers
+import ../../utils/[metrics_helpers, moment]
 import ./[protobuf, types, kademlia_metrics]
 
 const
@@ -46,6 +46,9 @@ proc dispatchRpc*(
   let started = Moment.now()
   let sendRes = await kad.msgSender.sendRequest(
     peer, addrs.valueOr(kad.dialAddrs(peer)), move encoded, kad.config.timeout
+  )
+  kad_message_duration_ms.observe(
+    Moment.since(started).toMilliseconds(), labelValues = [$msgType]
   )
   kad_message_duration_seconds.observeDuration(started, [$msgType])
   sendRes.countSent(msgType, sentBytes)
