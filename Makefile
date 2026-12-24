@@ -3,7 +3,7 @@
         bench_dial bench_kad_find_closest \
         bench_dial bench_pubsub_queues \
         setup lock gen_multicodec format clean-nim \
-        lint
+        lint test_linters
 
 NIM_VERSION  ?= 2.2.14
 NPH_VERSION  ?= 0.7.0
@@ -179,3 +179,7 @@ lint:
 	{ git diff HEAD --name-only --diff-filter=ACMR -z -- '*.nim'; \
 	  git ls-files --others --exclude-standard -z -- '*.nim'; } | \
 	  sort -zu | xargs -0 -r nim r -d:release linter.nim --semantic
+
+test_linters:
+	nimble setup --requires:"lint#v1"
+	$(NIMC) r $(NIM_FLAGS) tools/linters/tests/test_all.nim
