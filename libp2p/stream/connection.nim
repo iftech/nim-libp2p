@@ -8,6 +8,9 @@ import results
 import chronicles, chronos, metrics
 import lpstream, ../multiaddress, ../peerinfo, ../errors, ../protocodec
 
+when defined(libp2p_agents_metrics):
+  import ../utils/linked_metrics
+
 export lpstream, peerinfo, errors, results, protocodec
 
 logScope:
@@ -68,10 +71,15 @@ declarePublicCounter libp2p_stream_timeouts,
 when defined(libp2p_agents_metrics):
   declarePublicGauge libp2p_peers_identity,
     "active transport connections tracked by peer agent", labels = ["agent"]
-  declarePublicCounter libp2p_peers_traffic_read,
+  declarePublicCounter libp2p_peers_traffic_read_bytes,
     "transport bytes read from peers by agent", labels = ["agent"]
-  declarePublicCounter libp2p_peers_traffic_write,
+  declareLegacyMetric(libp2p_peers_traffic_read_bytes, "libp2p_peers_traffic_read")
+
+
+  declarePublicCounter libp2p_peers_traffic_write_bytes,
     "transport bytes written to peers by agent", labels = ["agent"]
+  declareLegacyMetric(libp2p_peers_traffic_write_bytes, "libp2p_peers_traffic_write")
+
 
 method initStream*(s: Connection) =
   if s.objName.len == 0:

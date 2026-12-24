@@ -138,7 +138,7 @@ method readOnce*(
   when defined(libp2p_agents_metrics):
     stream.session.trackPeerIdentity()
     if stream.session.tracked:
-      libp2p_peers_traffic_read.inc(readLen.int64, labelValues = [stream.shortAgent])
+      libp2p_peers_traffic_read_bytes.inc(readLen.int64, labelValues = [stream.shortAgent])
   return readLen
 
 method write*(
@@ -155,7 +155,7 @@ method write*(
     when defined(libp2p_agents_metrics):
       stream.session.trackPeerIdentity()
       if stream.session.tracked:
-        libp2p_peers_traffic_write.inc(
+        libp2p_peers_traffic_write_bytes.inc(
           bytesLen.int64, labelValues = [stream.shortAgent]
         )
   except StreamError:

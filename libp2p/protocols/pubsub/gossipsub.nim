@@ -22,7 +22,7 @@ import
   ../../stream/connection,
   ../../local_peer_info,
   ../../peerid,
-  ../../utils/[opt, shortlog, collections],
+  ../../utils/[opt, shortlog, collections, linked_metrics],
   ../../switch
 import
   ./gossipsub/[types, scoring, behavior, preamblestore, extensions],
@@ -136,13 +136,23 @@ declarePublicGauge(
   "number of messages in validation or waiting for a validation slot",
 )
 declarePublicGauge(
-  libp2p_gossipsub_rpc_overhead_bytes_max,
+  libp2p_gossipsub_rpc_max_overhead_bytes,
   "maximum RPC overhead bytes observed in the current one-minute window",
 )
+declareLegacyMetric(
+  libp2p_gossipsub_rpc_max_overhead_bytes, "libp2p_gossipsub_rpc_overhead_bytes_max"
+)
+
+
 declarePublicGauge(
-  libp2p_gossipsub_peer_overhead_bytes_per_second_max,
+  libp2p_gossipsub_peer_max_overhead_per_second_bytes,
   "maximum per-peer overhead bytes observed in a one-second window during the current one-minute window",
 )
+declareLegacyMetric(
+  libp2p_gossipsub_peer_max_overhead_per_second_bytes,
+  "libp2p_gossipsub_peer_overhead_bytes_per_second_max",
+)
+
 
 const SubscriptionFloodPenalty = 0.1 ## behaviour penalty for subscription abuse
 
@@ -153,10 +163,16 @@ when defined(libp2p_expensive_metrics):
     buckets = [1024.0, 4096.0, 16384.0, 65536.0, 262144.0, 1048576.0, 4194304.0],
   )
   declarePublicHistogram(
-    libp2p_gossipsub_peer_overhead_bytes_per_second,
+    libp2p_gossipsub_peer_overhead_per_second_bytes,
     "per-peer overhead bytes observed in one-second windows",
     buckets = [1024.0, 4096.0, 16384.0, 65536.0, 262144.0, 1048576.0, 4194304.0],
   )
+  declareLegacyHistogram(
+    libp2p_gossipsub_peer_overhead_per_second_bytes,
+    "libp2p_gossipsub_peer_overhead_bytes_per_second",
+  )
+
+
   declareCounter(
     libp2p_pubsub_received_messages,
     "number of messages received",
@@ -779,12 +795,12 @@ proc recordOverheadMetrics(g: GossipSub, peer: PubSubPeer, overhead: int) =
     g.overheadMetricsWindowStart = now
     g.rpcOverheadBytesMax = 0
     g.peerOverheadBytesPerSecondMax = 0
-    libp2p_gossipsub_rpc_overhead_bytes_max.set(0)
-    libp2p_gossipsub_peer_overhead_bytes_per_second_max.set(0)
+    libp2p_gossipsub_rpc_max_overhead_bytes.set(0)
+    libp2p_gossipsub_peer_max_overhead_per_second_bytes.set(0)
 
   if overhead > g.rpcOverheadBytesMax:
     g.rpcOverheadBytesMax = overhead
-    libp2p_gossipsub_rpc_overhead_bytes_max.set(overhead.int64)
+    libp2p_gossipsub_rpc_max_overhead_bytes.set(overhead.int64)
 
   when defined(libp2p_expensive_metrics):
     libp2p_gossipsub_rpc_overhead_bytes.observe(overhead.int64)
@@ -792,7 +808,7 @@ proc recordOverheadMetrics(g: GossipSub, peer: PubSubPeer, overhead: int) =
   if now - peer.overheadSecondWindowStart >= 1.seconds:
     when defined(libp2p_expensive_metrics):
       if peer.overheadBytesInSecondWindow > 0:
-        libp2p_gossipsub_peer_overhead_bytes_per_second.observe(
+        libp2p_gossipsub_peer_overhead_per_second_bytes.observe(
           peer.overheadBytesInSecondWindow.int64
         )
     peer.overheadSecondWindowStart = now
@@ -801,7 +817,7 @@ proc recordOverheadMetrics(g: GossipSub, peer: PubSubPeer, overhead: int) =
   peer.overheadBytesInSecondWindow += overhead
   if peer.overheadBytesInSecondWindow > g.peerOverheadBytesPerSecondMax:
     g.peerOverheadBytesPerSecondMax = peer.overheadBytesInSecondWindow
-    libp2p_gossipsub_peer_overhead_bytes_per_second_max.set(
+    libp2p_gossipsub_peer_max_overhead_per_second_bytes.set(
       peer.overheadBytesInSecondWindow.int64
     )
 

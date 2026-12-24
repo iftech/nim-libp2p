@@ -18,13 +18,16 @@ when defined(metrics):
 
   method collect(alias: LegacyMetric, output: MetricHandler) {.raises: [].} =
     proc forward(
-        name: string, value: float64, labels, labelValues: openArray[string],
+        name: string,
+        value: float64,
+        labels, labelValues: openArray[string],
         timestamp: Time,
     ) {.gcsafe, raises: [].} =
       for suffix in alias.suffixes:
         if name == alias.source.name & suffix:
           output(alias.name & suffix, value, labels, labelValues, timestamp)
           break
+
     alias.source.collect(forward)
 
   proc declareLegacyMetric*(
@@ -40,7 +43,9 @@ when defined(metrics):
       name: name,
       help: source.help.replace("# HELP " & source.name & " ", "# HELP " & name & " "),
       typ: "# TYPE " & name & " " & kind & "\n",
-      labels: source.labels, source: source, suffixes: suffixes,
+      labels: source.labels,
+      source: source,
+      suffixes: suffixes,
     )
     alias.lock.initLock()
     alias.register(registry)
