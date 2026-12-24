@@ -7,7 +7,7 @@ import ../../protocodec
 import sequtils, std/[tables]
 import chronos, chronicles, metrics, stew/[endians2, byteutils, objects]
 import ../muxer, ../../stream/connection
-import ../../utils/[opt, shortlog, zeroqueue]
+import ../../utils/[opt, shortlog, zeroqueue, linked_metrics]
 
 export muxer
 
@@ -24,12 +24,14 @@ const
 
 when defined(libp2p_yamux_metrics):
   declareGauge libp2p_yamux_channels, "yamux channels", labels = ["initiator", "peer"]
-  declareHistogram libp2p_yamux_send_queue,
+  declareHistogram libp2p_yamux_send_queue_bytes,
     "yamux channel send queue size in bytes after enqueueing",
     buckets = [0.0, 100.0, 250.0, 1000.0, 2000.0, 3200.0, 6400.0, 25600.0, 262144.0]
-  declareHistogram libp2p_yamux_recv_queue,
+  declareLegacyHistogram(libp2p_yamux_send_queue_bytes, "libp2p_yamux_send_queue")
+  declareHistogram libp2p_yamux_recv_queue_bytes,
     "yamux channel receive queue size in bytes after receiving data",
     buckets = [0.0, 100.0, 250.0, 1000.0, 2000.0, 3200.0, 6400.0, 25600.0, 262144.0]
+  declareLegacyHistogram(libp2p_yamux_recv_queue_bytes, "libp2p_yamux_recv_queue")
 
 type
   YamuxError* = object of MuxerError
@@ -340,7 +342,7 @@ proc gotDataFromRemote(
   channel.recvQueue.push(move(b))
   channel.receivedData.fire()
   when defined(libp2p_yamux_metrics):
-    libp2p_yamux_recv_queue.observe(channel.recvQueue.len.int64)
+    libp2p_yamux_recv_queue_bytes.observe(channel.recvQueue.len.int64)
   await channel.updateRecvWindow()
 
 proc sendLoop(channel: YamuxChannel) {.async: (raises: []).} =
@@ -444,7 +446,7 @@ method write*(
   channel.sendQueue.add(ToSend(data: move(msg), sent: 0, fut: resFut))
 
   when defined(libp2p_yamux_metrics):
-    libp2p_yamux_send_queue.observe(channel.lengthSendQueue().int64)
+    libp2p_yamux_send_queue_bytes.observe(channel.lengthSendQueue().int64)
 
   if not channel.isSending:
     channel.sendLoopFut = channel.sendLoop()

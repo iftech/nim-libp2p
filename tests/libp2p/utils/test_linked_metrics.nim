@@ -43,3 +43,22 @@ suite "legacy counter aliases":
     check "# TYPE linked_cycles_total_total counter" in output
     check "linked_cycles_total 2" in output
     check "linked_cycles_total_total 2" in output
+
+suite "legacy histogram aliases":
+  test "forwards histogram samples and labels":
+    let registry = newRegistry()
+    let sizes = newHistogram(
+      "linked_size_bytes", "size in bytes", ["kind"], registry, [1.0, 10.0]
+    )
+    declareLegacyHistogram(sizes, "linked_size", registry)
+    sizes.observe(2, ["one"])
+    sizes.observe(8, ["one"])
+    sizes.observe(1, ["two"])
+    let output = registry.toText()
+    for name in ["linked_size_bytes", "linked_size"]:
+      check "# TYPE " & name & " histogram" in output
+      check name & "_sum{kind=\"one\"} 10" in output
+      check name & "_count{kind=\"one\"} 2" in output
+      check name & "_bucket{kind=\"one\",le=\"10.0\"} 2" in output
+      check name & "_count{kind=\"two\"} 1" in output
+      check name & "_created{kind=\"one\"}" in output
