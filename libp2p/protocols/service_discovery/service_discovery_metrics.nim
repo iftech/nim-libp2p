@@ -16,11 +16,9 @@ declarePublicCounter cd_message_sent_bytes,
   "service discovery message bytes sent", ["type"]
 declareLegacyMetric(cd_message_sent_bytes, "cd_message_bytes_sent")
 
-
 declarePublicCounter cd_message_received_bytes,
   "service discovery message bytes received", ["type"]
 declareLegacyMetric(cd_message_received_bytes, "cd_message_bytes_received")
-
 
 declarePublicHistogram cd_message_duration_ms,
   "service discovery request round trip duration in milliseconds for received responses",

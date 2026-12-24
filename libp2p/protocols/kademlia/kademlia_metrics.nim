@@ -14,10 +14,8 @@ declarePublicCounter kad_messages_received, "kad messages received", ["type"]
 declarePublicCounter kad_message_sent_bytes, "kad message bytes sent", ["type"]
 declareLegacyMetric(kad_message_sent_bytes, "kad_message_bytes_sent")
 
-
 declarePublicCounter kad_message_received_bytes, "kad message bytes received", ["type"]
 declareLegacyMetric(kad_message_received_bytes, "kad_message_bytes_received")
-
 
 declarePublicHistogram kad_message_duration_ms,
   "outbound Kademlia RPC duration in milliseconds, including failed RPCs",

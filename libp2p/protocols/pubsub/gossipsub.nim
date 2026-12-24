@@ -143,7 +143,6 @@ declareLegacyMetric(
   libp2p_gossipsub_rpc_max_overhead_bytes, "libp2p_gossipsub_rpc_overhead_bytes_max"
 )
 
-
 declarePublicGauge(
   libp2p_gossipsub_peer_max_overhead_per_second_bytes,
   "maximum per-peer overhead bytes observed in a one-second window during the current one-minute window",
@@ -152,7 +151,6 @@ declareLegacyMetric(
   libp2p_gossipsub_peer_max_overhead_per_second_bytes,
   "libp2p_gossipsub_peer_overhead_bytes_per_second_max",
 )
-
 
 const SubscriptionFloodPenalty = 0.1 ## behaviour penalty for subscription abuse
 
@@ -171,7 +169,6 @@ when defined(libp2p_expensive_metrics):
     libp2p_gossipsub_peer_overhead_per_second_bytes,
     "libp2p_gossipsub_peer_overhead_bytes_per_second",
   )
-
 
   declareCounter(
     libp2p_pubsub_received_messages,

@@ -102,7 +102,9 @@ method readOnce*(
     when defined(libp2p_agents_metrics):
       s.trackPeerIdentity()
       if s.tracked:
-        libp2p_peers_traffic_read_bytes.inc(bytesRead.int64, labelValues = [s.shortAgent])
+        libp2p_peers_traffic_read_bytes.inc(
+          bytesRead.int64, labelValues = [s.shortAgent]
+        )
     return bytesRead
 
 proc completeWrite(

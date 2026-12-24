@@ -75,11 +75,9 @@ when defined(libp2p_agents_metrics):
     "transport bytes read from peers by agent", labels = ["agent"]
   declareLegacyMetric(libp2p_peers_traffic_read_bytes, "libp2p_peers_traffic_read")
 
-
   declarePublicCounter libp2p_peers_traffic_write_bytes,
     "transport bytes written to peers by agent", labels = ["agent"]
   declareLegacyMetric(libp2p_peers_traffic_write_bytes, "libp2p_peers_traffic_write")
-
 
 method initStream*(s: Connection) =
   if s.objName.len == 0:

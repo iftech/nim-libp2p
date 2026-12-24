@@ -7,7 +7,10 @@ import ../../protocodec
 import sequtils, std/[tables]
 import chronos, chronicles, metrics, stew/[endians2, byteutils, objects]
 import ../muxer, ../../stream/connection
-import ../../utils/[opt, shortlog, zeroqueue, linked_metrics]
+import ../../utils/[opt, shortlog, zeroqueue]
+
+when defined(libp2p_yamux_metrics):
+  import ../../utils/linked_metrics
 
 export muxer
 

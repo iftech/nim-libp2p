@@ -13,12 +13,10 @@ when defined(libp2p_protobuf_metrics):
   )
   declareLegacyMetric(libp2p_protobuf_received_bytes, "libp2p_protobuf_bytes_received")
 
-
   declarePublicCounter(
     libp2p_protobuf_sent_bytes, "protobuf bytes sent", labels = ["kind"]
   )
   declareLegacyMetric(libp2p_protobuf_sent_bytes, "libp2p_protobuf_bytes_sent")
-
 
   declarePublicCounter(
     libp2p_protobuf_messages_received, "protobuf messages received", labels = ["kind"]
