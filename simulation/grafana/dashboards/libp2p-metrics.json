@@ -358,7 +358,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "exemplar": true,
-          "expr": "rate(libp2p_mplex_qtime_bucket{instance=\"${instance}\"}[$__rate_interval])",
+          "expr": "rate(libp2p_mplex_qtime_seconds_bucket{instance=\"${instance}\"}[$__rate_interval])",
           "format": "heatmap",
           "instant": false,
           "interval": "",
