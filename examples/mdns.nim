@@ -3,9 +3,7 @@
 import chronos
 import libp2p
 
-proc onPeerFound(
-    switch: Switch, peer: MdnsPeer
-) {.async: (raises: [CancelledError]).} =
+proc onPeerFound(switch: Switch, peer: MdnsPeer) {.async: (raises: [CancelledError]).} =
   # Replace this condition with the application's own admission policy.
   # This example will connect to all new peers discovered.
   if not switch.isConnected(peer.peerId):
