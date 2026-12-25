@@ -22,6 +22,14 @@ const
   MdnsResponseInterval* = 1.seconds
   MdnsDefaultMaxPendingCallbacks* = 10
   RecordTtl = 120'u32
+  P2pCodec = multiCodec("p2p")
+  ExcludedProtocols = [
+    multiCodec("p2p-circuit"),
+    multiCodec("ws"),
+    multiCodec("wss"),
+    multiCodec("p2p-webrtc-direct"),
+    multiCodec("webtransport"),
+  ]
 
 type
   MdnsPeer* = object
@@ -123,14 +131,7 @@ proc suitable(address: MultiAddress, requiredIp = Opt.none(IpAddress)): bool =
   if not (text.startsWith("/ip4/") or text.startsWith("/ip6/")) or
       not isDialableMA(address):
     return false
-  const excluded = [
-    multiCodec("p2p-circuit"),
-    multiCodec("ws"),
-    multiCodec("wss"),
-    multiCodec("p2p-webrtc-direct"),
-    multiCodec("webtransport"),
-  ]
-  for protocol in excluded:
+  for protocol in ExcludedProtocols:
     if address.contains(protocol).get(false):
       return false
   let transportAddress = initTAddress(address).valueOr:
@@ -247,7 +248,7 @@ proc decodePeers(
           continue
         if id == self:
           continue
-        if base.contains(multiCodec("p2p")).get(false) or not suitable(base, requiredIp):
+        if base.contains(P2pCodec).get(false) or not suitable(base, requiredIp):
           continue
         let addresses = addr grouped.mgetOrPut(id, @[])
         if base notin addresses[]:
