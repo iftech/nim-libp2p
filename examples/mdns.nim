@@ -12,6 +12,8 @@ proc main() {.async.} =
     .withMplex()
     .withNoise()
     .withMdns(
+      # For this example, accept addresses peers advertise on their other interfaces.
+      allowMismatchedIps = true,
       onPeerFound = proc(
           switch: Switch, peer: MdnsPeer
       ) {.async: (raises: [CancelledError]).} =
@@ -30,6 +32,7 @@ proc main() {.async.} =
             echo "Connected to ", peer.peerId
           except DialFailedError as e:
             echo "Could not connect: ", e.msg
+      ,
     )
     .build()
 
