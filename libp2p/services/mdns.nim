@@ -115,7 +115,10 @@ proc new*(
     multicastLimits: limits,
   )
 
-proc suitable(address: MultiAddress): bool =
+func normalizedHost(address: TransportAddress): TransportAddress =
+  if address.isV4Mapped(): address.toIPv4() else: address
+
+proc suitable(address: MultiAddress, requiredIp = Opt.none(IpAddress)): bool =
   let text = $address
   if not (text.startsWith("/ip4/") or text.startsWith("/ip6/")) or
       not isDialableMA(address):
@@ -132,11 +135,9 @@ proc suitable(address: MultiAddress): bool =
       return false
   let transportAddress = initTAddress(address).valueOr:
     return false
-  let host =
-    if transportAddress.isV4Mapped():
-      transportAddress.toIPv4()
-    else:
-      transportAddress
+  let host = transportAddress.normalizedHost()
+  if requiredIp.isSome and host.toIpAddress() != requiredIp.get():
+    return false
 
   return
     host.port != Port(0) and not host.isLoopback() and not host.isMulticast() and
@@ -246,9 +247,7 @@ proc decodePeers(
           continue
         if id == self:
           continue
-        if base.contains(multiCodec("p2p")).get(false) or not suitable(base):
-          continue
-        if requiredIp.isSome and base.getIp() != requiredIp:
+        if base.contains(multiCodec("p2p")).get(false) or not suitable(base, requiredIp):
           continue
         let addresses = addr grouped.mgetOrPut(id, @[])
         if base notin addresses[]:
@@ -274,7 +273,7 @@ proc peers*(
     return service.peers(message, self)
   if source.family notin {AddressFamily.IPv4, AddressFamily.IPv6}:
     return @[]
-  service.decodePeers(message, self, Opt.some(source.toIpAddress()))
+  service.decodePeers(message, self, Opt.some(source.normalizedHost().toIpAddress()))
 
 proc multicast(
     service: MdnsService, message: DnsMessage

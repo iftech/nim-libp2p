@@ -572,11 +572,13 @@ suite "mDNS discovery":
       matching = ma(PrivateAddress)
       other = ma(PreviousPeerAddress)
       ipv6 = ma(PrivateIpv6Address)
-      peer = PeerInfo(peerId: id, addrs: @[other, matching, ipv6])
+      mapped = ma("/ip6/::ffff:192.168.1.2/tcp/4001")
+      peer = PeerInfo(peerId: id, addrs: @[other, matching, ipv6, mapped])
       message = service.announcement(peer, FixtureInstance)
       source = initTAddress("192.168.1.2:5353")
-    check service.peers(message, self, source) ==
-      @[MdnsPeer(peerId: id, addrs: @[matching])]
+    for sender in [source, initTAddress("[::ffff:192.168.1.2]:5353")]:
+      check service.peers(message, self, sender) ==
+        @[MdnsPeer(peerId: id, addrs: @[matching, mapped])]
     check service.peers(message, self, initTAddress("[fd00::1]:5353")) ==
       @[MdnsPeer(peerId: id, addrs: @[ipv6])]
     check service.peers(message, self, initTAddress("192.168.1.4:5353")).len == 0
