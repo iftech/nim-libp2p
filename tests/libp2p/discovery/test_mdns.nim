@@ -833,7 +833,8 @@ suite "mDNS discovery":
     requireMdnsMulticastRoute()
     let
       address = ma(WildcardAddress)
-      first = makeMdnsSwitch(@[address])
+      other = ma("/ip4/192.0.2.1/tcp/4001")
+      first = makeMdnsSwitch(@[address, other])
       second = makeMdnsSwitch(@[address])
       firstFound = newFuture[void]()
       secondFound = newFuture[void]()
@@ -841,15 +842,14 @@ suite "mDNS discovery":
         proc(switch: Switch, peer: MdnsPeer) {.async: (raises: [CancelledError]).} =
           if peer.peerId == second.peerId:
             firstFound.completeOnce()
-        ,
-        allowMismatchedIps = true,
       )
       secondService = MdnsService.new(
         proc(switch: Switch, peer: MdnsPeer) {.async: (raises: [CancelledError]).} =
           if peer.peerId == first.peerId:
+            check peer.addrs.len > 0
+            check other notin peer.addrs
+            check other notin switch.peerStore[AddressBook][peer.peerId]
             secondFound.completeOnce()
-        ,
-        allowMismatchedIps = true,
       )
     defer:
       await firstService.stop(first)
