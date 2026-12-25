@@ -22,6 +22,14 @@ const
   MdnsResponseInterval* = 1.seconds
   MdnsDefaultMaxPendingCallbacks* = 10
   RecordTtl = 120'u32
+  P2pCodec = multiCodec("p2p")
+  ExcludedProtocols = [
+    multiCodec("p2p-circuit"),
+    multiCodec("ws"),
+    multiCodec("wss"),
+    multiCodec("p2p-webrtc-direct"),
+    multiCodec("webtransport"),
+  ]
 
 type
   MdnsPeer* = object
@@ -33,6 +41,7 @@ type
   ): Future[void].Raising([CancelledError]) {.gcsafe, raises: [].}
 
   MdnsService* = ref object of Service
+    allowMismatchedIps: bool
     onPeerFound: MdnsPeerFound
     callbacks: seq[Future[void].Raising([CancelledError])]
     maxPendingCallbacks: int
@@ -66,9 +75,13 @@ proc new*(
     queryInterval = MdnsDefaultQueryInterval,
     networkInterfaceProvider: NetworkInterfaceProvider = getAddresses,
     maxPendingCallbacks: int = MdnsDefaultMaxPendingCallbacks,
+    allowMismatchedIps = false,
 ): T =
   ## A custom service name isolates applications on the same LAN.
   ## 
+  ## By default, each discovered address must match the datagram source IP.
+  ## Set `allowMismatchedIps` to accept other suitable advertised IPs as well.
+  ##
   ## Discovered addresses are added to the switch's peerstore with low
   ## confidence before `onPeerFound` runs. The callback controls whether to
   ## dial; a nil callback stores discoveries without connecting. It may be
@@ -100,6 +113,7 @@ proc new*(
     limits.prune(indices, Moment.now())
 
   return T(
+    allowMismatchedIps: allowMismatchedIps,
     onPeerFound: onPeerFound,
     serviceName: name,
     interval: queryInterval,
@@ -109,28 +123,25 @@ proc new*(
     multicastLimits: limits,
   )
 
-proc suitable(address: MultiAddress): bool =
+func normalizedHost(address: TransportAddress): TransportAddress =
+  if address.isV4Mapped():
+    address.toIPv4()
+  else:
+    address
+
+proc suitable(address: MultiAddress, requiredIp = Opt.none(IpAddress)): bool =
   let text = $address
   if not (text.startsWith("/ip4/") or text.startsWith("/ip6/")) or
       not isDialableMA(address):
     return false
-  const excluded = [
-    multiCodec("p2p-circuit"),
-    multiCodec("ws"),
-    multiCodec("wss"),
-    multiCodec("p2p-webrtc-direct"),
-    multiCodec("webtransport"),
-  ]
-  for protocol in excluded:
+  for protocol in ExcludedProtocols:
     if address.contains(protocol).get(false):
       return false
   let transportAddress = initTAddress(address).valueOr:
     return false
-  let host =
-    if transportAddress.isV4Mapped():
-      transportAddress.toIPv4()
-    else:
-      transportAddress
+  let host = transportAddress.normalizedHost()
+  if requiredIp.isSome and host.toIpAddress() != requiredIp.get():
+    return false
 
   return
     host.port != Port(0) and not host.isLoopback() and not host.isMulticast() and
@@ -205,9 +216,9 @@ proc announcement*(service: MdnsService, peer: PeerInfo, instance: string): DnsM
   let seconds = nanos div 1_000_000_000 + int64(nanos mod 1_000_000_000 != 0)
   service.announcement(peer, instance, max(RecordTtl, uint32(seconds * 2)))
 
-proc peers*(service: MdnsService, message: DnsMessage, self: PeerId): seq[MdnsPeer] =
-  ## Decode this service's live TXT records and group IP transport addresses by
-  ## peer ID. mDNS is unauthenticated.
+proc decodePeers(
+    service: MdnsService, message: DnsMessage, self: PeerId, requiredIp: Opt[IpAddress]
+): seq[MdnsPeer] =
   if not message.response:
     return @[]
   # rust-libp2p uses single-label TXT owners. A live PTR for this service
@@ -240,7 +251,7 @@ proc peers*(service: MdnsService, message: DnsMessage, self: PeerId): seq[MdnsPe
           continue
         if id == self:
           continue
-        if base.contains(multiCodec("p2p")).get(false) or not suitable(base):
+        if base.contains(P2pCodec).get(false) or not suitable(base, requiredIp):
           continue
         let addresses = addr grouped.mgetOrPut(id, @[])
         if base notin addresses[]:
@@ -252,6 +263,21 @@ proc peers*(service: MdnsService, message: DnsMessage, self: PeerId): seq[MdnsPe
   for id, addresses in grouped.pairs:
     found.add(MdnsPeer(peerId: id, addrs: addresses))
   return found
+
+proc peers*(service: MdnsService, message: DnsMessage, self: PeerId): seq[MdnsPeer] =
+  ## Decode this service's live TXT records and group IP transport addresses by
+  ## peer ID. mDNS is unauthenticated.
+  service.decodePeers(message, self, Opt.none(IpAddress))
+
+proc peers*(
+    service: MdnsService, message: DnsMessage, self: PeerId, source: TransportAddress
+): seq[MdnsPeer] =
+  ## Apply the discovery policy to records received from this datagram source.
+  if service.allowMismatchedIps:
+    return service.peers(message, self)
+  if source.family notin {AddressFamily.IPv4, AddressFamily.IPv6}:
+    return @[]
+  service.decodePeers(message, self, Opt.some(source.normalizedHost().toIpAddress()))
 
 proc multicast(
     service: MdnsService, message: DnsMessage
@@ -311,8 +337,10 @@ proc notifyPeerFound(service: MdnsService, switch: Switch, peer: MdnsPeer) =
     warn "mDNS discovery callback skipped: pending callback limit reached",
       peerId = peer.peerId, limit = service.maxPendingCallbacks
 
-proc handleResponse(service: MdnsService, switch: Switch, message: DnsMessage) =
-  for peer in service.peers(message, switch.peerInfo.peerId):
+proc handleResponse(
+    service: MdnsService, switch: Switch, message: DnsMessage, source: TransportAddress
+) =
+  for peer in service.peers(message, switch.peerInfo.peerId, source):
     switch.peerStore.storeDiscovery(peer)
     service.notifyPeerFound(switch, peer)
 
@@ -395,7 +423,7 @@ proc received(
       return
 
   if message.response:
-    service.handleResponse(switch, message)
+    service.handleResponse(switch, message, context.remote)
   else:
     await service.handleQuery(message, context)
 

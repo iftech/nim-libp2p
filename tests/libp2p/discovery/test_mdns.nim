@@ -564,6 +564,27 @@ suite "mDNS discovery":
     check peer.addrs.len > 0
     check peer.addrs[0] != ma(UnboundAnnouncementAddress)
 
+  test "discovery accepts only addresses with the datagram source IP by default":
+    let
+      service = MdnsService.new()
+      id = PeerId.random()
+      self = PeerId.random()
+      matching = ma(PrivateAddress)
+      other = ma(PreviousPeerAddress)
+      ipv6 = ma(PrivateIpv6Address)
+      mapped = ma("/ip6/::ffff:192.168.1.2/tcp/4001")
+      peer = PeerInfo(peerId: id, addrs: @[other, matching, ipv6, mapped])
+      message = service.announcement(peer, FixtureInstance)
+      source = initTAddress("192.168.1.2:5353")
+    for sender in [source, initTAddress("[::ffff:192.168.1.2]:5353")]:
+      check service.peers(message, self, sender) ==
+        @[MdnsPeer(peerId: id, addrs: @[matching, mapped])]
+    check service.peers(message, self, initTAddress("[fd00::1]:5353")) ==
+      @[MdnsPeer(peerId: id, addrs: @[ipv6])]
+    check service.peers(message, self, initTAddress("192.168.1.4:5353")).len == 0
+    check MdnsService.new(allowMismatchedIps = true).peers(message, self, source) ==
+      @[MdnsPeer(peerId: id, addrs: peer.addrs)]
+
   asyncTest "start, receive a DNS-SD TXT response, stop and restart":
     let
       local = makeMdnsSwitch()
@@ -572,7 +593,8 @@ suite "mDNS discovery":
       service = MdnsService.new(
         proc(switch: Switch, peer: MdnsPeer) {.async: (raises: [CancelledError]).} =
           check peer.addrs[0] in local.peerStore[AddressBook][peer.peerId]
-          found.completeOnce(peer)
+          found.completeOnce(peer),
+        allowMismatchedIps = true,
       )
     let previous = ma(PreviousPeerAddress)
     local.peerStore[AddressBook].extend(remoteId, @[previous], AddressConfidence.High)
@@ -603,7 +625,7 @@ suite "mDNS discovery":
     let
       local = makeMdnsSwitch()
       remoteId = PeerId.init(FixturePeerId).get()
-      service = MdnsService.new()
+      service = MdnsService.new(allowMismatchedIps = true)
       sender = newMulticastSender()
     defer:
       await service.stop(local)
@@ -626,12 +648,15 @@ suite "mDNS discovery":
       proc(switch: Switch, peer: MdnsPeer) {.async: (raises: [CancelledError]).} =
         if peer.peerId == remoteId and expectedAddress in peer.addrs:
           processed.completeOnce()
+      ,
+      allowMismatchedIps = true,
     )
     # The callback still receives the discovery when policy rejects its address.
     let observing = MdnsService.new(
       proc(switch: Switch, peer: MdnsPeer) {.async: (raises: [CancelledError]).} =
         inc calls
-        found.fire()
+        found.fire(),
+      allowMismatchedIps = true,
     )
     defer:
       await observing.stop(local)
@@ -690,7 +715,11 @@ suite "mDNS discovery":
     let
       service = MdnsService.new()
       local = makeStandardSwitchBuilder(ma(EphemeralWildcardAddress))
-        .withMdns(onPeerFound = onPeerFound, maxPendingCallbacks = maxPendingCallbacks)
+        .withMdns(
+          onPeerFound = onPeerFound,
+          maxPendingCallbacks = maxPendingCallbacks,
+          allowMismatchedIps = true,
+        )
         .build()
     defer:
       await local.stop()
@@ -722,6 +751,7 @@ suite "mDNS discovery":
       cancelled = Future[void].Raising([CancelledError]).init("test_mdns.cancelled")
     let node = makeStandardSwitchBuilder(ma(EphemeralWildcardAddress))
       .withMdns(
+        allowMismatchedIps = true,
         onPeerFound = proc(
             switch: Switch, peer: MdnsPeer
         ) {.async: (raises: [CancelledError]).} =
@@ -729,7 +759,7 @@ suite "mDNS discovery":
           try:
             await newAsyncEvent().wait()
           finally:
-            cancelled.completeOnce()
+            cancelled.completeOnce(),
       )
       .build()
     let sender = newMulticastSender()
@@ -771,7 +801,8 @@ suite "mDNS discovery":
       service = MdnsService.new(
         proc(switch: Switch, peer: MdnsPeer) {.async: (raises: [CancelledError]).} =
           inc foundCount
-          found.completeOnce(peer)
+          found.completeOnce(peer),
+        allowMismatchedIps = true,
       )
     let sender = newDatagramTransport6(ignoreDatagram)
     defer:
@@ -801,8 +832,9 @@ suite "mDNS discovery":
   asyncTest "two services discover each other over multicast":
     requireMdnsMulticastRoute()
     let
-      address = ma(PrivateAddress)
-      first = makeMdnsSwitch(@[address])
+      address = ma(WildcardAddress)
+      other = ma("/ip4/192.0.2.1/tcp/4001")
+      first = makeMdnsSwitch(@[address, other])
       second = makeMdnsSwitch(@[address])
       firstFound = newFuture[void]()
       secondFound = newFuture[void]()
@@ -814,6 +846,9 @@ suite "mDNS discovery":
       secondService = MdnsService.new(
         proc(switch: Switch, peer: MdnsPeer) {.async: (raises: [CancelledError]).} =
           if peer.peerId == first.peerId:
+            check peer.addrs.len > 0
+            check other notin peer.addrs
+            check other notin switch.peerStore[AddressBook][peer.peerId]
             secondFound.completeOnce()
       )
     defer:
