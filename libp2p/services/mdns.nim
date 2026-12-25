@@ -124,7 +124,10 @@ proc new*(
   )
 
 func normalizedHost(address: TransportAddress): TransportAddress =
-  if address.isV4Mapped(): address.toIPv4() else: address
+  if address.isV4Mapped():
+    address.toIPv4()
+  else:
+    address
 
 proc suitable(address: MultiAddress, requiredIp = Opt.none(IpAddress)): bool =
   let text = $address
