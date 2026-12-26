@@ -75,16 +75,21 @@ proc setProtocols*(p: LocalPeerInfo, protocols: openArray[ProtoCodec]) =
     p.snapshot.protocols = unique
     p.emit(PeerInfoChangeKind.ProtocolsChanged)
 
-proc addProtocol*(p: LocalPeerInfo, codec: ProtoCodec) =
+proc addProtocols*(p: LocalPeerInfo, codecs: openArray[ProtoCodec]) =
   var protocols = p.snapshot.protocols
-  if codec notin protocols:
-    protocols.add(codec)
-    p.setProtocols(protocols)
+  protocols.add(codecs)
+  p.setProtocols(protocols)
+
+proc addProtocol*(p: LocalPeerInfo, codec: ProtoCodec) =
+  p.addProtocols([codec])
+
+proc removeProtocols*(p: LocalPeerInfo, codecs: openArray[ProtoCodec]) =
+  var protocols = p.snapshot.protocols
+  protocols.keepItIf(it notin codecs)
+  p.setProtocols(protocols)
 
 proc removeProtocol*(p: LocalPeerInfo, codec: ProtoCodec) =
-  var protocols = p.snapshot.protocols
-  protocols.keepItIf(it != codec)
-  p.setProtocols(protocols)
+  p.removeProtocols([codec])
 
 proc setMetadata*(p: LocalPeerInfo, protoVersion, agentVersion: string) =
   if p.snapshot.protoVersion != protoVersion or p.snapshot.agentVersion != agentVersion:

@@ -305,7 +305,7 @@ proc tryMount*[T: LPProtocol](
 
   s.ms.addHandler(proto, matcher)
   if not proto.unadvertised:
-    s.localPeerInfo.addProtocol(proto.codec)
+    s.localPeerInfo.addProtocols(proto.codecs)
   ok()
 
 proc mount*[T: LPProtocol](
@@ -314,13 +314,19 @@ proc mount*[T: LPProtocol](
   ## mount a protocol to the switch
   s.tryMount(proto, matcher).onErrorRaise(LPError)
 
+proc codecsToWithdraw(ms: MultistreamSelect, proto: LPProtocol): seq[ProtoCodec] =
+  var withdrawn = proto.codecs
+  for handler in ms.handlers:
+    if not handler.protocol.unadvertised:
+      withdrawn.keepItIf(it notin handler.protos)
+  return withdrawn
+
 proc unmount*(s: Switch, proto: LPProtocol): bool =
-  ## Unregister a protocol handler and stop advertising its primary codec.
+  ## Unregister a protocol handler and withdraw codecs no other handler advertises.
   if not s.ms.removeHandler(proto):
     return false
 
-  if s.ms.lookupProtocol(proto.codec).isNone:
-    s.localPeerInfo.removeProtocol(proto.codec)
+  s.localPeerInfo.removeProtocols(s.ms.codecsToWithdraw(proto))
   true
 
 proc setAdvertised*(s: Switch, codec: ProtoCodec, advertised: bool) =
