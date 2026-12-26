@@ -553,9 +553,9 @@ proc sendIDontWant(
     (it.codec != GossipSubCodec_10 and it.codec != GossipSubCodec_11) and
       #
       # IDONTWANT is only supported by >= GossipSubCodec_12
-    (not g.extensionsState.peerRequestsPartial(it.peerId, topic))
+    (not g.extensionsState.sendsPartial(it.peerId, topic))
       #
-      # skip sending IDONTWANT if peer has requested partial for topic
+      # skip sending IDONTWANT if we send partial messages to this peer on the topic
   )
 
   g.broadcastResponse(
@@ -1114,9 +1114,9 @@ method publish*(
       g.makePeersForPublishDefault(topic, data.len)
 
   peers = peers.filterIt(
-    (not g.extensionsState.peerRequestsPartial(it.peerId, topic))
+    (not g.extensionsState.sendsPartial(it.peerId, topic))
       #
-      # skip sending *full message* if peer has requested partial for topic
+      # skip sending *full message* if we send partial messages to this peer on the topic
   )
 
   if peers.len == 0:

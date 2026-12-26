@@ -138,6 +138,14 @@ proc peerRequestsPartial*(
   let opt = ext.peerTopicOpts.getOrDefault(PeerTopicKey.new(peerId, topic))
   return opt.requestsPartial
 
+proc sendsPartial*(
+    ext: PartialMessageExtension, peerId: PeerId, topic: string
+): bool {.gcsafe, raises: [].} =
+  ## Whether this peer gets partial messages in place of full messages on the topic.
+  let opts = ext.config.nodeTopicOpts(topic)
+  (opts.requestsPartial or opts.supportsSendingPartial) and
+    ext.peerRequestsPartial(peerId, topic)
+
 proc updateGroupCountMetric(ext: PartialMessageExtension) =
   libp2p_gossipsub_partial_message_groups.set(ext.groupState.len.int64)
 
