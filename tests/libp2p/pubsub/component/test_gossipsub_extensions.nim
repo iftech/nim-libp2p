@@ -539,3 +539,47 @@ suite "GossipSub Component - Extensions":
     checkUntilTimeout:
       receivedImReceiving.len == 1
       receivedImReceiving[0].messageLength == msgLength.uint32
+
+  asyncTest "Partial Message Extension - full messages on a topic without partial support":
+    # node 0 has the extension, but uses it for other topics only
+    const topic = "logos-full"
+    let
+      store = MyPartialMessageStore()
+      nodes = generateNodes(
+          2,
+          gossip = true,
+          partialMessageExtensionConfig = Opt.some(
+            PartialMessageExtensionConfig(
+              unionPartsMetadata: my_partial_message.unionPartsMetadata,
+              materializeParts: store.materializePartsFn(),
+              validateRPC: proc(
+                  rpc: PartialMessageExtensionRPC
+              ): LPResult[void] {.gcsafe, raises: [].} =
+                ok(),
+              onIncomingRPC: proc(
+                  peer: PeerId, rpc: PartialMessageExtensionRPC
+              ) {.gcsafe, raises: [].} =
+                discard,
+              heartbeatsTillEviction: 100,
+            )
+          ),
+        )
+        .toGossipSub()
+
+    startAndDeferStop(nodes)
+    await connect(nodes[0], nodes[1])
+
+    let
+      payload = "full".toBytes
+      received = newFuture[seq[byte]]()
+    proc handler(topic: string, data: seq[byte]) {.async.} =
+      received.complete(data)
+
+    nodes[0].subscribe(topic, voidTopicHandler)
+    nodes[1].subscribe(topic, handler, requestsPartial = true)
+    checkUntilTimeout:
+      nodes.allIt(it.gossipsub.getOrDefault(topic).len == 1)
+      nodes.allIt(it.mesh.getOrDefault(topic).len == 1)
+
+    check (await nodes[0].publish(topic, payload)) == 1
+    check (await received) == payload
