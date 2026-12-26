@@ -571,7 +571,7 @@ suite "GossipSub Component - Extensions":
 
     let
       payload = "full".toBytes
-      received = newFuture[seq[byte]]()
+      received = newFuture[seq[byte]]("full message received on non-partial topic")
     proc handler(topic: string, data: seq[byte]) {.async.} =
       received.complete(data)
 
