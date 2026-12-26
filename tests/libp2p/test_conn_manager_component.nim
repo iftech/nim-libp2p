@@ -12,6 +12,8 @@ import
     stream/connection,
     protocols/pubsub/gossipsub,
     protocols/pubsub/pubsub,
+    protocols/pubsub/rpc/messages,
+    protocols/pubsub/rpc/protobuf,
   ]
 import ../tools/[lifecycle, unittest, switch_builder, crypto, multiaddress]
 
@@ -550,14 +552,30 @@ suite "Connection Manager Watermark/Scoring Component":
     let releaseConnected = newAsyncEvent()
     defer:
       releaseConnected.fire()
-    var connectedStarted = false
+    let connectedStarted = newAsyncEvent()
+    let received = newAsyncEvent()
+    let disconnected = newAsyncEvent()
     var peerEvents: seq[PeerEventKind]
     proc connectedHandler(
         peerId: PeerId, event: ConnEvent
     ) {.async: (raises: [CancelledError]).} =
       if peerId == peer.peerId:
-        connectedStarted = true
+        connectedStarted.fire()
         await releaseConnected.wait()
+
+    gossip.addObserver(
+      PubSubObserver(
+        onRecv: proc(remote: PubSubPeer, msg: var RPCMsg) {.gcsafe, raises: [].} =
+          if remote.peerId == peer.peerId:
+            received.fire()
+      )
+    )
+
+    proc disconnectedHandler(
+        peerId: PeerId, event: ConnEvent
+    ) {.async: (raises: [CancelledError]).} =
+      if peerId == peer.peerId:
+        disconnected.fire()
 
     proc peerHandler(
         peerId: PeerId, event: PeerEvent
@@ -566,28 +584,29 @@ suite "Connection Manager Watermark/Scoring Component":
         peerEvents.add(event.kind)
 
     node.addConnEventHandler(connectedHandler, ConnEventKind.Connected)
+    node.addConnEventHandler(disconnectedHandler, ConnEventKind.Disconnected)
     node.addPeerEventHandler(peerHandler, PeerEventKind.Joined)
     node.addPeerEventHandler(peerHandler, PeerEventKind.Left)
 
     let connecting = peer.connect(node.peerId, node.peerAddrs)
     defer:
       await connecting.cancelAndWait()
-    checkUntilTimeout:
-      connectedStarted
+    await connectedStarted.wait()
+    await connecting
 
     let stream = await peer.dial(node.peerId, GossipSubCodec_12)
     defer:
       await stream.close()
-    checkUntilTimeout:
-      peer.peerId in gossip.peers
+    await stream.writeLp(RPCMsg().encode(false))
+    await received.wait()
+    check peer.peerId in gossip.peers
     check peerEvents.len == 0
 
     await node.disconnect(peer.peerId)
     releaseConnected.fire()
-    await connecting
     check not node.isConnected(peer.peerId)
-    checkUntilTimeout:
-      peer.peerId notin gossip.peers
+    await disconnected.wait()
+    check peer.peerId notin gossip.peers
 
   asyncTest "score and protection are persisted between disconnections":
     let node = newWatermarkSwitch(1, 2)
