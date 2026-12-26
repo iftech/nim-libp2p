@@ -643,49 +643,44 @@ suite "Circuit Relay V2":
         await allFutures(src.stop(), dst.stop(), rel.stop())
 
       asyncTest "Connection over relay":
-        # src => rel => rel2 => dst
-        # rel2 reserve rel
-        # dst reserve rel2
-        # src try to connect with dst
-        proto.handler = proc(
-            stream: Stream, proto: ProtoCodec
-        ) {.async: (raises: [CancelledError]).} =
-          await stream.reset()
-
         let
-          rel2Cl = RelayClient.new(canHop = true, circuitRelayV1 = true)
+          rel2Cl = RelayClient.new(canHop = true)
           rel2 = createSwitch(rel2Cl, useYamux)
           rv2 = Relay.new()
         rv2.setup(rel)
         rel.mount(rv2)
-        dst.mount(proto)
         await rel.start()
         await rel2.start()
         await src.start()
         await dst.start()
-
-        let addrs = @[
-          MultiAddress
-            .init(
-              $rel.peerAddrs[0] & "/p2p/" & $rel.peerId & "/p2p-circuit/p2p/" &
-                $rel2.peerId & "/p2p/" & $rel2.peerId & "/p2p-circuit"
-            )
-            .get()
-        ]
+        defer:
+          await allFutures(src.stop(), dst.stop(), rel.stop(), rel2.stop())
 
         await src.connect(rel)
         await rel2.connect(rel)
         await dst.connect(rel2)
-
-        rsvp = await rel2Cl.reserve(rel.peerId, rel.peerAddrs)
+        discard await rel2Cl.reserve(rel.peerId, rel.peerAddrs)
         discard await dstCl.reserve(rel2.peerId, rel2.peerAddrs)
 
-        stream = await src.dial(dst.peerId, addrs, customProtoCodec)
-        expect LPStreamError:
-          discard await stream.readLp(1024)
-        if not stream.isNil():
-          await allFutures(stream.close())
-        await allFutures(src.stop(), dst.stop(), rel.stop(), rel2.stop())
+        # Reach rel2 through rel, then request a second hop to dst.
+        let relayAddr = MultiAddress
+          .init($rel.peerAddrs[0] & "/p2p/" & $rel.peerId & "/p2p-circuit")
+          .get()
+        let hop = await src.dial(rel2.peerId, @[relayAddr], RelayV2HopCodec)
+        defer:
+          await hop.close()
+        await hop.writeLp(
+          encode(
+            HopMessage(
+              msgType: Opt.some(HopMessageType.Connect),
+              peer: Opt.some(Peer(peerId: Opt.some(dst.peerId))),
+            )
+          )
+        )
+        let reply = HopMessage.decode(await hop.readLp(RelayMsgSize)).get()
+        check:
+          reply.msgType == HopMessageType.Status
+          reply.status == StatusV2.PermissionDenied
 
       asyncTest "Connection using ClientRelay":
         var
