@@ -12,6 +12,8 @@ import
     stream/connection,
     protocols/pubsub/gossipsub,
     protocols/pubsub/pubsub,
+    protocols/pubsub/rpc/messages,
+    protocols/pubsub/rpc/protobuf,
   ]
 import ../tools/[lifecycle, unittest, switch_builder, crypto, multiaddress]
 
@@ -538,6 +540,73 @@ suite "Connection Manager Watermark/Scoring Component":
       not node.isConnected(prunedId)
       prunedId notin gossip.peers
     check peerEvents.len == 0
+
+  asyncTest "gossipsub removes an inbound peer disconnected before Joined":
+    let node = makeStandardSwitch()
+    let peer = makeStandardSwitch()
+    let gossip =
+      GossipSub.init(switch = node, rng = rng(), parameters = GossipSubParams.init())
+    node.mount(gossip)
+    startAndDeferStop(@[node, peer])
+
+    let releaseConnected = newAsyncEvent()
+    defer:
+      releaseConnected.fire()
+    let connectedStarted = newAsyncEvent()
+    let received = newAsyncEvent()
+    let disconnected = newAsyncEvent()
+    var peerEvents: seq[PeerEventKind]
+    proc connectedHandler(
+        peerId: PeerId, event: ConnEvent
+    ) {.async: (raises: [CancelledError]).} =
+      if peerId == peer.peerId:
+        connectedStarted.fire()
+        await releaseConnected.wait()
+
+    gossip.addObserver(
+      PubSubObserver(
+        onRecv: proc(remote: PubSubPeer, msg: var RPCMsg) {.gcsafe, raises: [].} =
+          if remote.peerId == peer.peerId:
+            received.fire()
+      )
+    )
+
+    proc disconnectedHandler(
+        peerId: PeerId, event: ConnEvent
+    ) {.async: (raises: [CancelledError]).} =
+      if peerId == peer.peerId:
+        disconnected.fire()
+
+    proc peerHandler(
+        peerId: PeerId, event: PeerEvent
+    ) {.async: (raises: [CancelledError]).} =
+      if peerId == peer.peerId:
+        peerEvents.add(event.kind)
+
+    node.addConnEventHandler(connectedHandler, ConnEventKind.Connected)
+    node.addConnEventHandler(disconnectedHandler, ConnEventKind.Disconnected)
+    node.addPeerEventHandler(peerHandler, PeerEventKind.Joined)
+    node.addPeerEventHandler(peerHandler, PeerEventKind.Left)
+
+    let connecting = peer.connect(node.peerId, node.peerAddrs)
+    defer:
+      await connecting.cancelAndWait()
+    await connectedStarted.wait()
+    await connecting
+
+    let stream = await peer.dial(node.peerId, GossipSubCodec_12)
+    defer:
+      await stream.close()
+    await stream.writeLp(RPCMsg().encode(false))
+    await received.wait()
+    check peer.peerId in gossip.peers
+    check peerEvents.len == 0
+
+    await node.disconnect(peer.peerId)
+    releaseConnected.fire()
+    check not node.isConnected(peer.peerId)
+    await disconnected.wait()
+    check peer.peerId notin gossip.peers
 
   asyncTest "score and protection are persisted between disconnections":
     let node = newWatermarkSwitch(1, 2)
