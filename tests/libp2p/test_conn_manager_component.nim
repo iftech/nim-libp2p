@@ -539,6 +539,56 @@ suite "Connection Manager Watermark/Scoring Component":
       prunedId notin gossip.peers
     check peerEvents.len == 0
 
+  asyncTest "gossipsub removes an inbound peer disconnected before Joined":
+    let node = makeStandardSwitch()
+    let peer = makeStandardSwitch()
+    let gossip =
+      GossipSub.init(switch = node, rng = rng(), parameters = GossipSubParams.init())
+    node.mount(gossip)
+    startAndDeferStop(@[node, peer])
+
+    let releaseConnected = newAsyncEvent()
+    defer:
+      releaseConnected.fire()
+    var connectedStarted = false
+    var peerEvents: seq[PeerEventKind]
+    proc connectedHandler(
+        peerId: PeerId, event: ConnEvent
+    ) {.async: (raises: [CancelledError]).} =
+      if peerId == peer.peerId:
+        connectedStarted = true
+        await releaseConnected.wait()
+
+    proc peerHandler(
+        peerId: PeerId, event: PeerEvent
+    ) {.async: (raises: [CancelledError]).} =
+      if peerId == peer.peerId:
+        peerEvents.add(event.kind)
+
+    node.addConnEventHandler(connectedHandler, ConnEventKind.Connected)
+    node.addPeerEventHandler(peerHandler, PeerEventKind.Joined)
+    node.addPeerEventHandler(peerHandler, PeerEventKind.Left)
+
+    let connecting = peer.connect(node.peerId, node.peerAddrs)
+    defer:
+      await connecting.cancelAndWait()
+    checkUntilTimeout:
+      connectedStarted
+
+    let stream = await peer.dial(node.peerId, GossipSubCodec_12)
+    defer:
+      await stream.close()
+    checkUntilTimeout:
+      peer.peerId in gossip.peers
+    check peerEvents.len == 0
+
+    await node.disconnect(peer.peerId)
+    releaseConnected.fire()
+    await connecting
+    check not node.isConnected(peer.peerId)
+    checkUntilTimeout:
+      peer.peerId notin gossip.peers
+
   asyncTest "score and protection are persisted between disconnections":
     let node = newWatermarkSwitch(1, 2)
     let peer = newSwitches(1)[0]
