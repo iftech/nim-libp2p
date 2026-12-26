@@ -6,7 +6,7 @@
 import ../../libp2p/[protocodec]
 import ../tools/[unittest]
 
-suite "LPProtocol stream budget":
+suite "ProtoCodec":
   test "parseDelimitedProtoCodecs":
     proc checkCase(input, delim: string, expected: seq[string]) =
       let res = parseDelimitedProtoCodecs(input, delim)

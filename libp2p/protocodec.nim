@@ -77,7 +77,7 @@ proc readFieldInto*(
   else:
     false
 
-proc uniqueProtocols*(protocols: openArray[ProtoCodec]): seq[ProtoCodec] =
+func uniqueProtocols*(protocols: openArray[ProtoCodec]): seq[ProtoCodec] =
   ## Preserve the first occurrence of each protocol.
   var unique: seq[ProtoCodec]
   for codec in protocols:
@@ -85,7 +85,7 @@ proc uniqueProtocols*(protocols: openArray[ProtoCodec]): seq[ProtoCodec] =
       unique.add(codec)
   unique
 
-proc parseDelimitedProtoCodecs*(
+func parseDelimitedProtoCodecs*(
     protosStr: string, delimiter: string = "\n"
 ): seq[ProtoCodec] =
   let protosSeq = protosStr.split(delimiter)
