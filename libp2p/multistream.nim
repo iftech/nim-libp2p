@@ -303,13 +303,8 @@ proc list*(
 
   await stream.writeLp(Ls) # send ls
 
-  var list = newSeq[ProtoCodec]()
   let ms = string.fromBytes(await stream.readLp(MsgSize))
-  for s in ms.split("\n"):
-    if s.len() > 0:
-      list.add(ProtoCodec(s))
-
-  list
+  parseDelimitedProtoCodecs(ms)
 
 proc tryHandleImpl(
     _: type MultistreamSelect,
