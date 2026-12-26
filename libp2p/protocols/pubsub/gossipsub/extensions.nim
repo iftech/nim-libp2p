@@ -234,6 +234,11 @@ proc peerRequestsPartial*(state: ExtensionsState, peerId: PeerId, topic: string)
     # so when extension is not configured it should return false, backwards compatible behavior.
     return false
 
+proc sendsPartial*(state: ExtensionsState, peerId: PeerId, topic: string): bool =
+  state.partialMessageExtension.ifValue(e):
+    return e.sendsPartial(peerId, topic)
+  return false
+
 proc preambleBroadcast*(state: ExtensionsState, msg: RPCMsg, peers: seq[PeerId]) =
   state.preambleExtension.ifValue(e):
     e.preambleBroadcast(msg, peers)
