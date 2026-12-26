@@ -340,7 +340,7 @@ proc notifyPeerFound(service: MdnsService, switch: Switch, peer: MdnsPeer) =
 proc handleResponse(
     service: MdnsService, switch: Switch, message: DnsMessage, source: TransportAddress
 ) =
-  for peer in service.peers(message, switch.peerInfo.peerId, source):
+  for peer in service.peers(message, switch.peerId, source):
     switch.peerStore.storeDiscovery(peer)
     service.notifyPeerFound(switch, peer)
 
