@@ -280,7 +280,9 @@ proc tryMount*[T: LPProtocol](
     return err("Protocol needs to be started when mounting to started Switch")
 
   s.ms.addHandler(proto, matcher)
-  s.peerInfo.protocols.add(proto.codec)
+  for codec in proto.codecs:
+    if codec notin s.peerInfo.protocols:
+      s.peerInfo.protocols.add(codec)
   s.peerInfo.notifyObservers()
   ok()
 
@@ -291,12 +293,14 @@ proc mount*[T: LPProtocol](
   s.tryMount(proto, matcher).onErrorRaise(LPError)
 
 proc unmount*(s: Switch, proto: LPProtocol): bool =
-  ## Unregister a protocol handler and stop advertising its primary codec.
+  ## Unregister a protocol handler and withdraw codecs no other handler advertises.
   if not s.ms.removeHandler(proto):
     return false
 
-  if s.ms.lookupProtocol(proto.codec).isNone:
-    s.peerInfo.protocols.keepItIf(it != proto.codec)
+  var withdrawn = proto.codecs
+  for handler in s.ms.handlers:
+    withdrawn.keepItIf(it notin handler.protos)
+  s.peerInfo.protocols.keepItIf(it notin withdrawn)
   s.peerInfo.notifyObservers()
   true
 

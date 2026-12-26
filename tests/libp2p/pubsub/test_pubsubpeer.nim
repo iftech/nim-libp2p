@@ -88,6 +88,35 @@ suite "PubSubPeer send stream":
   teardown:
     checkTrackers()
 
+  asyncTest "Identify advertises every mounted GossipSub version":
+    let
+      dialer = makeStandardSwitch(TcpAutoAddress)
+      listener = makeStandardSwitch(TcpAutoAddress)
+      gossip = GossipSub.init(listener, rng = rng())
+    listener.mount(gossip)
+    await listener.start()
+    await dialer.start()
+    defer:
+      await dialer.stop()
+      await listener.stop()
+
+    await dialer.connect(listener.peerInfo.peerId, listener.peerInfo.addrs)
+    for codec in gossip.codecs:
+      check codec in dialer.peerStore[ProtoBook][listener.peerInfo.peerId]
+
+  test "unmount withdraws only GossipSub versions without another advertiser":
+    let
+      sw = makeStandardSwitch(TcpAutoAddress)
+      gossip = GossipSub.init(sw, rng = rng())
+      fallback = LPProtocol.new(@[GossipSubCodec_12], gossip.handler)
+    sw.mount(gossip)
+    sw.mount(fallback)
+    check sw.unmount(gossip)
+    for codec in gossip.codecs:
+      check (codec in sw.peerInfo.protocols) == (codec == GossipSubCodec_12)
+    check sw.unmount(fallback)
+    check GossipSubCodec_12 notin sw.peerInfo.protocols
+
   asyncTest "Identify skips a light client and protocol updates enable pubsub":
     let
       sw = makeStandardSwitch(TcpAutoAddress)
