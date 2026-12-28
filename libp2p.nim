@@ -47,9 +47,10 @@ else:
       crypto/crypto,
       protocols/pubsub,
       protocodec,
+      protocodedec_coverters,
     ]
 
   export
     protocodec, switch, peerid, peerinfo, connection, multiaddress, crypto, lpstream,
     bufferstream, muxer, mplex, transport, tcptransport, noise, errors, cid, multihash,
-    multicodec, logging, builders, pubsub, quictransport
+    multicodec, logging, builders, pubsub, quictransport, protocodedec_coverters
