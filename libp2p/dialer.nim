@@ -760,6 +760,14 @@ proc negotiateStream*(
   negotiated = true
   return selectedStream
 
+proc negotiateStream*(
+    self: Dialer, stream: Stream, protos: seq[string]
+): Future[Stream] {.
+    deprecated: "use seq[ProtoCodec] for protocol IDs",
+    async: (raises: [CancelledError, LPError], raw: true).} =
+  let codecs = toProtoCodecSeq(protos)
+  self.negotiateStream(stream, codecs)
+
 proc tryDial*(
     self: Dialer, peerId: PeerId, addrs: seq[MultiAddress]
 ): Future[Opt[MultiAddress]] {.async: (raises: [DialFailedError, CancelledError]).} =

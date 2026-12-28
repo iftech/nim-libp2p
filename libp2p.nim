@@ -63,7 +63,4 @@ else:
       s: seq[string]
   ): seq[ProtoCodec] {.deprecated: "use seq[ProtoCodec]".} =
     ## Compatibility for downstream code that builds codec lists from strings.
-    var codecs = newSeqOfCap[ProtoCodec](len(s))
-    for codec in s:
-      codecs.add(ProtoCodec(codec))
-    codecs
+    toProtoCodecSeq(s)

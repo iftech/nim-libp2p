@@ -391,6 +391,10 @@ proc lookupProtocol*(m: MultistreamSelect, proto: ProtoCodec): Opt[LPProtocol] =
       return Opt.some(h.protocol)
   return Opt.none(LPProtocol)
 
+proc lookupProtocol*(m: MultistreamSelect, proto: string): Opt[LPProtocol] {.
+    deprecated: "use ProtoCodec for protocol IDs".} =
+  m.lookupProtocol(ProtoCodec(proto))
+
 proc handle*(
     m: MultistreamSelect, stream: Stream, active: bool = false
 ) {.async: (raises: [CancelledError]).} =

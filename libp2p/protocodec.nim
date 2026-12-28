@@ -10,6 +10,13 @@ import ./utils/shortlog
 ## A multistream-select protocol id, such as `/ipfs/ping/1.0.0`.
 type ProtoCodec* = distinct string
 
+func toProtoCodecSeq*(codecs: openArray[string]): seq[ProtoCodec] =
+  ## Converts protocol ID strings to protocol codecs, preserving their order.
+  var converted = newSeqOfCap[ProtoCodec](codecs.len)
+  for codec in codecs:
+    converted.add(ProtoCodec(codec))
+  return converted
+
 ## Compares two protocol ids byte by byte.
 func `==`*(a, b: ProtoCodec): bool {.borrow.}
 ## Hashes the protocol id string.
