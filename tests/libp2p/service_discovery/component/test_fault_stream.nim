@@ -137,8 +137,8 @@ suite "Service Discovery Component - Fault Stream":
       metricValueByName(cd_message_duration_ms, "cd_message_duration_ms_sum", [label])
     let sentBefore = metricValue(cd_messages_sent, [label])
     let receivedBefore = metricValue(cd_messages_received, [label])
-    let bytesSentBefore = metricValue(cd_message_bytes_sent, [label])
-    let bytesReceivedBefore = metricValue(cd_message_bytes_received, [label])
+    let bytesSentBefore = metricValue(cd_message_sent_bytes, [label])
+    let bytesReceivedBefore = metricValue(cd_message_received_bytes, [label])
 
     let request = kad_protobuf.Message(msgType: Opt.some(msgType), key: makeServiceId())
     clientNode.switch.peerStore[AddressBook][server.peerId] = server.peerAddrs
@@ -156,9 +156,9 @@ suite "Service Discovery Component - Fault Stream":
       observedMs < 5000.0
       metricValue(cd_messages_sent, [label]) == sentBefore + 1.0
       metricValue(cd_messages_received, [label]) == receivedBefore + 1.0
-      metricValue(cd_message_bytes_sent, [label]) ==
+      metricValue(cd_message_sent_bytes, [label]) ==
         bytesSentBefore + float64(len(request.encode()))
-      metricValue(cd_message_bytes_received, [label]) ==
+      metricValue(cd_message_received_bytes, [label]) ==
         bytesReceivedBefore + float64(len(replyBytes))
 
   asyncTest "answering a REGISTER or GET_ADS labels the metrics with the bare type":
@@ -168,7 +168,7 @@ suite "Service Discovery Component - Fault Stream":
       checkpoint label
       let receivedBefore = metricValue(cd_messages_received, [label])
       let sentBefore = metricValue(cd_messages_sent, [label])
-      let bytesSentBefore = metricValue(cd_message_bytes_sent, [label])
+      let bytesSentBefore = metricValue(cd_message_sent_bytes, [label])
 
       let stream = RecordingStream.new()
       defer:
@@ -183,7 +183,7 @@ suite "Service Discovery Component - Fault Stream":
       check:
         metricValue(cd_messages_received, [label]) == receivedBefore + 1.0
         metricValue(cd_messages_sent, [label]) == sentBefore + 1.0
-        metricValue(cd_message_bytes_sent, [label]) ==
+        metricValue(cd_message_sent_bytes, [label]) ==
           bytesSentBefore + float64(len(payload))
 
   asyncTest "a lookup that ends cancels its queries":

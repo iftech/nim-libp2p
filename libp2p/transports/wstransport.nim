@@ -116,7 +116,7 @@ method readOnce*(
   when defined(libp2p_agents_metrics):
     s.trackPeerIdentity()
     if s.tracked:
-      libp2p_peers_traffic_read.inc(res.int64, labelValues = [s.shortAgent])
+      libp2p_peers_traffic_read_bytes.inc(res.int64, labelValues = [s.shortAgent])
   return res
 
 method write*(
@@ -129,7 +129,7 @@ method write*(
   when defined(libp2p_agents_metrics):
     s.trackPeerIdentity()
     if s.tracked:
-      libp2p_peers_traffic_write.inc(msgLen.int64, labelValues = [s.shortAgent])
+      libp2p_peers_traffic_write_bytes.inc(msgLen.int64, labelValues = [s.shortAgent])
 
 method closeImpl*(s: WsStream): Future[void] {.async: (raises: []).} =
   try:

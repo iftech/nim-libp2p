@@ -52,7 +52,7 @@ type
     ## Identifies the receiving interface, socket and sender. A context becomes
     ## invalid when its interface is removed or the network is closed.
     iface: ref MdnsInterface
-    remote: TransportAddress
+    remote*: TransportAddress
 
   MdnsPacketReceived* = proc(
     packet: seq[byte], context: MdnsReplyContext
