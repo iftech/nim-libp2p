@@ -209,7 +209,7 @@ jobs:
       run:
         shell: bash
 
-    name: "linux-amd64 (Nim v2.2.14 / gcc / orc / asan)"
+    name: "asan"
     runs-on: ubuntu-22.04
     steps:
       - name: Checkout
@@ -315,7 +315,7 @@ jobs:
       run:
         shell: bash
 
-    name: "linux-amd64 (Nim v2.2.14 / gcc / orc / lto)"
+    name: "lto"
     runs-on: ubuntu-22.04
     steps:
       - name: Checkout
