@@ -31,7 +31,7 @@ import
   address_manager,
   observedaddrmanager,
   utils/future,
-  crypto/rng
+  crypto/[crypto, rng]
 
 export
   connmanager, upgrade, dialer, peerstore, address_manager, observedaddrmanager,
@@ -99,6 +99,9 @@ proc peerInfo*(s: Switch): PeerInfo =
 
 proc peerId*(s: Switch): PeerId =
   s.localPeerInfo.peerId()
+
+proc publicKey*(s: Switch): PublicKey =
+  s.localPeerInfo.publicKey()
 
 proc peerAddrs*(s: Switch): seq[MultiAddress] =
   s.localPeerInfo.peerAddrs()
