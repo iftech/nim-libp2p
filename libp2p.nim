@@ -64,3 +64,13 @@ else:
   ): seq[ProtoCodec] {.deprecated: "use seq[ProtoCodec]".} =
     ## Compatibility for downstream code that builds codec lists from strings.
     toProtoCodecSeq(s)
+
+  converter toProtocolStrings*(
+      codecs: seq[ProtoCodec]
+  ): seq[string] {.deprecated: "use seq[ProtoCodec]".} =
+    ## Compatibility for downstream code that expects protocol ID strings.
+    var strings = newSeqOfCap[string](codecs.len)
+    for codec in codecs:
+      strings.add(string(codec))
+    return strings
+
