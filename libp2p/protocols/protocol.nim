@@ -171,7 +171,6 @@ proc new*(
     maxOutgoingStreamsTotal: Opt[int] | int = Opt.none(int),
     maxOutgoingStreamsPerPeer: Opt[int] | int = Opt.none(int),
 ): T {.deprecated: "use ProtoCodec and LPProtoHandler".} =
-  doAssert(not handler.isNil, "handler must be set")
   let converted = toProtoCodecSeq(codecs)
   let adapted: LPProtoHandler =
     if handler.isNil:
