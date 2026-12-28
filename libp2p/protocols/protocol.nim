@@ -53,6 +53,10 @@ type
     ## Automatic closure does not wait for peer EOF on half-closed streams.
     ## Handle protocol/I/O errors here and let cancellation propagate.
 
+  LegacyLPProtoHandler* {.deprecated: "use LPProtoHandler with ProtoCodec".} = proc(
+    stream: Stream, proto: string
+  ): Future[void] {.async: (raises: [CancelledError]).}
+
   StreamBudgetState = ref object
     totalIncoming: int
     totalOutgoing: int
@@ -86,6 +90,11 @@ func `codec=`*(p: LPProtocol, codec: ProtoCodec) =
   ## Sets the protocol ids to `codec` only.
   p.codecs.insert(codec, 0)
 
+func `codec=`*(
+    p: LPProtocol, codec: string
+) {.deprecated: "use ProtoCodec for protocol IDs".} =
+  p.codec = ProtoCodec(codec)
+
 template `handler`*(p: LPProtocol): LPProtoHandler =
   p.handlerImpl
 
@@ -95,6 +104,19 @@ template `handler`*(p: LPProtocol, stream: Stream, proto: ProtoCodec): Future[vo
 
 func `handler=`*(p: LPProtocol, handler: LPProtoHandler) =
   p.handlerImpl = handler
+
+{.push warning[Deprecated]: off.}
+func `handler=`*(
+    p: LPProtocol, handler: LegacyLPProtoHandler
+) {.deprecated: "use LPProtoHandler with ProtoCodec".} =
+  if handler.isNil:
+    p.handlerImpl = nil
+  else:
+    p.handlerImpl = proc(
+        stream: Stream, proto: ProtoCodec
+    ): Future[void] {.async: (raises: [CancelledError], raw: true).} =
+      handler(stream, $proto)
+{.pop.}
 
 func setStreamLimits*(
     p: LPProtocol,
@@ -138,6 +160,32 @@ proc new*(
   )
 
   proto
+
+{.push warning[Deprecated]: off.}
+proc new*(
+    T: type LPProtocol,
+    codecs: seq[string],
+    handler: LegacyLPProtoHandler,
+    maxIncomingStreamsTotal: Opt[int] | int = Opt.none(int),
+    maxIncomingStreamsPerPeer: Opt[int] | int = Opt.none(int),
+    maxOutgoingStreamsTotal: Opt[int] | int = Opt.none(int),
+    maxOutgoingStreamsPerPeer: Opt[int] | int = Opt.none(int),
+): T {.deprecated: "use ProtoCodec and LPProtoHandler".} =
+  let converted = toProtoCodecSeq(codecs)
+  let adapted: LPProtoHandler =
+    if handler.isNil:
+      nil
+    else:
+      proc(
+          stream: Stream, proto: ProtoCodec
+      ): Future[void] {.async: (raises: [CancelledError], raw: true).} =
+        handler(stream, $proto)
+  T.new(
+    converted, adapted, maxIncomingStreamsTotal, maxIncomingStreamsPerPeer,
+    maxOutgoingStreamsTotal, maxOutgoingStreamsPerPeer,
+  )
+
+{.pop.}
 
 func budgetReason(p: LPProtocol, peerId: PeerId, dir: Direction): (bool, string) =
   ## Returns (canAccept, scope) indicating whether a stream can be accepted

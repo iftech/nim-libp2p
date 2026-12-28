@@ -94,3 +94,10 @@ func parseDelimitedProtoCodecs*(
     if p.len() > 0:
       list.add(ProtoCodec(p))
   list
+
+func toProtoCodecSeq*(codecs: openArray[string]): seq[ProtoCodec] =
+  ## Converts protocol ID strings to protocol codecs, preserving their order.
+  var converted = newSeqOfCap[ProtoCodec](codecs.len)
+  for codec in codecs:
+    converted.add(ProtoCodec(codec))
+  return converted

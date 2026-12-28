@@ -283,6 +283,78 @@ proc dial*(
 
   dial(s, other.peerInfo, proto, forceDial)
 
+proc dial*(
+    s: Switch, peerId: PeerId, proto: string
+): Future[Stream] {.
+    deprecated: "use ProtoCodec for protocol IDs",
+    async: (raises: [DialFailedError, CancelledError], raw: true)
+.} =
+  s.dial(peerId, ProtoCodec(proto))
+
+proc dial*(
+    s: Switch, peerId: PeerId, protos: seq[string]
+): Future[Stream] {.
+    deprecated: "use seq[ProtoCodec] for protocol IDs",
+    async: (raises: [DialFailedError, CancelledError], raw: true)
+.} =
+  let codecs = toProtoCodecSeq(protos)
+  s.dial(peerId, codecs)
+
+proc dial*(
+    s: Switch,
+    peerId: PeerId,
+    addrs: seq[MultiAddress],
+    protos: seq[string],
+    forceDial = false,
+): Future[Stream] {.
+    deprecated: "use seq[ProtoCodec] for protocol IDs",
+    async: (raises: [DialFailedError, CancelledError], raw: true)
+.} =
+  let codecs = toProtoCodecSeq(protos)
+  s.dial(peerId, addrs, codecs, forceDial)
+
+proc dial*(
+    s: Switch, peerId: PeerId, addrs: seq[MultiAddress], proto: string
+): Future[Stream] {.
+    deprecated: "use ProtoCodec for protocol IDs",
+    async: (raises: [DialFailedError, CancelledError], raw: true)
+.} =
+  s.dial(peerId, addrs, ProtoCodec(proto))
+
+proc dial*(
+    s: Switch, peerInfo: PeerInfo, proto: string, forceDial = false
+): Future[Stream] {.
+    deprecated: "use ProtoCodec for protocol IDs",
+    async: (raises: [DialFailedError, CancelledError], raw: true)
+.} =
+  s.dial(peerInfo, ProtoCodec(proto), forceDial)
+
+proc dial*(
+    s: Switch, peerInfo: PeerInfo, protos: seq[string], forceDial = false
+): Future[Stream] {.
+    deprecated: "use seq[ProtoCodec] for protocol IDs",
+    async: (raises: [DialFailedError, CancelledError], raw: true)
+.} =
+  let codecs = toProtoCodecSeq(protos)
+  s.dial(peerInfo, codecs, forceDial)
+
+proc dial*(
+    s, other: Switch, proto: string, forceDial = false
+): Future[Stream] {.
+    deprecated: "use ProtoCodec for protocol IDs",
+    async: (raises: [DialFailedError, CancelledError], raw: true)
+.} =
+  s.dial(other, ProtoCodec(proto), forceDial)
+
+proc dial*(
+    s, other: Switch, protos: seq[string], forceDial = false
+): Future[Stream] {.
+    deprecated: "use seq[ProtoCodec] for protocol IDs",
+    async: (raises: [DialFailedError, CancelledError], raw: true)
+.} =
+  let codecs = toProtoCodecSeq(protos)
+  s.dial(other, codecs, forceDial)
+
 const
   MissingHandlerCause* = "Protocol has to define a handle method or proc"
   MissingCodecCause* = "Protocol has to define a codec string"
@@ -338,6 +410,11 @@ proc setAdvertised*(s: Switch, codec: ProtoCodec, advertised: bool) =
     s.localPeerInfo.addProtocol(codec)
   else:
     s.localPeerInfo.removeProtocol(codec)
+
+proc setAdvertised*(
+    s: Switch, codec: string, advertised: bool
+) {.deprecated: "use ProtoCodec for protocol IDs".} =
+  s.setAdvertised(ProtoCodec(codec), advertised)
 
 proc upgrader(
     switch: Switch, trans: Transport, conn: RawConn, observer: string

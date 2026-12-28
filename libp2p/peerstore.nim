@@ -523,6 +523,16 @@ func firstSupportedProtocol*(
           return Opt.some(protocol)
   Opt.none(ProtoCodec)
 
+func firstSupportedProtocol*(
+    p: PeerStore, peerId: PeerId, protocols: openArray[string]
+): Opt[string] {.deprecated: "use ProtoCodec for protocol IDs".} =
+  let codecs = toProtoCodecSeq(protocols)
+  let found = p.firstSupportedProtocol(peerId, codecs)
+  if found.isSome:
+    Opt.some($found.get())
+  else:
+    Opt.none(string)
+
 proc removeFromCleanupQueue(peerStore: PeerStore, peerId: PeerId) =
   let cleanupPos = peerStore.toClean.find(peerId)
   if cleanupPos >= 0:
