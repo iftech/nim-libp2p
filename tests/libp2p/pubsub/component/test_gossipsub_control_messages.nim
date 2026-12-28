@@ -157,7 +157,7 @@ suite "GossipSub Component - Control Messages":
     n0.broadcastResponse(@[p1], RPCMsg.withControl(graftMessage), MessagePriority.High)
 
     # Then the peer is not GRAFTed
-    checkUntilTimeout:
+    check:
       n0.topics.hasKey(topic)
       not n1.topics.hasKey(topic)
       not n0.gossipsub.hasPeerId(topic, n1.switch.peerId)
@@ -249,7 +249,7 @@ suite "GossipSub Component - Control Messages":
     n0.broadcastResponse(@[p1], RPCMsg.withControl(pruneMessage), MessagePriority.High)
 
     # Then the peer is not PRUNEd
-    checkUntilTimeout:
+    check:
       n0.topics.hasKey(topic)
       not n1.topics.hasKey(topic)
       not n0.gossipsub.hasPeerId(topic, n1.switch.peerId)

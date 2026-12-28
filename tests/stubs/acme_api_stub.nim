@@ -31,6 +31,7 @@ type ACMEApiStub* = ref object of ACMEApi
   ## instead. While `stalls` is set the request stays pending, until it is cancelled.
   mockedResponses*: seq[HTTPResponse]
   requestedUris*: seq[Uri]
+  onResponded*: AsyncEvent # fires after respond, also when it is cancelled
   payloads*: seq[string]
   nonces: int
   stalls*: bool
@@ -42,7 +43,16 @@ proc new*(
     session: HttpSessionRef.new(),
     directory: directory,
     directoryURL: parseUri(DirectoryURL),
+    onResponded: newAsyncEvent(),
   )
+
+proc waitForRequests*(
+    self: ACMEApiStub, count: int
+) {.async: (raises: [CancelledError]).} =
+  ## Waits until `count` requests are recorded. A stalled request does not wake it.
+  while len(self.requestedUris) < count:
+    self.onResponded.clear()
+    await self.onResponded.wait()
 
 proc jwsMember(self: ACMEApiStub, index: int, member: string): JsonNode =
   try:
@@ -142,6 +152,9 @@ proc scriptCertificate*(self: ACMEApiStub, certificateURL: string, expires: stri
 proc respond(
     self: ACMEApiStub, uri: Uri
 ): Future[Result[HTTPResponse, LPResultError]] {.async: (raises: [CancelledError]).} =
+  defer:
+    self.onResponded.fire()
+
   self.requestedUris.add(uri)
   if self.stalls:
     await Future[void].Raising([CancelledError]).init("ACMEApiStub.stall")
