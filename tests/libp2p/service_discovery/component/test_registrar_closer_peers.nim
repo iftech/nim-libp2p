@@ -74,6 +74,19 @@ suite "Service Discovery Component - Registrar Closer Peers":
       serviceOnlyNode.switch.peerId in closerPeerIds
       kadOnlyNode.switch.peerId in closerPeerIds
 
+    # A reply that rejects an invalid ad has the same closer peers.
+    let rejectedResponse = await advertiserNode.sendRegister(
+      registrarNode.switch.peerId, serviceId, @[1'u8, 2, 3, 4]
+    )
+
+    check rejectedResponse.isOk()
+    let rejectedPeerIds = rejectedResponse.get().closerPeers.mapIt(it.peerId)
+
+    check:
+      rejectedResponse.get().status == kad_protobuf.RegistrationStatus.Rejected
+      serviceOnlyNode.switch.peerId in rejectedPeerIds
+      kadOnlyNode.switch.peerId in rejectedPeerIds
+
   asyncTest "GET_ADS closerPeers come from RegT when available":
     let conf = ServiceDiscoveryConfig.new(safetyParam = 0.0)
     let serviceName = "service"
@@ -219,12 +232,19 @@ suite "Service Discovery Component - Registrar Closer Peers":
       conf.kRegister == 3
       sharedBucketIds.allIt(registrarNode.rtable.hasPeer(it.toKey()))
 
-    let response = registrarNode.getAdvertisements(
-      requester.switch.peerId,
-      Message(msgType: Opt.some(MessageType.getAds), key: Opt.some(serviceId)),
-    )
+    let getAdsMsg =
+      Message(msgType: Opt.some(MessageType.getAds), key: Opt.some(serviceId))
+    let response = registrarNode.getAdvertisements(requester.switch.peerId, getAdsMsg)
 
     check response.closerPeers.toPeerIds().countIt(it in sharedBucketIds) == 1
+
+    # Once an accepted ad creates RegT, a reply has one peer of the bucket.
+    registrarNode.acceptAd(Moment.now(), serviceId, makeAdvertisement(serviceName))
+    check sharedBucketIds.allIt(registrarNode.hasPeerInServiceTable(serviceId, it))
+
+    let tableResponse =
+      registrarNode.getAdvertisements(requester.switch.peerId, getAdsMsg)
+    check tableResponse.closerPeers.toPeerIds().countIt(it in sharedBucketIds) == 1
 
   asyncTest "GET_ADS closerPeers do not name the requester":
     # The requester is seated on every query, so naming it back would spend its
@@ -371,12 +391,16 @@ suite "Service Discovery Component - Registrar Closer Peers":
       not registrarNode.hasPeerInMainTable(senderId)
       not registrarNode.hasPeerInServiceTable(serviceId, senderId)
 
-  asyncTest "GET_ADS adds discoverer to RegT":
+  asyncTest "GET_ADS adds only a server-mode discoverer to RegT":
     let conf = ServiceDiscoveryConfig.new(safetyParam = 0.0)
     let registrarNode = setupServiceDiscoveryNode(discoConfig = conf)
     let advertiserNode = setupServiceDiscoveryNode(discoConfig = conf)
     let discovererNode = setupServiceDiscoveryNode(discoConfig = conf)
-    startAndDeferStop(@[registrarNode, advertiserNode, discovererNode])
+    let clientDiscovererNode =
+      setupServiceDiscoveryNode(discoConfig = conf, client = true)
+    startAndDeferStop(
+      @[registrarNode, advertiserNode, discovererNode, clientDiscovererNode]
+    )
     await connect(registrarNode, advertiserNode)
 
     let serviceName = "service"
@@ -395,18 +419,31 @@ suite "Service Discovery Component - Registrar Closer Peers":
     check response.get().status == kad_protobuf.RegistrationStatus.Confirmed
 
     await connect(registrarNode, discovererNode)
+    await connect(registrarNode, clientDiscovererNode)
 
     let discovererKey = discovererNode.switch.peerId.toKey()
+    let clientDiscovererKey = clientDiscovererNode.switch.peerId.toKey()
     let tableBefore = registrarNode.rtManager.getTable(serviceId)
     check:
       tableBefore.isSome()
       not tableBefore.get().hasPeer(discovererKey)
+      not tableBefore.get().hasPeer(clientDiscovererKey)
 
     let found = await discovererNode.lookup(serviceId)
     check found.isOk()
     check found.get().len == 1
 
+    # A client-mode discoverer finds the ad and stays out of RegT.
+    let clientFound = await clientDiscovererNode.lookup(serviceId)
+    check:
+      clientFound.isOk()
+      clientFound.get().len == 1
+
     let tableAfter = registrarNode.rtManager.getTable(serviceId)
     check tableAfter.isSome()
     await registrarNode.drainAdmissionProbes()
-    check tableAfter.get().hasPeer(discovererKey)
+    check:
+      tableAfter.get().hasPeer(discovererKey)
+      # A client-mode node resets the probe's stream, so the registrar does not add it.
+      clientDiscovererNode.switch.peerId in registrarNode.probeFailures
+      not tableAfter.get().hasPeer(clientDiscovererKey)

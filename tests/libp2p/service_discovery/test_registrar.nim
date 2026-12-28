@@ -1313,6 +1313,35 @@ suite "Service Discovery Registrar - request handlers":
 
     check disco.registration(senderId, inMsg).closerPeers.len == 0
 
+  test "closerPeers carry the new address of a peer already in the service table":
+    let disco = setupServiceDiscoveryNode()
+    let serviceName = "service"
+    let serviceId = serviceName.hashServiceId()
+    let peerId = PeerId.random()
+    let requesterId = PeerId.random()
+    let oldAddress = makeMultiAddress("10.0.0.1")
+    let newAddress = makeMultiAddress("10.0.0.2")
+    let getAdsMsg =
+      kadprotobuf.Message(msgType: kadprotobuf.MessageType.getAds, key: serviceId)
+
+    check:
+      disco.registerInterest(serviceName)
+      disco.insertPeer(serviceId, makePeerInfo(peerId, @[oldAddress]))
+
+    let firstReply = disco.getAdvertisements(requesterId, getAdsMsg)
+    check:
+      firstReply.closerPeers.toPeerIds() == @[peerId]
+      firstReply.closerPeers[0].addrs == @[oldAddress]
+
+    # Another registrar's reply has the peer at newAddress.
+    disco.rtManager.admitPeers(disco, serviceId, @[makePeerInfo(peerId, @[newAddress])])
+
+    # The AddressBook adds newAddress and keeps oldAddress until its TTL ends.
+    let secondReply = disco.getAdvertisements(requesterId, getAdsMsg)
+    check:
+      secondReply.closerPeers.toPeerIds() == @[peerId]
+      secondReply.closerPeers[0].addrs == @[oldAddress, newAddress]
+
 suite "Service Discovery Registrar - updateLowerBounds":
   test "updateLowerBounds stores service bound as w":
     let registrar = Registrar.new()
