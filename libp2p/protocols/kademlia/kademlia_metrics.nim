@@ -21,6 +21,10 @@ declarePublicHistogram kad_message_duration_ms,
   "outbound Kademlia RPC duration in milliseconds, including failed RPCs",
   ["type"],
   buckets = [10.0, 25.0, 50.0, 100.0, 250.0, 500.0, 1000.0, 2500.0, 5000.0, 10000.0]
+declarePublicHistogram kad_message_duration_seconds,
+  "outbound Kademlia RPC duration in seconds, including failed RPCs",
+  ["type"],
+  buckets = [0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0]
 declarePublicCounter kad_responses_with_closer_peers,
   "responses with closer peers", ["type"]
 
