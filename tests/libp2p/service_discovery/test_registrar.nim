@@ -25,6 +25,7 @@ import ../../../libp2p/protocols/kademlia/protobuf as kadprotobuf
 import ../../../libp2p/utils/future
 import ../../tools/[crypto, unittest, multiaddress]
 import ./utils
+from ../kademlia/utils import drainAdmissionProbes
 
 func initMoment(secs: int64): Moment =
   Moment.init(secs, Second)
@@ -2054,8 +2055,7 @@ suite "Service Discovery Registrar - acceptAdvertisement":
     disco.acceptAd(Moment.now(), serviceId, ad, advertiser = advertisingPeer)
     check not disco.hasPeerInServiceTable(serviceId, advertisingPeer)
 
-    checkUntilTimeout:
-      disco.admissionProbes.len == 0
+    await disco.drainAdmissionProbes()
     check:
       disco.probeFailures.getOrDefault(advertisingPeer).count == 1
       ad.data.peerId notin disco.probeFailures

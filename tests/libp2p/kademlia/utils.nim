@@ -209,6 +209,11 @@ proc connect*(kad1, kad2: KadDHT) {.async.} =
   kad1.switch.peerStore[AddressBook][kad2.switch.peerId] = kad2.switch.peerAddrs
   kad2.switch.peerStore[AddressBook][kad1.switch.peerId] = kad1.switch.peerAddrs
 
+proc drainAdmissionProbes*(kad: KadDHT) {.async: (raises: [CancelledError]).} =
+  ## Awaits every admission probe, also the ones that a finished probe starts.
+  while len(kad.admissionProbes) > 0:
+    await allFutures(kad.admissionProbes.values.toSeq())
+
 proc hasKey*(kad: KadDHT, key: Key): bool =
   key in kad.rtable
 
