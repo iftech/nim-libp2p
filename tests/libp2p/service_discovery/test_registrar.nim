@@ -1033,6 +1033,37 @@ suite "Service Discovery Registrar - request handlers":
     check reply.ticket.isNone()
     check disco.countAdsInCache(serviceId) == 0
 
+  test "registration rejects an ad signed with another key and keeps the cached ad":
+    let cachedSeqNo = 1'u64
+    let newerSeqNo = 2'u64
+    let disco = setupServiceDiscoveryNode()
+    let serviceName = "service"
+    let serviceId = serviceName.hashServiceId()
+    let privateKey = PrivateKey.random()
+    let cachedAd =
+      makeAdvertisement(serviceName, privateKey = privateKey, seqNo = cachedSeqNo)
+    let newerAd =
+      makeAdvertisement(serviceName, privateKey = privateKey, seqNo = newerSeqNo)
+    # The signing key does not match the peer ID in the record.
+    let otherKeyAd =
+      SignedExtendedPeerRecord.init(PrivateKey.random(), newerAd.data).get()
+
+    disco.registrar.seedAd(serviceId, cachedAd)
+
+    let otherKeyReply = disco.registerAd(serviceId, otherKeyAd)
+    check:
+      otherKeyReply.status == kadprotobuf.RegistrationStatus.Rejected
+      otherKeyReply.ticket.isNone()
+      disco.countAdsInCache(serviceId) == 1
+      disco.getAdsInCache(serviceId)[0].data.seqNo == cachedSeqNo
+
+    # The registration and the cached slot both have no IPs, so newerAd refreshes the slot at once.
+    let newerReply = disco.registerAd(serviceId, newerAd)
+    check:
+      newerReply.status == kadprotobuf.RegistrationStatus.Confirmed
+      disco.countAdsInCache(serviceId) == 1
+      disco.getAdsInCache(serviceId)[0].data.seqNo == newerSeqNo
+
   test "same advertiser different payload replaces the slot":
     # A sub-second expiry truncates E to 0 s, so the wait is zero and the new ad is Confirmed.
     let disco = setupServiceDiscoveryNode(
