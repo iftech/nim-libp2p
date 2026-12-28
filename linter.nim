@@ -3,14 +3,8 @@
 
 import lint
 import lint/checks
-
-import tools/linters/chronicles_linter
-import tools/linters/log_payload_linter
-import tools/linters/check_until_timeout_linter
+import lint/checks/chronicles
 import tools/linters/completed_cancel_linter
-import tools/linters/peer_id_random_linter
-import tools/linters/todo_linter
-import tools/linters/code_style_linter
 import tools/linters/err_cause_linter
 
 const fileHeader = """# SPDX-License-Identifier: Apache-2.0 OR MIT
@@ -21,7 +15,7 @@ runLint:
   sources = ["."]
   ignoredPatterns = [
     "**/nimbledeps/**/*", "**/nimcache*/**", "./build/**/*", "./nim_runtime/**/*",
-    "linter.nim",
+    "linter.nim", "./tools/linters/tests/fixtures/**/*",
   ]
 
   step "License headers":
@@ -30,10 +24,10 @@ runLint:
       severity = error
       settings:
         header = fileHeader
-        findingMsg = "missing or incorrect license header"
+        findingMsg = "Missing or incorrect license header."
 
   step "Check TODO issue references":
-    check todoWithIssue:
+    check todo:
       severity = error
 
   step "Check future cancellation":
@@ -42,7 +36,7 @@ runLint:
 
   step "Check code style":
     ignoredPatterns = ["./tools/**/*"]
-    check implicitResult:
+    check result:
       severity = hint
     check globals:
       severity = error
@@ -69,7 +63,9 @@ runLint:
       settings:
         forbidden = [r"\bsleepAsync\s+\S+\b", r"\bsleepAsync\(\S+\)"]
         findingMsg =
-          "Avoid `sleepAsync`, especially to work around races. If it is necessary, explain why and use #nolint."
+          "Avoid `sleepAsync`, especially to work around races. Await a future, `AsyncEvent`, " &
+          "or `AsyncQueue` that signals the expected outcome instead. If a delay is necessary, " &
+          "explain why and use #nolint."
 
   # -------------------------------
   # library source linter
@@ -77,35 +73,34 @@ runLint:
     # only for library code (disabled others)
     ignoredPatterns =
       ["./examples/**/*", "./tools/**/*", "./tests/**/*", "./interop/**/*"]
-    # messages
-    check messageEndsWithPunctuation:
+    # logging messages length and punctuation
+    check chronicles.messages:
       severity = error
-    check messageMaxSentences:
-      severity = error
-    # fields
-    check fieldNameLength:
+    # logged fields length
+    check chronicles.fields:
       severity = error
       settings:
-        minLength = 3
         exceptions = ["id", "ip"]
-    check errForException:
+        exceptionAliases = ["description", "error", "message", "msg"]
+    check chronicles.payloads:
       severity = error
       settings:
-        field = "err"
-        aliases = ["description", "error", "message", "msg"]
-    check noPayloadWhenElevated:
-      severity = error
-      settings:
-        levels = ["warn", "error"]
-        fields = [
+        elevatedFields = [
           "msg", "message", "buffer", "record", "reply", "response", "rpcMsg", "data",
           "encoded", "certificate", "ticket", "key",
         ]
-    semCheck boundedLogPayloads:
+    semCheck chronicles.bounds:
       severity = error
       settings:
+        boundingCalls = ["len", "shortLog"]
+        valueFindingMsg =
+          "Potentially unbounded log field `$field` of type `$type`: implement `chronicles.formatIt` for this type, or use `shortLog` for a one-off representation."
+        collectionFindingMsg =
+          "Potentially unbounded log field `$field` of type `$type`: implement `chronicles.formatIt` for this collection type or log its `.len`; alternatively, use `shortLog` for a one-off representation."
         ignoredTypes =
           @["Duration", "MultiAddress", "IpAddress", "GroupId", "RateLimit"]
+
+    # `echo` used for logging.
     check patterns:
       severity = error
       settings:
@@ -128,15 +123,42 @@ runLint:
       "./linter.nim", "./tests/benchmarks/**/*", "./cbind/libp2p.nim",
       "./cbind/libp2p/**/*",
     ]
-    check checkUntilTimeout:
+
+    # Polling with checkUntilTimeout or checkUntilTimeoutCustom.
+    check patterns:
       severity = hint
-    semCheck peerIdRandom:
+      settings:
+        forbidden = [
+          r"\bcheckUntilTimeout\b(?:\s*[:(]|[ \t]+\S)",
+          r"\bcheckUntilTimeoutCustom\b(?:\s*[:(]|[ \t]+\S)",
+        ]
+        findingMsg =
+          "Consider avoiding `checkUntilTimeout`: polling hides the event being awaited, adds latency, " &
+          "and can make tests depend on timing. Prefer awaiting a future, `AsyncEvent`, " &
+          "or `AsyncQueue` (or other future-based synchronization) that signals the expected outcome."
+
+    # Allow only no-argument or decimal integer literal PeerId.random calls.
+    # Count variables and expressions are intentionally flagged by this text check.
+    check patterns:
       severity = error
+      settings:
+        forbidden = [
+          r"\bPeerId\.random\s*\([^,)\r\n]*\)",
+          r"\bPeerId\.random\s*\([^(),\r\n]+,\s*\S",
+        ]
+        allowed =
+          [r"^PeerId\.random\s*\(\s*\)$", r"^PeerId\.random\s*\(\s*[0-9]+\s*\)$"]
+        findingMsg =
+          "Use the shared `PeerId.random` test helper with no arguments or a decimal integer literal count."
+
+    # Unconditional failures written as check false.
     check patterns:
       severity = error
       settings:
         forbidden = [r"\bcheck\s+false\b", r"\bcheck\(false\)"]
-        findingMsg = "Use `raiseAssert \"msg\"` instead of $forbiddenMatch"
+        findingMsg = "Use `raiseAssert \"msg\"` instead of $forbiddenMatch."
+
+    # Explicit duration arguments to wait.
     check patterns:
       severity = error
       settings:
@@ -145,13 +167,21 @@ runLint:
           r"\bwait\(\s*\w+\s*,\s*\d+\.\w+\s*\)",
         ]
         findingMsg =
-          "Avoid `wait` with a timeout; `asyncTest` already has an execution timeout. If needed to cancel a future that would otherwise never finish, explain why and use #nolint."
+          "Avoid `wait` with a timeout; remove the timeout argument and rely on the " &
+          "`asyncTest` execution timeout instead. If needed to cancel a future that would " &
+          "otherwise never finish, explain why and use #nolint."
+
+    # Per-future timeouts via withTimeout.
     check patterns:
       severity = error
       settings:
         forbidden = [r"\bwithTimeout\s+\S+\b", r"\bwithTimeout\(\S+\)"]
         findingMsg =
-          "Avoid `withTimeout`; `asyncTest` already has an execution timeout. If needed to cancel a future that would otherwise never finish, explain why and use #nolint."
+          "Avoid `withTimeout`; await the future directly and rely on the `asyncTest` " &
+          "execution timeout instead. If needed to cancel a future that would otherwise " &
+          "never finish, explain why and use #nolint."
+
+    # Debug output written directly to stdout.
     check patterns:
       severity = error
       settings:

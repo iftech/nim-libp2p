@@ -540,7 +540,7 @@ proc addRandomPeers*(
     state: LookupState, kad: KadDHT, count: int, target: Key
 ): seq[PeerId] =
   let hasher = kad.rtable.config.hasher
-  let peers = PeerId.random(count)
+  let peers = PeerId.random(count) # Integer count, not an RNG. #nolint
   for peerId in peers:
     state.shortlist[peerId] = xorDistance(peerId, target, hasher)
     kad.switch.peerStore[AddressBook][peerId] = @[ma("/ip4/127.0.0.1/tcp/1")]

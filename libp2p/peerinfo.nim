@@ -58,14 +58,6 @@ proc copy*(p: PeerInfo): LPResult[PeerInfo] =
       ?p.signedPeerRecord.envelope.publicKey.copy()
   ok(snapshot)
 
-proc uniqueProtocols*(protocols: openArray[ProtoCodec]): seq[ProtoCodec] =
-  ## Preserve the first occurrence of each protocol.
-  var unique: seq[ProtoCodec]
-  for codec in protocols:
-    if codec notin unique:
-      unique.add(codec)
-  unique
-
 func shortLog*(p: PeerInfo): auto =
   (
     peerId: $p.peerId,

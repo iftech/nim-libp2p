@@ -791,9 +791,8 @@ proc makeGossipControlMessages*(g: GossipSub): Table[PubSubPeer, ControlMessage]
       allPeers.setLen(target)
 
     for peer in allPeers:
-      if g.extensionsState.peerRequestsPartial(peer.peerId, topic):
-        # add IHAVE only if peer has not requested partial for topic.
-        # these peers will receive gossip of partial metadata via extension.
+      if g.extensionsState.sendsPartial(peer.peerId, topic):
+        # This peer receives partial metadata through the extension.
         continue
 
       control.mgetOrPut(peer, ControlMessage()).ihave.add(ihave)
