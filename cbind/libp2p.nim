@@ -536,48 +536,23 @@ proc libp2pDestroy*(lib: LibP2P): Future[void] {.ffiDtor.} =
   ## join. Sufficient on its own; `libp2p_ctx_stop` beforehand is optional.
   await shutdownSwitch(lib)
 
-# Hand-maintained plain-C mirror of `Libp2pConfig`, for hosts that build the
-# config without the generated header. Not layout-compatible with the generated
-# `Libp2pConfig` (strings and enums differ); `muxer` carries the
-# `MuxerType` ordinal and `transports` the `TRANSPORT_*` bits. Keep the field list in sync.
-type CRateLimitConfig {.exportc: "libp2p_rate_limit_config", bycopy.} = object
-  bytes: cint
-  intervalMs: int64
-
-type CGossipsubConfig {.exportc: "libp2p_gossipsub_config", bycopy.} = object
-  mount: cint
-  triggerSelf: cint
-  maxMessageSize: cint
-  overheadRateLimit: CRateLimitConfig
-  disconnectPeerAboveRateLimit: cint
-
-type CServiceDiscoveryConfig {.exportc: "libp2p_service_discovery_config", bycopy.} = object
-  mount: cint
-  mode: cint
-  disableXprPublishing: cint
-  kRegister: cint
-  kLookup: cint
-  fLookup: cint
-  fReturn: cint
-  bucketsCount: cint
-  advertExpiryMs: int64
-  registrationWindowMs: int64
-  advertCacheCap: cint
-
+# `libp2p_config_t` of the released `libp2p.h`: callers reserve 144 bytes, so keep this layout as is.
 type CLibp2pConfig {.exportc: "libp2p_config", bycopy.} = object
-  logLevel: cint
-  gossipsub: CGossipsubConfig
+  mountGossipsub: cint
+  gossipsubTriggerSelf: cint
   mountKad: cint
-  serviceDiscovery: CServiceDiscoveryConfig
+  mountServiceDiscovery: cint
   dnsResolver: cstring
   addrs: ptr cstring
   addrsLen: csize_t
   muxer: cint
-  transports: cint
-  dialRanking: cint
-  bootstrapNodes: pointer
-  bootstrapNodesLen: csize_t
-  privKey: ptr byte
+  transport: cint
+  kadBootstrapNodes: pointer
+  kadBootstrapNodesLen: csize_t
+  kadValidator: pointer
+  kadSelector: pointer
+  kadUserData: pointer
+  privKey: pointer
   privKeyLen: csize_t
   maxConnections: cint
   maxIn: cint
@@ -588,24 +563,27 @@ type CLibp2pConfig {.exportc: "libp2p_config", bycopy.} = object
   autonat: cint
   autonatV2: cint
   autonatV2Server: cint
-  natPortMappingAuto: cint
-  natPortMappingUpnp: cint
-  natPortMappingNatPmp: cint
-  natExplicitIp: cstring
-  natDiscoveryTimeoutMs: int64
-  natMappingTimeoutMs: int64
-  natReachabilityV1: cint
-  natReachabilityV2: cint
-  natReachabilityScheduleIntervalMs: int64
-  natHolePunching: cint
-  natHolePunchingMaxNumRelays: cint
-  natHolePunchingScheduleIntervalMs: int64
+
+const LegacyTransportTcp = 1.cint ## `LIBP2P_TRANSPORT_TCP` of the released `libp2p.h`.
+
+when sizeof(pointer) == 8:
+  static:
+    doAssert sizeof(CLibp2pConfig) == 144
 
 proc libp2pNewDefaultConfig(): CLibp2pConfig {.
     exportc: "libp2p_new_default_config", cdecl, dynlib
 .} =
-  ## TCP only. A zero-initialized config enables no transport and fails to parse.
-  CLibp2pConfig(transports: 1)
+  ## Deprecated: no function accepts the result. Fill `Libp2pConfig` for `libp2p_ctx_create`.
+  CLibp2pConfig(
+    mountGossipsub: 1,
+    gossipsubTriggerSelf: 1,
+    mountKad: 1,
+    transport: LegacyTransportTcp,
+    maxConnections: -1,
+    maxIn: -1,
+    maxOut: -1,
+    maxConnsPerPeer: -1,
+  )
 
 proc libp2pPublicKey*(lib: LibP2P): Future[Result[seq[byte], string]] {.ffi.} =
   ## The node's public key, serialized in its own key scheme's format.
