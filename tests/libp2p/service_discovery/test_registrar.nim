@@ -919,6 +919,34 @@ suite "Service Discovery Registrar - request handlers":
 
     check reply.getAds.get().advertisements == @[freshAd.encode().get()]
 
+  test "an ad that lists two services is returned only for the key it was registered under":
+    let conf = ServiceDiscoveryConfig.new(safetyParam = 0.0, ipSimCoefficient = 0.0)
+    let disco = setupServiceDiscoveryNode(discoConfig = conf)
+    let service = makeServiceInfo("service")
+    let otherService = makeServiceInfo("other-service")
+    let serviceId = service.id.hashServiceId()
+    let otherServiceId = otherService.id.hashServiceId()
+    let ad = makeAdvertisementWithServices(@[service, otherService])
+
+    let registerReply = disco.registerAd(serviceId, ad)
+    check:
+      registerReply.status == kadprotobuf.RegistrationStatus.Confirmed
+      disco.rtManager.hasService(serviceId)
+      not disco.rtManager.hasService(otherServiceId)
+
+    let requesterId = PeerId.random()
+    let reply = disco.getAdvertisements(
+      requesterId,
+      kadprotobuf.Message(msgType: kadprotobuf.MessageType.getAds, key: serviceId),
+    )
+    let otherReply = disco.getAdvertisements(
+      requesterId,
+      kadprotobuf.Message(msgType: kadprotobuf.MessageType.getAds, key: otherServiceId),
+    )
+    check:
+      reply.getAds.get().advertisements == @[ad.encode().get()]
+      otherReply.getAds.get().advertisements.len == 0
+
   test "registration drops an expired ad and its IP tree entry":
     let conf = ServiceDiscoveryConfig.new(advertExpiry = 100.secs)
     let disco = setupServiceDiscoveryNode(discoConfig = conf)
