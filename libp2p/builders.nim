@@ -137,6 +137,7 @@ type
     mdnsEnabled: bool
     mdnsCallback: MdnsPeerFound
     mdnsQueryInterval: Duration
+    mdnsAllowMismatchedIps: bool
     mdnsMaxPendingCallbacks: int
     addressManagerConfig: Opt[AddressManagerConfig]
     enableWildcardResolver: bool
@@ -199,6 +200,7 @@ proc withMdns*(
     onPeerFound: MdnsPeerFound = nil,
     queryInterval: Duration = MdnsDefaultQueryInterval,
     maxPendingCallbacks: int = MdnsDefaultMaxPendingCallbacks,
+    allowMismatchedIps = false,
 ): SwitchBuilder =
   ## Enable mDNS and optionally handle discovered peers.
   if enabled:
@@ -207,6 +209,7 @@ proc withMdns*(
     doAssert maxPendingCallbacks >= 0, "mDNS callback limit cannot be negative"
   ## Each call replaces the full mDNS configuration: passing no `onPeerFound`
   ## clears a callback registered by an earlier `withMdns` call.
+  b.mdnsAllowMismatchedIps = allowMismatchedIps
   b.mdnsEnabled = enabled
   b.mdnsCallback = onPeerFound
   b.mdnsQueryInterval = queryInterval
@@ -745,6 +748,7 @@ proc addServices(b: SwitchBuilder, switch: Switch) =
         b.mdnsCallback,
         queryInterval = b.mdnsQueryInterval,
         maxPendingCallbacks = b.mdnsMaxPendingCallbacks,
+        allowMismatchedIps = b.mdnsAllowMismatchedIps,
       )
     )
 
