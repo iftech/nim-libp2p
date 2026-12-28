@@ -4,14 +4,19 @@
 {.push raises: [].}
 
 import metrics
+import ../../utils/linked_metrics
 
 export metrics
 
 # Message metrics
 declarePublicCounter kad_messages_sent, "kad messages sent", ["type"]
 declarePublicCounter kad_messages_received, "kad messages received", ["type"]
-declarePublicCounter kad_message_bytes_sent, "kad message bytes sent", ["type"]
-declarePublicCounter kad_message_bytes_received, "kad message bytes received", ["type"]
+declarePublicCounter kad_message_sent_bytes, "kad message bytes sent", ["type"]
+declareLegacyMetric(kad_message_sent_bytes, "kad_message_bytes_sent")
+
+declarePublicCounter kad_message_received_bytes, "kad message bytes received", ["type"]
+declareLegacyMetric(kad_message_received_bytes, "kad_message_bytes_received")
+
 declarePublicHistogram kad_message_duration_ms,
   "outbound Kademlia RPC duration in milliseconds, including failed RPCs",
   ["type"],
