@@ -33,12 +33,15 @@ import
   ./peerid,
   ./peeraddrpolicy,
   ./peerinfo,
+  ./protocodedec_coverters,
   ./routing_record,
   ./multiaddress,
   ./stream/connection,
   ./multistream,
   ./muxers/muxer,
   utils/opt
+
+export protocodedec_coverters
 
 when defined(libp2p_agents_metrics):
   import utils/agents
