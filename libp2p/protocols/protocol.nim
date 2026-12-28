@@ -45,9 +45,6 @@ type
   LPProtoHandler* = proc(stream: Stream, proto: ProtoCodec): Future[void] {.
     async: (raises: [CancelledError])
   .}
-  LegacyLPProtoHandler* {.deprecated: "use LPProtoHandler with ProtoCodec".} = proc(
-    stream: Stream, proto: string
-  ): Future[void] {.async: (raises: [CancelledError]).}
     ## Handles an incoming stream for the lifetime of the returned future.
     ## When dispatched through Multistream, `close()` is called when the handler
     ## returns or is cancelled; stream work must not outlive the handler.
@@ -55,6 +52,10 @@ type
     ## the write side before reading a reply or waiting for EOF with `closeWithEOF()`.
     ## Automatic closure does not wait for peer EOF on half-closed streams.
     ## Handle protocol/I/O errors here and let cancellation propagate.
+
+  LegacyLPProtoHandler* {.deprecated: "use LPProtoHandler with ProtoCodec".} = proc(
+    stream: Stream, proto: string
+  ): Future[void] {.async: (raises: [CancelledError]).}
 
   StreamBudgetState = ref object
     totalIncoming: int
@@ -172,10 +173,14 @@ proc new*(
 ): T {.deprecated: "use ProtoCodec and LPProtoHandler".} =
   doAssert(not handler.isNil, "handler must be set")
   let converted = toProtoCodecSeq(codecs)
-  let adapted: LPProtoHandler = proc(
-      stream: Stream, proto: ProtoCodec
-  ): Future[void] {.async: (raises: [CancelledError], raw: true).} =
-    handler(stream, $proto)
+  let adapted: LPProtoHandler =
+    if handler.isNil:
+      nil
+    else:
+      proc(
+          stream: Stream, proto: ProtoCodec
+      ): Future[void] {.async: (raises: [CancelledError], raw: true).} =
+        handler(stream, $proto)
   T.new(
     converted, adapted, maxIncomingStreamsTotal, maxIncomingStreamsPerPeer,
     maxOutgoingStreamsTotal, maxOutgoingStreamsPerPeer,
