@@ -1,0 +1,33 @@
+name: Linter tests
+
+on:
+  pull_request:
+    paths:
+      - "tools/linters/**"
+      - "Makefile"
+      - ".github/workflows/test_linters.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    timeout-minutes: 15
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: iftech/action-install-nim@v0.4
+        with:
+          os: linux
+          nim_ref: v2.2.14
+          shell: bash
+
+      - run: make test_linters

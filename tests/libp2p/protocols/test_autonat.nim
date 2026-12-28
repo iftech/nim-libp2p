@@ -147,7 +147,7 @@ suite "Autonat":
   test "Default stream limits admit one stream per peer and eight in total":
     let
       autonat = Autonat.new(nil)
-      peers = PeerId.random(DefaultMaxIncomingStreamsTotal)
+      peers = PeerId.random(DefaultMaxIncomingStreamsTotal) # Count, not RNG. #nolint
       extraPeer = PeerId.random()
 
     for peer in peers:
@@ -163,7 +163,7 @@ suite "Autonat":
     const semSize = DefaultMaxIncomingStreamsTotal * 2
     let
       autonat = Autonat.new(nil, semSize = semSize)
-      peers = PeerId.random(semSize)
+      peers = PeerId.random(semSize) # Integer count, not an RNG. #nolint
 
     for peer in peers:
       check autonat.reserveIncoming(peer)

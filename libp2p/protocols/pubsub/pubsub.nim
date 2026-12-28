@@ -888,6 +888,15 @@ proc init*[PubParams: object | bool](
   switch.addPeerEventHandler(peerEventHandler, PeerEventKind.Identified)
   switch.addPeerEventHandler(peerEventHandler, PeerEventKind.Left)
 
+  proc disconnectedHandler(
+      peerId: PeerId, event: ConnEvent
+  ) {.async: (raises: [CancelledError]).} =
+    # An inbound stream can register a peer before Joined makes it eligible for Left.
+    if not switch.isConnected(peerId):
+      pubsub.unsubscribePeer(peerId)
+
+  switch.addConnEventHandler(disconnectedHandler, ConnEventKind.Disconnected)
+
   switch.peerStore[ProtoBook].addHandler proc(peerId: PeerId) {.gcsafe.} =
     if pubsub.stopping or switch.isStopping or not switch.isConnected(peerId):
       return
