@@ -152,8 +152,8 @@
 
   lsquic = pkgs.fetchgit {
     url = "https://github.com/iftech/nim-lsquic";
-    rev = "e20f04505d5d3d72956341ce9ef21a2ff904fcb0";
-    sha256 = "02qw815xjwrxyvw8m7v9lvd4k8fdw18hp4k26fw0jyiy7k1ca8wl";
+    rev = "c2c9a969e8100e1959b47c42078b2c1005489b14";
+    sha256 = "16pj3bcflfiyswypyqhsr6v78552jyrmssb77aby7c10a4878157";
     fetchSubmodules = true;
   };
 

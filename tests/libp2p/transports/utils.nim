@@ -80,6 +80,7 @@ proc createQuicTransport*(
     addresses: seq[MultiAddress] = @[QuicAutoAddress],
     inTimeout: Duration = DefaultChanTimeout,
     outTimeout: Duration = DefaultChanTimeout,
+    keyExchange: QuicKeyExchange = QuicKeyExchange.Default,
 ): Future[QuicTransport] {.async.} =
   let key =
     if privateKey.isNone:
@@ -96,10 +97,16 @@ proc createQuicTransport*(
         invalidCertGenerator,
         inTimeout = inTimeout,
         outTimeout = outTimeout,
+        keyExchange = keyExchange,
       )
     else:
       QuicTransport.new(
-        Upgrade(), key, rng(), inTimeout = inTimeout, outTimeout = outTimeout
+        Upgrade(),
+        key,
+        rng(),
+        inTimeout = inTimeout,
+        outTimeout = outTimeout,
+        keyExchange = keyExchange,
       )
 
   if isServer: # servers are started because they need to listen
