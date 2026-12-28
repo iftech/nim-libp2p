@@ -25,25 +25,25 @@ when defined(libp2p_protobuf_metrics):
   suite "protobuf_metrics":
     test "PeerRecord encode does not increment sent counter (withMetrics = false)":
       let record = makePeerRecord()
-      let before = counterValue(libp2p_protobuf_bytes_sent, "PeerRecord")
+      let before = counterValue(libp2p_protobuf_sent_bytes, "PeerRecord")
       discard encode(record)
-      let after = counterValue(libp2p_protobuf_bytes_sent, "PeerRecord")
+      let after = counterValue(libp2p_protobuf_sent_bytes, "PeerRecord")
       check after == before
 
     test "PeerRecord decode does not increment received counter (withMetrics = false)":
       let record = makePeerRecord()
       let encoded = encode(record)
-      let before = counterValue(libp2p_protobuf_bytes_received, "PeerRecord")
+      let before = counterValue(libp2p_protobuf_received_bytes, "PeerRecord")
       discard PeerRecord.decode(encoded)
-      let after = counterValue(libp2p_protobuf_bytes_received, "PeerRecord")
+      let after = counterValue(libp2p_protobuf_received_bytes, "PeerRecord")
       check after == before
 
     test "encode increments byte and message counters":
       let msg = MetricsTestMsg(value: 42)
-      let before = counterValue(libp2p_protobuf_bytes_sent, "MetricsTestMsg")
+      let before = counterValue(libp2p_protobuf_sent_bytes, "MetricsTestMsg")
       let beforeMessages = counterValue(libp2p_protobuf_messages_sent, "MetricsTestMsg")
       let encoded = encode(msg)
-      let after = counterValue(libp2p_protobuf_bytes_sent, "MetricsTestMsg")
+      let after = counterValue(libp2p_protobuf_sent_bytes, "MetricsTestMsg")
       let afterMessages = counterValue(libp2p_protobuf_messages_sent, "MetricsTestMsg")
       check after == before + float64(encoded.len)
       check afterMessages == beforeMessages + 1.0
@@ -51,11 +51,11 @@ when defined(libp2p_protobuf_metrics):
     test "decode increments byte and message counters":
       let msg = MetricsTestMsg(value: 42)
       let encoded = encode(msg)
-      let before = counterValue(libp2p_protobuf_bytes_received, "MetricsTestMsg")
+      let before = counterValue(libp2p_protobuf_received_bytes, "MetricsTestMsg")
       let beforeMessages =
         counterValue(libp2p_protobuf_messages_received, "MetricsTestMsg")
       let decoded = MetricsTestMsg.decode(encoded)
-      let after = counterValue(libp2p_protobuf_bytes_received, "MetricsTestMsg")
+      let after = counterValue(libp2p_protobuf_received_bytes, "MetricsTestMsg")
       let afterMessages =
         counterValue(libp2p_protobuf_messages_received, "MetricsTestMsg")
       check decoded.isOk
@@ -64,11 +64,11 @@ when defined(libp2p_protobuf_metrics):
 
     test "encode leaves received byte and message counters unchanged":
       let msg = MetricsTestMsg(value: 42)
-      let beforeRead = counterValue(libp2p_protobuf_bytes_received, "MetricsTestMsg")
+      let beforeRead = counterValue(libp2p_protobuf_received_bytes, "MetricsTestMsg")
       let beforeReadMessages =
         counterValue(libp2p_protobuf_messages_received, "MetricsTestMsg")
       discard encode(msg)
-      let afterRead = counterValue(libp2p_protobuf_bytes_received, "MetricsTestMsg")
+      let afterRead = counterValue(libp2p_protobuf_received_bytes, "MetricsTestMsg")
       let afterReadMessages =
         counterValue(libp2p_protobuf_messages_received, "MetricsTestMsg")
       check afterRead == beforeRead
@@ -77,11 +77,11 @@ when defined(libp2p_protobuf_metrics):
     test "decode leaves sent byte and message counters unchanged":
       let msg = MetricsTestMsg(value: 42)
       let encoded = encode(msg)
-      let beforeWrite = counterValue(libp2p_protobuf_bytes_sent, "MetricsTestMsg")
+      let beforeWrite = counterValue(libp2p_protobuf_sent_bytes, "MetricsTestMsg")
       let beforeWriteMessages =
         counterValue(libp2p_protobuf_messages_sent, "MetricsTestMsg")
       discard MetricsTestMsg.decode(encoded)
-      let afterWrite = counterValue(libp2p_protobuf_bytes_sent, "MetricsTestMsg")
+      let afterWrite = counterValue(libp2p_protobuf_sent_bytes, "MetricsTestMsg")
       let afterWriteMessages =
         counterValue(libp2p_protobuf_messages_sent, "MetricsTestMsg")
       check afterWrite == beforeWrite
@@ -89,11 +89,11 @@ when defined(libp2p_protobuf_metrics):
 
     test "multiple encodes accumulate sent byte and message counters":
       let msg = MetricsTestMsg(value: 42)
-      let before = counterValue(libp2p_protobuf_bytes_sent, "MetricsTestMsg")
+      let before = counterValue(libp2p_protobuf_sent_bytes, "MetricsTestMsg")
       let beforeMessages = counterValue(libp2p_protobuf_messages_sent, "MetricsTestMsg")
       let enc1 = encode(msg)
       let enc2 = encode(msg)
-      let after = counterValue(libp2p_protobuf_bytes_sent, "MetricsTestMsg")
+      let after = counterValue(libp2p_protobuf_sent_bytes, "MetricsTestMsg")
       let afterMessages = counterValue(libp2p_protobuf_messages_sent, "MetricsTestMsg")
       check after == before + float64(enc1.len + enc2.len)
       check afterMessages == beforeMessages + 2.0
@@ -101,12 +101,12 @@ when defined(libp2p_protobuf_metrics):
     test "multiple decodes accumulate received byte and message counters":
       let msg = MetricsTestMsg(value: 42)
       let encoded = encode(msg)
-      let before = counterValue(libp2p_protobuf_bytes_received, "MetricsTestMsg")
+      let before = counterValue(libp2p_protobuf_received_bytes, "MetricsTestMsg")
       let beforeMessages =
         counterValue(libp2p_protobuf_messages_received, "MetricsTestMsg")
       discard MetricsTestMsg.decode(encoded)
       discard MetricsTestMsg.decode(encoded)
-      let after = counterValue(libp2p_protobuf_bytes_received, "MetricsTestMsg")
+      let after = counterValue(libp2p_protobuf_received_bytes, "MetricsTestMsg")
       let afterMessages =
         counterValue(libp2p_protobuf_messages_received, "MetricsTestMsg")
       check after == before + float64(encoded.len * 2)
@@ -114,17 +114,17 @@ when defined(libp2p_protobuf_metrics):
 
     test "byte and message counters track type labels independently":
       let msg = MetricsTestMsg(value: 42)
-      let beforeMsg = counterValue(libp2p_protobuf_bytes_sent, "MetricsTestMsg")
+      let beforeMsg = counterValue(libp2p_protobuf_sent_bytes, "MetricsTestMsg")
       let beforeMsgMessages =
         counterValue(libp2p_protobuf_messages_sent, "MetricsTestMsg")
-      let beforeOther = counterValue(libp2p_protobuf_bytes_sent, "PeerRecord")
+      let beforeOther = counterValue(libp2p_protobuf_sent_bytes, "PeerRecord")
       let beforeOtherMessages =
         counterValue(libp2p_protobuf_messages_sent, "PeerRecord")
       discard encode(msg)
-      let afterMsg = counterValue(libp2p_protobuf_bytes_sent, "MetricsTestMsg")
+      let afterMsg = counterValue(libp2p_protobuf_sent_bytes, "MetricsTestMsg")
       let afterMsgMessages =
         counterValue(libp2p_protobuf_messages_sent, "MetricsTestMsg")
-      let afterOther = counterValue(libp2p_protobuf_bytes_sent, "PeerRecord")
+      let afterOther = counterValue(libp2p_protobuf_sent_bytes, "PeerRecord")
       let afterOtherMessages = counterValue(libp2p_protobuf_messages_sent, "PeerRecord")
       check afterMsg > beforeMsg
       check afterMsgMessages > beforeMsgMessages

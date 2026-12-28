@@ -16,13 +16,13 @@ func makeLabel(domain, msgType: string): string =
 template trackEncodeBytes*(count: int, msgType: typedesc, domain: string) =
   when defined(libp2p_protobuf_metrics):
     let label = makeLabel(domain, $msgType)
-    libp2p_protobuf_bytes_sent.inc(count.int64, labelValues = [label])
+    libp2p_protobuf_sent_bytes.inc(count.int64, labelValues = [label])
     libp2p_protobuf_messages_sent.inc(labelValues = [label])
 
 template trackDecodeBytes*(count: int, msgType: typedesc, domain: string) =
   when defined(libp2p_protobuf_metrics):
     let label = makeLabel(domain, $msgType)
-    libp2p_protobuf_bytes_received.inc(count.int64, labelValues = [label])
+    libp2p_protobuf_received_bytes.inc(count.int64, labelValues = [label])
     libp2p_protobuf_messages_received.inc(labelValues = [label])
 
 macro decodeFor*(
@@ -41,7 +41,7 @@ macro decodeFor*(
     stmts.add quote do:
       proc `decodeName`(buf2: seq[byte]): `T` {.raises: [SerializationError].} =
         when defined(libp2p_protobuf_metrics) and `doMetrics`:
-          libp2p_protobuf_bytes_received.inc(
+          libp2p_protobuf_received_bytes.inc(
             buf2.len.int64, labelValues = [`metricLabel`]
           )
           libp2p_protobuf_messages_received.inc(labelValues = [`metricLabel`])
@@ -74,13 +74,13 @@ macro serializerFor*(
       proc encode*(c: `T`): seq[byte] =
         let buf = encode(Protobuf, c)
         when defined(libp2p_protobuf_metrics) and `doMetrics`:
-          libp2p_protobuf_bytes_sent.inc(buf.len.int64, labelValues = [`metricLabel`])
+          libp2p_protobuf_sent_bytes.inc(buf.len.int64, labelValues = [`metricLabel`])
           libp2p_protobuf_messages_sent.inc(labelValues = [`metricLabel`])
         buf
 
       proc `decodeName`(buf2: seq[byte]): `T` {.raises: [SerializationError].} =
         when defined(libp2p_protobuf_metrics) and `doMetrics`:
-          libp2p_protobuf_bytes_received.inc(
+          libp2p_protobuf_received_bytes.inc(
             buf2.len.int64, labelValues = [`metricLabel`]
           )
           libp2p_protobuf_messages_received.inc(labelValues = [`metricLabel`])

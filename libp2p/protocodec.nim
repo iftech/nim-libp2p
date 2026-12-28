@@ -3,19 +3,14 @@
 
 {.push raises: [].}
 
-import std/hashes
+import std/[hashes, strutils]
 import chronicles, protobuf_serialization
 import ./utils/shortlog
 
 ## A multistream-select protocol id, such as `/ipfs/ping/1.0.0`.
 type ProtoCodec* = distinct string
 
-func toProtoCodecSeq*(codecs: openArray[string]): seq[ProtoCodec] =
-  ## Converts protocol ID strings to protocol codecs, preserving their order.
-  var converted = newSeqOfCap[ProtoCodec](codecs.len)
-  for codec in codecs:
-    converted.add(ProtoCodec(codec))
-  return converted
+const UnsetProtoCodec* = ProtoCodec("") ## The empty protocol id.
 
 ## Compares two protocol ids byte by byte.
 func `==`*(a, b: ProtoCodec): bool {.borrow.}
@@ -50,8 +45,6 @@ chronicles.formatIt(ProtoCodec):
 chronicles.formatIt(seq[ProtoCodec]):
   shortLog(it)
 
-const UnsetProtoCodec* = ProtoCodec("") ## The empty protocol id.
-
 Protobuf.extensionDefaults(ProtoCodec, pstring, defaultSeq = true)
 
 func computeFieldSize*(
@@ -83,3 +76,28 @@ proc readFieldInto*(
     true
   else:
     false
+
+func uniqueProtocols*(protocols: openArray[ProtoCodec]): seq[ProtoCodec] =
+  ## Preserve the first occurrence of each protocol.
+  var unique: seq[ProtoCodec]
+  for codec in protocols:
+    if codec notin unique:
+      unique.add(codec)
+  unique
+
+func parseDelimitedProtoCodecs*(
+    protosStr: string, delimiter: string = "\n"
+): seq[ProtoCodec] =
+  let protosSeq = protosStr.split(delimiter)
+  var list = newSeqOfCap[ProtoCodec](protosSeq.len)
+  for p in protosSeq:
+    if p.len() > 0:
+      list.add(ProtoCodec(p))
+  list
+
+func toProtoCodecSeq*(codecs: openArray[string]): seq[ProtoCodec] =
+  ## Converts protocol ID strings to protocol codecs, preserving their order.
+  var converted = newSeqOfCap[ProtoCodec](codecs.len)
+  for codec in codecs:
+    converted.add(ProtoCodec(codec))
+  return converted

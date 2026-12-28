@@ -810,7 +810,7 @@ method handleFindNode*(
     closerPeers: kad.findNodeCloserPeers(msgKey, stream.peerId),
   )
   let encoded = response.encode(kad.config.hideConnectionStatus)
-  kad_message_bytes_sent.inc(encoded.len.int64, labelValues = [$MessageType.findNode])
+  kad_message_sent_bytes.inc(encoded.len.int64, labelValues = [$MessageType.findNode])
   try:
     await stream.writeLp(encoded)
   except LPStreamError as exc:

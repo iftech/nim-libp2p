@@ -34,7 +34,7 @@ proc handlePing*(
     kad: KadDHT, stream: Stream, msg: Message
 ) {.async: (raises: [CancelledError]).} =
   let encoded = msg.encode(kad.config.hideConnectionStatus)
-  kad_message_bytes_sent.inc(encoded.len.int64, labelValues = [$MessageType.ping])
+  kad_message_sent_bytes.inc(encoded.len.int64, labelValues = [$MessageType.ping])
   try:
     await stream.writeLp(encoded)
   except LPStreamError as exc:

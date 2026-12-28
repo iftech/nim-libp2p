@@ -22,7 +22,7 @@ proc countSent*[T](
   if res.isErr() and res.error().stage in {waitStage, dialStage, refusedStage}:
     return
   kad_messages_sent.inc(labelValues = [$msgType])
-  kad_message_bytes_sent.inc(sentBytes, labelValues = [$msgType])
+  kad_message_sent_bytes.inc(sentBytes, labelValues = [$msgType])
 
 proc dialAddrs*(kad: KadDHT, peer: PeerId): seq[MultiAddress] {.raises: [].} =
   ## The addresses an RPC to `peer` dials when its caller names none.
@@ -55,7 +55,7 @@ proc dispatchRpc*(
   let replyBuf = sendRes.valueOr:
     return err(error.msg, $error.stage)
 
-  kad_message_bytes_received.inc(replyBuf.len.int64, labelValues = [$msgType])
+  kad_message_received_bytes.inc(replyBuf.len.int64, labelValues = [$msgType])
 
   let reply = Message.decode(replyBuf).valueOr:
     return err(error, KadReplyDecodeCause)

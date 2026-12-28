@@ -79,7 +79,7 @@ proc send*(
   let encodedMsg = msg.encode()
 
   cd_messages_sent.inc(labelValues = [$msgType])
-  cd_message_bytes_sent.inc(float64(len(encodedMsg)), labelValues = [$msgType])
+  cd_message_sent_bytes.inc(float64(len(encodedMsg)), labelValues = [$msgType])
 
   let started = Moment.now()
   try:
@@ -103,7 +103,7 @@ proc send*(
   replyRead = true
 
   cd_messages_received.inc(labelValues = [$msgType])
-  cd_message_bytes_received.inc(float64(len(replyBuf)), labelValues = [$msgType])
+  cd_message_received_bytes.inc(float64(len(replyBuf)), labelValues = [$msgType])
 
   let reply = Message.decode(replyBuf).valueOr:
     disco.recordDialFailure(peerId, addrs)
@@ -155,7 +155,7 @@ proc handleMessage*(
   let bytes = response.encodeWithinReadLimit()
 
   cd_messages_sent.inc(labelValues = [$msgType])
-  cd_message_bytes_sent.inc(float64(len(bytes)), labelValues = [$msgType])
+  cd_message_sent_bytes.inc(float64(len(bytes)), labelValues = [$msgType])
 
   let writeRes = catch:
     await stream.writeLp(bytes)
