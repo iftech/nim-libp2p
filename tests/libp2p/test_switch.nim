@@ -87,8 +87,14 @@ proc noopHandler(
 suite "Switch":
   test "legacy string dial overloads remain available":
     {.push warning[Deprecated]: off.}
-    proc legacyCalls(s, other: Switch, peerId: PeerId, info: PeerInfo,
-                     addrs: seq[MultiAddress], proto: string, protos: seq[string]) {.used.} =
+    proc legacyCalls(
+        s, other: Switch,
+        peerId: PeerId,
+        info: PeerInfo,
+        addrs: seq[MultiAddress],
+        proto: string,
+        protos: seq[string],
+    ) {.used.} =
       discard s.dial(peerId, proto)
       discard s.dial(peerId, protos)
       discard s.dial(peerId, addrs, proto)
@@ -97,6 +103,7 @@ suite "Switch":
       discard s.dial(info, protos, true)
       discard s.dial(other, proto, true)
       discard s.dial(other, protos, true)
+
     {.pop.}
 
   teardown:

@@ -283,13 +283,17 @@ proc dial*(
 
   dial(s, other.peerInfo, proto, forceDial)
 
-proc dial*(s: Switch, peerId: PeerId, proto: string): Future[Stream] {.
+proc dial*(
+    s: Switch, peerId: PeerId, proto: string
+): Future[Stream] {.
     deprecated: "use ProtoCodec for protocol IDs",
     async: (raises: [DialFailedError, CancelledError], raw: true)
 .} =
   s.dial(peerId, ProtoCodec(proto))
 
-proc dial*(s: Switch, peerId: PeerId, protos: seq[string]): Future[Stream] {.
+proc dial*(
+    s: Switch, peerId: PeerId, protos: seq[string]
+): Future[Stream] {.
     deprecated: "use seq[ProtoCodec] for protocol IDs",
     async: (raises: [DialFailedError, CancelledError], raw: true)
 .} =
@@ -297,7 +301,10 @@ proc dial*(s: Switch, peerId: PeerId, protos: seq[string]): Future[Stream] {.
   s.dial(peerId, codecs)
 
 proc dial*(
-    s: Switch, peerId: PeerId, addrs: seq[MultiAddress], protos: seq[string],
+    s: Switch,
+    peerId: PeerId,
+    addrs: seq[MultiAddress],
+    protos: seq[string],
     forceDial = false,
 ): Future[Stream] {.
     deprecated: "use seq[ProtoCodec] for protocol IDs",
@@ -331,13 +338,17 @@ proc dial*(
   let codecs = toProtoCodecSeq(protos)
   s.dial(peerInfo, codecs, forceDial)
 
-proc dial*(s, other: Switch, proto: string, forceDial = false): Future[Stream] {.
+proc dial*(
+    s, other: Switch, proto: string, forceDial = false
+): Future[Stream] {.
     deprecated: "use ProtoCodec for protocol IDs",
     async: (raises: [DialFailedError, CancelledError], raw: true)
 .} =
   s.dial(other, ProtoCodec(proto), forceDial)
 
-proc dial*(s, other: Switch, protos: seq[string], forceDial = false): Future[Stream] {.
+proc dial*(
+    s, other: Switch, protos: seq[string], forceDial = false
+): Future[Stream] {.
     deprecated: "use seq[ProtoCodec] for protocol IDs",
     async: (raises: [DialFailedError, CancelledError], raw: true)
 .} =
@@ -400,8 +411,9 @@ proc setAdvertised*(s: Switch, codec: ProtoCodec, advertised: bool) =
   else:
     s.localPeerInfo.removeProtocol(codec)
 
-proc setAdvertised*(s: Switch, codec: string, advertised: bool) {.
-    deprecated: "use ProtoCodec for protocol IDs".} =
+proc setAdvertised*(
+    s: Switch, codec: string, advertised: bool
+) {.deprecated: "use ProtoCodec for protocol IDs".} =
   s.setAdvertised(ProtoCodec(codec), advertised)
 
 proc upgrader(

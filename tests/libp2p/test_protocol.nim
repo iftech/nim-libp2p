@@ -11,8 +11,9 @@ import ../tools/[unittest, crypto, metrics_utils]
 suite "Legacy protocol API":
   asyncTest "string handlers receive the selected protocol":
     var selected = ""
-    proc legacyHandler(stream: Stream, proto: string) {.
-        async: (raises: [CancelledError]).} =
+    proc legacyHandler(
+        stream: Stream, proto: string
+    ) {.async: (raises: [CancelledError]).} =
       selected = proto
 
     let p = LPProtocol.new(@["/legacy/1"], legacyHandler, 2, 1)

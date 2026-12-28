@@ -45,10 +45,9 @@ type
   LPProtoHandler* = proc(stream: Stream, proto: ProtoCodec): Future[void] {.
     async: (raises: [CancelledError])
   .}
-  LegacyLPProtoHandler* {.deprecated: "use LPProtoHandler with ProtoCodec".} =
-    proc(stream: Stream, proto: string): Future[void] {.
-      async: (raises: [CancelledError])
-    .}
+  LegacyLPProtoHandler* {.deprecated: "use LPProtoHandler with ProtoCodec".} = proc(
+    stream: Stream, proto: string
+  ): Future[void] {.async: (raises: [CancelledError]).}
     ## Handles an incoming stream for the lifetime of the returned future.
     ## When dispatched through Multistream, `close()` is called when the handler
     ## returns or is cancelled; stream work must not outlive the handler.
@@ -90,8 +89,9 @@ func `codec=`*(p: LPProtocol, codec: ProtoCodec) =
   ## Sets the protocol ids to `codec` only.
   p.codecs.insert(codec, 0)
 
-func `codec=`*(p: LPProtocol, codec: string) {.
-    deprecated: "use ProtoCodec for protocol IDs".} =
+func `codec=`*(
+    p: LPProtocol, codec: string
+) {.deprecated: "use ProtoCodec for protocol IDs".} =
   p.codec = ProtoCodec(codec)
 
 template `handler`*(p: LPProtocol): LPProtoHandler =
@@ -105,13 +105,15 @@ func `handler=`*(p: LPProtocol, handler: LPProtoHandler) =
   p.handlerImpl = handler
 
 {.push warning[Deprecated]: off.}
-func `handler=`*(p: LPProtocol, handler: LegacyLPProtoHandler) {.
-    deprecated: "use LPProtoHandler with ProtoCodec".} =
+func `handler=`*(
+    p: LPProtocol, handler: LegacyLPProtoHandler
+) {.deprecated: "use LPProtoHandler with ProtoCodec".} =
   if handler.isNil:
     p.handlerImpl = nil
   else:
-    p.handlerImpl = proc(stream: Stream, proto: ProtoCodec): Future[void] {.
-        async: (raises: [CancelledError], raw: true).} =
+    p.handlerImpl = proc(
+        stream: Stream, proto: ProtoCodec
+    ): Future[void] {.async: (raises: [CancelledError], raw: true).} =
       handler(stream, $proto)
 {.pop.}
 
@@ -170,12 +172,15 @@ proc new*(
 ): T {.deprecated: "use ProtoCodec and LPProtoHandler".} =
   doAssert(not handler.isNil, "handler must be set")
   let converted = toProtoCodecSeq(codecs)
-  let adapted: LPProtoHandler =
-    proc(stream: Stream, proto: ProtoCodec): Future[void] {.
-        async: (raises: [CancelledError], raw: true).} =
-      handler(stream, $proto)
-  T.new(converted, adapted, maxIncomingStreamsTotal, maxIncomingStreamsPerPeer,
-        maxOutgoingStreamsTotal, maxOutgoingStreamsPerPeer)
+  let adapted: LPProtoHandler = proc(
+      stream: Stream, proto: ProtoCodec
+  ): Future[void] {.async: (raises: [CancelledError], raw: true).} =
+    handler(stream, $proto)
+  T.new(
+    converted, adapted, maxIncomingStreamsTotal, maxIncomingStreamsPerPeer,
+    maxOutgoingStreamsTotal, maxOutgoingStreamsPerPeer,
+  )
+
 {.pop.}
 
 func budgetReason(p: LPProtocol, peerId: PeerId, dir: Direction): (bool, string) =

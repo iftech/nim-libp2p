@@ -764,7 +764,8 @@ proc negotiateStream*(
     self: Dialer, stream: Stream, protos: seq[string]
 ): Future[Stream] {.
     deprecated: "use seq[ProtoCodec] for protocol IDs",
-    async: (raises: [CancelledError, LPError], raw: true).} =
+    async: (raises: [CancelledError, LPError], raw: true)
+.} =
   let codecs = toProtoCodecSeq(protos)
   self.negotiateStream(stream, codecs)
 

@@ -45,9 +45,12 @@ method dial*(
 
   doAssert(false, "[Dial.dial] abstract method not implemented!")
 
-proc dial*(self: Dial, peerId: PeerId, protos: seq[string]): Future[Stream] {.
+proc dial*(
+    self: Dial, peerId: PeerId, protos: seq[string]
+): Future[Stream] {.
     deprecated: "use seq[ProtoCodec] for protocol IDs",
-    async: (raises: [DialFailedError, CancelledError], raw: true).} =
+    async: (raises: [DialFailedError, CancelledError], raw: true)
+.} =
   let codecs = toProtoCodecSeq(protos)
   self.dial(peerId, codecs)
 
@@ -65,11 +68,15 @@ method dial*(
   doAssert(false, "[Dial.dial] abstract method not implemented!")
 
 proc dial*(
-    self: Dial, peerId: PeerId, addrs: seq[MultiAddress], protos: seq[string],
+    self: Dial,
+    peerId: PeerId,
+    addrs: seq[MultiAddress],
+    protos: seq[string],
     forceDial = false,
 ): Future[Stream] {.
     deprecated: "use seq[ProtoCodec] for protocol IDs",
-    async: (raises: [DialFailedError, CancelledError], raw: true).} =
+    async: (raises: [DialFailedError, CancelledError], raw: true)
+.} =
   let codecs = toProtoCodecSeq(protos)
   self.dial(peerId, addrs, codecs, forceDial)
 
