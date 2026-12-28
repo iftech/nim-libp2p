@@ -118,6 +118,7 @@ suite "Service Discovery Component - Error Handling":
     let invalidMsg = @[8'u8, 99]
 
     let reply = clientSwitch.sendRawMessage(registrarNode, invalidMsg)
+    # The handler reads an unset msgType as PUT_VALUE, and a PUT_VALUE without a record gets no reply.
     check await reply.isBlockedAfter(2.seconds, cancel = true)
 
   asyncTest "REGISTER without register body returns Rejected":

@@ -22,6 +22,8 @@ import ../../../tools/[lifecycle, unittest]
 import ../utils
 from ../../kademlia/utils import drainAdmissionProbes
 
+const InvalidAdBytes = @[1'u8, 2, 3, 4]
+
 suite "Service Discovery Component - Registrar Closer Peers":
   teardown:
     checkTrackers()
@@ -76,16 +78,16 @@ suite "Service Discovery Component - Registrar Closer Peers":
 
     # A reply that rejects an invalid ad has the same closer peers.
     let rejectedResponse = await advertiserNode.sendRegister(
-      registrarNode.switch.peerId, serviceId, @[1'u8, 2, 3, 4]
+      registrarNode.switch.peerId, serviceId, InvalidAdBytes
     )
 
     check rejectedResponse.isOk()
-    let rejectedPeerIds = rejectedResponse.get().closerPeers.mapIt(it.peerId)
+    let rejectedCloserPeerIds = rejectedResponse.get().closerPeers.mapIt(it.peerId)
 
     check:
       rejectedResponse.get().status == kad_protobuf.RegistrationStatus.Rejected
-      serviceOnlyNode.switch.peerId in rejectedPeerIds
-      kadOnlyNode.switch.peerId in rejectedPeerIds
+      serviceOnlyNode.switch.peerId in rejectedCloserPeerIds
+      kadOnlyNode.switch.peerId in rejectedCloserPeerIds
 
   asyncTest "GET_ADS closerPeers come from RegT when available":
     let conf = ServiceDiscoveryConfig.new(safetyParam = 0.0)
@@ -238,7 +240,7 @@ suite "Service Discovery Component - Registrar Closer Peers":
 
     check response.closerPeers.toPeerIds().countIt(it in sharedBucketIds) == 1
 
-    # Once an accepted ad creates RegT, a reply has one peer of the bucket.
+    # An accepted ad creates RegT.
     registrarNode.acceptAd(Moment.now(), serviceId, makeAdvertisement(serviceName))
     check sharedBucketIds.allIt(registrarNode.hasPeerInServiceTable(serviceId, it))
 
@@ -379,7 +381,7 @@ suite "Service Discovery Component - Registrar Closer Peers":
     )
 
     let response = await senderNode.sendRegister(
-      registrarNode.switch.peerId, serviceId, @[1'u8, 2, 3, 4]
+      registrarNode.switch.peerId, serviceId, InvalidAdBytes
     )
 
     check:
@@ -433,7 +435,6 @@ suite "Service Discovery Component - Registrar Closer Peers":
     check found.isOk()
     check found.get().len == 1
 
-    # A client-mode discoverer finds the ad and stays out of RegT.
     let clientFound = await clientDiscovererNode.lookup(serviceId)
     check:
       clientFound.isOk()
@@ -444,6 +445,6 @@ suite "Service Discovery Component - Registrar Closer Peers":
     await registrarNode.drainAdmissionProbes()
     check:
       tableAfter.get().hasPeer(discovererKey)
-      # A client-mode node resets the probe's stream, so the registrar does not add it.
+      # clientDiscovererNode resets the probe's stream, so registrarNode does not add it.
       clientDiscovererNode.switch.peerId in registrarNode.probeFailures
       not tableAfter.get().hasPeer(clientDiscovererKey)

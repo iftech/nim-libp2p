@@ -12,6 +12,7 @@ import
     multiaddress,
     peerid,
     peerstore,
+    protocols/kademlia/routing_table,
     protocols/service_discovery/advertisement_cache,
     protocols/service_discovery/connection,
     protocols/service_discovery/discoverer,
@@ -874,6 +875,11 @@ suite "Service Discovery Registrar - request handlers":
     let disco = setupServiceDiscoveryNode()
     let shortKey = Key.fromBytes(@[1'u8])
 
+    # The registrar knows a peer that it can return as a closer peer.
+    let knownPeerId = PeerId.random()
+    check disco.rtable.insert(knownPeerId)
+    disco.switch.peerStore[AddressBook][knownPeerId] = @[makeMultiAddress("10.0.0.1")]
+
     for key in [Opt.none(Key), shortKey]:
       checkpoint "key: " & $key.isSome()
       let reply = disco.registration(
@@ -884,6 +890,7 @@ suite "Service Discovery Registrar - request handlers":
       check:
         reply.msgType == Opt.some(kadprotobuf.MessageType.register)
         reply.register.get().status == Opt.some(kadprotobuf.RegistrationStatus.Rejected)
+        reply.closerPeers.len == 0
 
   test "getAdvertisements replies empty to a message without a key":
     let disco = setupServiceDiscoveryNode()
