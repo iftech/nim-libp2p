@@ -528,8 +528,7 @@ suite "Connection Manager":
     check peerId in connMngr
     await connMngr.dropPeer(peerId)
 
-    checkUntilTimeout:
-      peerId notin connMngr
+    check peerId notin connMngr
     check connMngr.selectMuxer(peerId, Direction.In).isNil
     check connMngr.selectMuxer(peerId, Direction.Out).isNil
 
