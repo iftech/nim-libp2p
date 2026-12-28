@@ -33,7 +33,7 @@ import
   ./peerid,
   ./peeraddrpolicy,
   ./peerinfo,
-  ./protocodedec_coverters,
+  ./protocodec_converters,
   ./routing_record,
   ./multiaddress,
   ./stream/connection,
@@ -41,7 +41,7 @@ import
   ./muxers/muxer,
   utils/opt
 
-export protocodedec_coverters
+export protocodec_converters
 
 when defined(libp2p_agents_metrics):
   import utils/agents

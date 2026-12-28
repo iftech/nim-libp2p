@@ -3,6 +3,8 @@
 
 import protocodec
 
+## This file is added for backwards compatability. It should be removed sometimes in future.
+
 converter toProtoCodec*(s: string): ProtoCodec {.deprecated: "use ProtoCodec(s)".} =
   ## Compatibility for downstream code that passes string literals as codecs.
   ProtoCodec(s)
