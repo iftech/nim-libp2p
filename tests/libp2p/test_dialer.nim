@@ -101,6 +101,23 @@ proc makeDialer(
     dialBackoff = dialBackoff,
   )
 
+type ClosedUpgradeTransport = ref object of Transport
+
+method dial(
+    self: ClosedUpgradeTransport,
+    hostname: string,
+    address: MultiAddress,
+    peerId: Opt[PeerId],
+    dir: Direction,
+): Future[RawConn] {.async: (raises: [transport.TransportError, CancelledError]).} =
+  return Connection.new(peerId.get(), dir, timeout = ZeroDuration)
+
+method upgrade(
+    self: ClosedUpgradeTransport, conn: RawConn, peerId: Opt[PeerId]
+): Future[Muxer] {.async: (raises: [CancelledError, LPError]).} =
+  await conn.close()
+  return Muxer(connection: conn)
+
 type BackoffCase = object
   label: string
   held, fresh: seq[MultiAddress]
@@ -118,6 +135,28 @@ template dialedBy(
 suite "Dialer":
   teardown:
     checkTrackers()
+
+  asyncTest "Rejected registration releases the verified address at zero capacity":
+    let
+      store = PeerStore.new(nil, maxInactivePeers = 0)
+      manager = ConnManager.new()
+      peer = PeerId.random()
+      dialer = Dialer.new(
+        PeerId.random(),
+        manager,
+        store,
+        @[Transport(ClosedUpgradeTransport())],
+        MultistreamSelect.new(),
+      )
+    manager.peerStore = store
+    defer:
+      await manager.stop()
+
+    expect DialFailedError:
+      await dialer.connect(peer, makeTcpAddrs(1))
+    check:
+      not manager.contains(peer)
+      store[AddressBook].entries(peer).len == 0
 
   asyncTest "Connect forces a new connection":
     let

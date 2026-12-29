@@ -550,6 +550,7 @@ proc finishUpgrade(
       await muxed.close()
 
   (await self.connManager.storeMuxer(muxed, dialed = true)).isOkOr:
+    self.peerStore[AddressBook].releasePendingDial(muxed.connection.peerId)
     return err(error, DialerStoreMuxerCause)
 
   try:
