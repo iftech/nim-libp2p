@@ -128,6 +128,25 @@ suite "cbind config":
     check bucketWait(0) == Default_LookupBucketWait
     check bucketWait(250) == 250.milliseconds
 
+  test "parse: service discovery defaults to the spec's System Parameters":
+    let discoConfig = parseWithTcp(
+        Libp2pConfig(serviceDiscovery: ServiceDiscoveryConfig(mount: true))
+      )
+      .get().serviceDiscovery.config
+
+    check:
+      discoConfig.kRegister == 3
+      discoConfig.kLookup == 5
+      discoConfig.fLookup == 30
+      discoConfig.fReturn == 10
+      discoConfig.advertExpiry == 900.secs
+      discoConfig.advertCacheCap == 1_000
+      discoConfig.registrationWindow == 1.secs
+      discoConfig.bucketsCount == 16
+      # The binding has no setting for these two, so the core config sets them.
+      discoConfig.occupancyExp == 10.0
+      discoConfig.safetyParam == 1e-7
+
   test "parse: transports":
     const noTransport =
       "no transport enabled: set transports to TRANSPORT_TCP, TRANSPORT_QUIC or both"

@@ -105,7 +105,7 @@ suite "Service Discovery Component - Error Handling":
     await pending.cancelAndWait()
     check pending.cancelled()
 
-  asyncTest "message with unknown MessageType is rejected without a reply":
+  asyncTest "message with unknown MessageType gets no reply and its stream stays open":
     let registrarNode = setupServiceDiscoveryNode()
     startAndDeferStop(@[registrarNode])
 
@@ -114,10 +114,11 @@ suite "Service Discovery Component - Error Handling":
     defer:
       await clientSwitch.stop()
 
-    # msgType = 99 is outside the MessageType enum, so decodeEnum will reject it.
+    # msgType = 99 is outside the MessageType enum, so the decoder leaves msgType unset.
     let invalidMsg = @[8'u8, 99]
 
     let reply = clientSwitch.sendRawMessage(registrarNode, invalidMsg)
+    # The handler reads an unset msgType as PUT_VALUE, and a PUT_VALUE without a record gets no reply.
     check await reply.isBlockedAfter(2.seconds, cancel = true)
 
   asyncTest "REGISTER without register body returns Rejected":
@@ -220,6 +221,25 @@ suite "Service Discovery Component - Error Handling":
 
     expect LPStreamError:
       discard await clientSwitch.sendRawMessage(registrarNode, oversizedMsg)
+
+  asyncTest "registrar closes the stream on an undecodable request":
+    let registrarNode = setupServiceDiscoveryNode()
+    startAndDeferStop(@[registrarNode])
+
+    let clientSwitch = createSwitch()
+    await clientSwitch.start()
+    defer:
+      await clientSwitch.stop()
+
+    let registerMsg = kad_protobuf.Message(
+      msgType: kad_protobuf.MessageType.register, key: makeServiceId()
+    )
+    # The key is the last field, so the cut falls inside it.
+    let truncatedMsg = registerMsg.encode()[0 ..< ^1]
+    check kad_protobuf.Message.decode(truncatedMsg).isErr()
+
+    expect LPStreamRemoteClosedError:
+      discard await clientSwitch.sendRawMessage(registrarNode, truncatedMsg)
 
   asyncTest "reply above the read limit fails the send without a dial failure":
     let disco = setupServiceDiscoveryNode()

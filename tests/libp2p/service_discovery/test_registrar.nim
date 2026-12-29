@@ -12,6 +12,7 @@ import
     multiaddress,
     peerid,
     peerstore,
+    protocols/kademlia/routing_table,
     protocols/service_discovery/advertisement_cache,
     protocols/service_discovery/connection,
     protocols/service_discovery/discoverer,
@@ -874,6 +875,11 @@ suite "Service Discovery Registrar - request handlers":
     let disco = setupServiceDiscoveryNode()
     let shortKey = Key.fromBytes(@[1'u8])
 
+    # The registrar knows a peer that it can return as a closer peer.
+    let knownPeerId = PeerId.random()
+    check disco.rtable.insert(knownPeerId)
+    disco.switch.peerStore[AddressBook][knownPeerId] = @[makeMultiAddress("10.0.0.1")]
+
     for key in [Opt.none(Key), shortKey]:
       checkpoint "key: " & $key.isSome()
       let reply = disco.registration(
@@ -884,6 +890,7 @@ suite "Service Discovery Registrar - request handlers":
       check:
         reply.msgType == Opt.some(kadprotobuf.MessageType.register)
         reply.register.get().status == Opt.some(kadprotobuf.RegistrationStatus.Rejected)
+        reply.closerPeers.len == 0
 
   test "getAdvertisements replies empty to a message without a key":
     let disco = setupServiceDiscoveryNode()
@@ -918,6 +925,34 @@ suite "Service Discovery Registrar - request handlers":
     )
 
     check reply.getAds.get().advertisements == @[freshAd.encode().get()]
+
+  test "an ad that lists two services is returned only for the key it was registered under":
+    let conf = ServiceDiscoveryConfig.new(safetyParam = 0.0, ipSimCoefficient = 0.0)
+    let disco = setupServiceDiscoveryNode(discoConfig = conf)
+    let service = makeServiceInfo("service")
+    let otherService = makeServiceInfo("other-service")
+    let serviceId = service.id.hashServiceId()
+    let otherServiceId = otherService.id.hashServiceId()
+    let ad = makeAdvertisementWithServices(@[service, otherService])
+
+    let registerReply = disco.registerAd(serviceId, ad)
+    check:
+      registerReply.status == kadprotobuf.RegistrationStatus.Confirmed
+      disco.rtManager.hasService(serviceId)
+      not disco.rtManager.hasService(otherServiceId)
+
+    let requesterId = PeerId.random()
+    let reply = disco.getAdvertisements(
+      requesterId,
+      kadprotobuf.Message(msgType: kadprotobuf.MessageType.getAds, key: serviceId),
+    )
+    let otherReply = disco.getAdvertisements(
+      requesterId,
+      kadprotobuf.Message(msgType: kadprotobuf.MessageType.getAds, key: otherServiceId),
+    )
+    check:
+      reply.getAds.get().advertisements == @[ad.encode().get()]
+      otherReply.getAds.get().advertisements.len == 0
 
   test "registration drops an expired ad and its IP tree entry":
     let conf = ServiceDiscoveryConfig.new(advertExpiry = 100.secs)
@@ -1032,6 +1067,37 @@ suite "Service Discovery Registrar - request handlers":
     check reply.status == kadprotobuf.RegistrationStatus.Rejected
     check reply.ticket.isNone()
     check disco.countAdsInCache(serviceId) == 0
+
+  test "registration rejects an ad signed with another key and keeps the cached ad":
+    let cachedSeqNo = 1'u64
+    let newerSeqNo = 2'u64
+    let disco = setupServiceDiscoveryNode()
+    let serviceName = "service"
+    let serviceId = serviceName.hashServiceId()
+    let privateKey = PrivateKey.random()
+    let cachedAd =
+      makeAdvertisement(serviceName, privateKey = privateKey, seqNo = cachedSeqNo)
+    let newerAd =
+      makeAdvertisement(serviceName, privateKey = privateKey, seqNo = newerSeqNo)
+    # The signing key does not match the peer ID in the record.
+    let otherKeyAd =
+      SignedExtendedPeerRecord.init(PrivateKey.random(), newerAd.data).get()
+
+    disco.registrar.seedAd(serviceId, cachedAd)
+
+    let otherKeyReply = disco.registerAd(serviceId, otherKeyAd)
+    check:
+      otherKeyReply.status == kadprotobuf.RegistrationStatus.Rejected
+      otherKeyReply.ticket.isNone()
+      disco.countAdsInCache(serviceId) == 1
+      disco.getAdsInCache(serviceId)[0].data.seqNo == cachedSeqNo
+
+    # The registration and the cached slot both have no IPs, so newerAd refreshes the slot at once.
+    let newerReply = disco.registerAd(serviceId, newerAd)
+    check:
+      newerReply.status == kadprotobuf.RegistrationStatus.Confirmed
+      disco.countAdsInCache(serviceId) == 1
+      disco.getAdsInCache(serviceId)[0].data.seqNo == newerSeqNo
 
   test "same advertiser different payload replaces the slot":
     # A sub-second expiry truncates E to 0 s, so the wait is zero and the new ad is Confirmed.
@@ -1281,6 +1347,35 @@ suite "Service Discovery Registrar - request handlers":
     )
 
     check disco.registration(senderId, inMsg).closerPeers.len == 0
+
+  test "closerPeers carry the new address of a peer already in the service table":
+    let disco = setupServiceDiscoveryNode()
+    let serviceName = "service"
+    let serviceId = serviceName.hashServiceId()
+    let peerId = PeerId.random()
+    let requesterId = PeerId.random()
+    let oldAddress = makeMultiAddress("10.0.0.1")
+    let newAddress = makeMultiAddress("10.0.0.2")
+    let getAdsMsg =
+      kadprotobuf.Message(msgType: kadprotobuf.MessageType.getAds, key: serviceId)
+
+    check:
+      disco.registerInterest(serviceName)
+      disco.insertPeer(serviceId, makePeerInfo(peerId, @[oldAddress]))
+
+    let firstReply = disco.getAdvertisements(requesterId, getAdsMsg)
+    check:
+      firstReply.closerPeers.toPeerIds() == @[peerId]
+      firstReply.closerPeers[0].addrs == @[oldAddress]
+
+    # Another registrar's reply has the peer at newAddress.
+    disco.rtManager.admitPeers(disco, serviceId, @[makePeerInfo(peerId, @[newAddress])])
+
+    # The AddressBook adds newAddress and keeps oldAddress until its TTL ends.
+    let secondReply = disco.getAdvertisements(requesterId, getAdsMsg)
+    check:
+      secondReply.closerPeers.toPeerIds() == @[peerId]
+      secondReply.closerPeers[0].addrs == @[oldAddress, newAddress]
 
 suite "Service Discovery Registrar - updateLowerBounds":
   test "updateLowerBounds stores service bound as w":
