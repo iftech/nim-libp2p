@@ -503,6 +503,21 @@ suite "AddressBook TTL / confidence":
         book[peerId2] == @[addr2]
         book.len == 1
 
+  test "pruning frees capacity for a preserved expired verified address":
+    let book = AddressBook(maxInactivePeers: 2)
+    let expiredAt = Moment.now() - book.ttls.high - 1.seconds
+    for id in [peerId1, peerId2]:
+      book.set(id, [addr1], AddressConfidence.High)
+      book.book[id][0].lastUpdated = expiredAt
+    book.oldestTimestamp[AddressConfidence.High] = expiredAt
+    book.maxInactivePeers = 1
+    book.set(peerId1, [addr2])
+    check book.entries(peerId1).anyIt(
+      it.address == addr1 and it.lastUpdated == expiredAt
+    )
+    check book[peerId1] == @[addr2]
+    check book.entries(peerId2).len == 0
+
   test "partial expiry preserves eviction order even when confidence drops":
     for level in [AddressConfidence.Low, AddressConfidence.High]:
       let book = AddressBook(maxInactivePeers: 2)

@@ -69,6 +69,7 @@ const DefaultDialerTimeout* = 30.seconds
 type
   DialReach* = ref object
     ## Shared by every address of one dial, so the peer answers for a real dial only.
+    winnerAddress: MultiAddress
     dialed: bool
     attempted, succeeded, failed, cancelled: int
 
@@ -215,6 +216,7 @@ proc dialAndUpgrade*(
     reach = DialReach(),
     bypassBackoff = false,
 ): Future[Muxer] {.async: (raises: [CancelledError]).} =
+  ## Register a successful muxer or call releasePendingDial for its authenticated peer.
   let mux = await self.upgradeAddress(
     peerId, hostname, addrs, dir, deadline, forceDial, reach, bypassBackoff
   )
@@ -430,11 +432,12 @@ proc dialInOrder(
       let resolvedCandidates =
         await self.resolveCandidate(expanded, deadline, forceDial or bypassBackoff)
       for candidate in resolvedCandidates:
-        let mux = await self.dialAndUpgrade(
+        let mux = await self.upgradeAddress(
           candidate.peerId, candidate.hostname, candidate.address, dir, deadline,
           forceDial, reach, bypassBackoff,
         )
         if not isNil(mux):
+          reach.winnerAddress = candidate.address
           return mux
 
         if reach.attempted >= MaxDialCandidates:
@@ -470,7 +473,7 @@ proc dialRanked(
     self.directCandidates(peerId, addrs, skipBackoff), dnsCandidates(peerId, addrs)
   )
   if not mux.isNil:
-    self.recordVerifiedAddress(mux, dial.winnerAddress)
+    reach.winnerAddress = dial.winnerAddress
   mux
 
 proc tryDialAndUpgrade(
@@ -524,12 +527,15 @@ proc dialAndUpgrade*(
     bypassBackoff = false,
 ): Future[Muxer] {.async: (raises: [CancelledError]).} =
   ## Dial the addresses, sharing one `deadline`. Nil when all of them fail.
-  (
+  ## Register a successful muxer or call releasePendingDial for its authenticated peer.
+  let mux = (
     await self.tryDialAndUpgrade(
       peerId, addrs, dir, deadline, forceDial, reach, bypassBackoff
     )
   ).valueOr:
-    nil
+    return nil
+  self.recordVerifiedAddress(mux, reach.winnerAddress)
+  mux
 
 proc tryReusingConnection(self: Dialer, peerId: PeerId): Opt[Muxer] =
   let muxer = self.connManager.selectMuxer(peerId)
@@ -574,14 +580,17 @@ proc finishUpgrade(
     self: Dialer, muxed: Muxer, dir: Direction
 ): Future[LPResult[void]] {.async: (raises: [CancelledError]).} =
   ## Store the muxer, learn who is on the other end, and announce the peer.
+  var stored = false
   var finished = false
   defer:
+    if not stored:
+      self.peerStore[AddressBook].releasePendingDial(muxed.connection.peerId)
     if not finished:
       await muxed.close()
 
   (await self.connManager.storeMuxer(muxed, dialed = true)).isOkOr:
-    self.peerStore[AddressBook].releasePendingDial(muxed.connection.peerId)
     return err(error, DialerStoreMuxerCause)
+  stored = true
 
   try:
     # Its own budget, not the dial's leftovers: the connection stands at this
@@ -627,15 +636,18 @@ proc establishConnection(
     reach = DialReach()
   let muxed =
     try:
-      await self.dialAndUpgrade(
-        peerId,
-        dialAddrs,
-        dir,
-        Moment.now() + self.dialTimeout,
-        forceDial,
-        reach,
-        bypassBackoff,
-      )
+      (
+        await self.tryDialAndUpgrade(
+          peerId,
+          dialAddrs,
+          dir,
+          Moment.now() + self.dialTimeout,
+          forceDial,
+          reach,
+          bypassBackoff,
+        )
+      ).valueOr:
+        nil
     except CancelledError as e:
       slot.release()
       raise e
@@ -646,6 +658,7 @@ proc establishConnection(
         backoff.recordFailure(peerId)
     return err(DialerNoLinkCause)
 
+  self.recordVerifiedAddress(muxed, reach.winnerAddress)
   slot.trackMuxer(muxed)
   (await self.finishUpgrade(muxed, dir)).isOkOr:
     trace "Outgoing connection upgrade failed",
@@ -810,6 +823,7 @@ proc tryDial*(
   ##
 
   trace "Peer reachability probe started", peerId, addresses = addrs
+  let reach = DialReach()
   let mux = (
     await self.tryDialAndUpgrade(
       Opt.some(peerId),
@@ -817,10 +831,11 @@ proc tryDial*(
       Direction.Out,
       Moment.now() + self.dialTimeout,
       forceDial = false,
-      reach = DialReach(),
+      reach = reach,
     )
   ).valueOr:
     raise error.toException(DialFailedError, "tryDial failed")
+  self.recordVerifiedAddress(mux, reach.winnerAddress)
   try:
     await mux.close()
   finally:

@@ -362,11 +362,15 @@ proc storeEntries(
   ## Bound all inactive peers independently of PeerStore's disconnect queue.
   ## Refresh the queues under capacity pressure only when a TTL could have elapsed.
   let inactive = id notin book.connectedPeers
-  let overCapacity =
+  template exceedsCapacity(): bool =
     book.maxInactivePeers >= 0 and
-    book.inactive.len + ord(inactive and id notin book.inactive) > book.maxInactivePeers
+      book.inactive.len + ord(inactive and id notin book.inactive) >
+      book.maxInactivePeers
+
+  var overCapacity = exceedsCapacity()
   if not pruning and overCapacity and book.mayHaveExpired():
     book.pruneExpired()
+    overCapacity = exceedsCapacity()
   var entries = entries
   if overCapacity and inactive and not pruning and entries.anyIt(
     it.isExpired(book.ttls)
