@@ -5,8 +5,15 @@
 
 import ../../libp2p/[protocodec]
 import ../tools/[unittest]
+import stew/byteutils
 
 suite "ProtoCodec":
+  test "byte conversions":
+    for bytes in [newSeq[byte](), @[byte 0x2f, 0x61, 0x00, 0xff]]:
+      let codec = ProtoCodec.fromBytes(bytes)
+      check codec.toBytes() == bytes
+      check $codec == string.fromBytes(bytes)
+
   test "string operators":
     let codec = ProtoCodec("/test/1")
     check codec[0] == '/'

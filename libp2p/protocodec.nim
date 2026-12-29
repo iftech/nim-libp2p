@@ -5,6 +5,7 @@
 
 import std/[hashes, strutils]
 import chronicles, protobuf_serialization
+import stew/byteutils
 import ./utils/shortlog
 
 ## A multistream-select protocol id, such as `/ipfs/ping/1.0.0`.
@@ -62,6 +63,13 @@ func `&=`*(c: var ProtoCodec, value: string) =
 
 func `&=`*(c: var ProtoCodec, value: ProtoCodec) =
   string(c).add(string(value))
+
+func toBytes*(c: ProtoCodec): seq[byte] =
+  string(c).toBytes()
+
+func fromBytes*(T: type ProtoCodec, bytes: openArray[byte]): ProtoCodec =
+  ProtoCodec(string.fromBytes(bytes))
+
 
 func isSet*(c: ProtoCodec): bool =
   ## True when the protocol id is not empty.
