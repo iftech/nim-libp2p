@@ -179,6 +179,8 @@ suite "Dialer":
     require not winner.isNil
     defer:
       await winner.close()
+      store[AddressBook].releasePendingDial(winner.connection.peerId)
+      check store[AddressBook].len == 0
     check transport.upgraded.len == 2
     check store[AddressBook].len == 1
     check winner.connection.peerId in store[AddressBook]
