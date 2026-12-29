@@ -421,6 +421,31 @@ suite "AddressBook TTL / confidence":
     check book.len == 0
     check changes[] == @[peerId1, peerId1]
 
+  test "ordinary updates preserve a pending dial until unregistered disconnect":
+    let store = PeerStore.new(nil, maxInactivePeers = 0)
+    let book = store[AddressBook]
+    book.markConnected(peerId1, addr1)
+    book.extend(peerId1, [addr2])
+    book.set(peerId1, [addr2])
+    check addr1 in book[peerId1]
+    store.markPeerDisconnected(peerId1)
+    check peerId1 notin book
+
+  test "pruning skips only the protected peer at the head of a confidence queue":
+    let book = AddressBook(maxInactivePeers: 0)
+    book.markConnected(peerId1, addr1)
+    book.maxInactivePeers = 3
+    book.extend(peerId1, [addr2], AddressConfidence.Low)
+    book.set(peerId2, [addr1], AddressConfidence.High)
+    let strongest = PeerId.random()
+    book.set(strongest, [addr1], AddressConfidence.Infinite)
+    book.book[peerId1][1].lastUpdated = Moment.now() - 1.hours
+    book.maxInactivePeers = 2
+    book.pruneExpired()
+    check peerId1 in book
+    check strongest in book
+    check peerId2 notin book
+
   test "partial expiry preserves the temporary verified dial slot at zero capacity":
     let book = AddressBook(maxInactivePeers: 1)
     book.extend(peerId1, [addr1], AddressConfidence.Low)

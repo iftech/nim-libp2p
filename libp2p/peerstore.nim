@@ -306,7 +306,7 @@ proc trackInactive(
       min(book.oldestTimestamp[entry.confidence], entry.lastUpdated)
     level = max(level, entry.confidence)
   var updated = Moment.now()
-  var pendingDialSlot = false
+  let pendingDialSlot = book.inactive.getOrDefault(id).pendingDialSlot
   if pruning:
     book.inactive.withValue(id, previous):
       if previous.level == level:
@@ -314,7 +314,6 @@ proc trackInactive(
       # Custom TTLs can expire a stronger address first. Preserve recency
       # even when moving the peer into a different confidence queue.
       updated = previous.updated
-      pendingDialSlot = previous.pendingDialSlot
 
   book.untrack(id)
   let node = newDoublyLinkedNode(id)
@@ -345,8 +344,7 @@ proc evictionCandidate(book: AddressBook, id: PeerId, verifiedDial: bool): Opt[P
   ## Select the oldest peer at the weakest confidence level.
   ## A verified dial can precede registration of the active connection.
   for queue in book.byConfidence:
-    if queue.head != nil:
-      let victim = queue.head.value
+    for victim in queue.items:
       if victim == id and verifiedDial and book.inactive.len > 1:
         continue
       return Opt.some(victim)
@@ -386,12 +384,13 @@ proc storeEntries(
   let existed = id in book.book
   book.book[id] = entries
   while book.maxInactivePeers >= 0 and book.inactive.len > book.maxInactivePeers:
-    let victim = book.evictionCandidate(id, verifiedDial).valueOr:
+    let protectDial = verifiedDial or book.inactive.getOrDefault(id).pendingDialSlot
+    let victim = book.evictionCandidate(id, protectDial).valueOr:
       error "AddressBook has inactive peers but no eviction candidate",
         inactivePeers = book.inactive.len, maxInactivePeers = book.maxInactivePeers
       break
     if victim == id:
-      if verifiedDial:
+      if protectDial:
         # Keep one verified dial while connection registration is pending,
         # including at zero capacity. Disconnect reapplies the configured cap.
         book.inactive.withValue(id, entry):
@@ -408,12 +407,12 @@ proc storeEntries(
     book.notifyChangeHandlers(id)
 
 proc releasePendingDial*(book: AddressBook, id: PeerId) =
-  ## Reapply inactive retention after an unregistered dial closes.
+  ## Reapply inactive retention when a dial no longer awaits registration.
   ## An independently registered connection keeps its address protection.
-  if id notin book.connectedPeers:
-    let entries = book.book.getOrDefault(id)
-    if entries.len > 0:
-      book.storeEntries(id, entries)
+  book.inactive.withValue(id, entry):
+    if entry.pendingDialSlot:
+      entry.pendingDialSlot = false
+      book.storeEntries(id, book.book.getOrDefault(id))
 
 proc refreshExpired(addressBook: AddressBook, peerId: PeerId, now = Moment.now()) =
   var entries = addressBook.book.getOrDefault(peerId)
@@ -612,10 +611,7 @@ proc pruneExpired*(addressBook: AddressBook) =
     if peerId notin addressBook.book:
       continue
     if alive.len > 0:
-      let pendingDial = addressBook.inactive.getOrDefault(peerId).pendingDialSlot
-      addressBook.storeEntries(
-        peerId, alive, verifiedDial = pendingDial, pruning = true
-      )
+      addressBook.storeEntries(peerId, alive, pruning = true)
     else:
       discard addressBook.del(peerId)
 
@@ -724,6 +720,7 @@ proc markPeerDisconnected*(peerStore: PeerStore, peerId: PeerId) =
   let addressBook = peerStore[AddressBook]
   addressBook.refreshExpired(peerId)
   if addressBook.connectedPeers.missingOrExcl(peerId):
+    addressBook.releasePendingDial(peerId)
     return
   let entries = addressBook.entries(peerId)
   if entries.len > 0:
