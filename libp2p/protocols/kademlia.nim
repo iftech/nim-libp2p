@@ -409,6 +409,64 @@ proc initKadBase*(
   kad.bootstrapNodes = bootstrapNodes.toPeerInfos()
   kad.updatePeers(kad.bootstrapNodes)
 
+method handleRequest*(
+    kad: KadDHT, stream: Stream, msg: Message, msgSize: int
+) {.base, async: (raises: [CancelledError]).} =
+  ## Count and answer one inbound request of `msgSize` encoded bytes.
+  let msgType = msg.msgType.get(MessageType.putValue)
+
+  kad_messages_received.inc(labelValues = [$msgType])
+  kad_message_received_bytes.inc(msgSize.int64, labelValues = [$msgType])
+
+  case msgType
+  of MessageType.findNode:
+    await kad.handleFindNode(stream, msg)
+  of MessageType.putValue:
+    await kad.handlePutValue(stream, msg)
+  of MessageType.getValue:
+    await kad.handleGetValue(stream, msg)
+  of MessageType.addProvider:
+    await kad.handleAddProvider(stream, msg)
+  of MessageType.getProviders:
+    await kad.handleGetProviders(stream, msg)
+  of MessageType.ping:
+    await kad.handlePing(stream, msg)
+  of MessageType.register, MessageType.getAds:
+    trace "Kademlia RPC request rejected",
+      messageType = $msgType, reason = "unsupported message type"
+
+proc serveStream*(
+    kad: KadDHT, stream: Stream, proto: ProtoCodec, maxMsgSize: int
+) {.async: (raises: [CancelledError]).} =
+  ## Answer the requests on `stream` until it ends or a request is malformed.
+  if kad.stopping or not kad.started or not kad.isServer:
+    trace "Refusing inbound query while not serving", stream
+    await stream.reset()
+    return
+
+  kad.serverStreams.incl(stream)
+  defer:
+    kad.serverStreams.excl(stream)
+    await stream.close()
+
+  while not stream.atEof:
+    var buf =
+      try:
+        await stream.readLp(maxMsgSize)
+      except LPStreamEOFError:
+        return
+      except LPStreamError as e:
+        trace "Kademlia RPC request read failed",
+          err = e.msg, stream, peerId = stream.peerId, protocol = proto
+        return
+    let msgSize = len(buf)
+    let msg = Message.decode(move(buf)).valueOr:
+      trace "Kademlia RPC request decode failed",
+        err = error, peerId = stream.peerId, protocol = proto
+      return
+
+    await kad.handleRequest(stream, msg, msgSize)
+
 # K instead of T to avoid clashing with the T type param in ifValue[T] when
 # called inside a ifValue block, which causes a compiler error under --lineDir:on
 proc new*(
@@ -426,57 +484,7 @@ proc new*(
   kad.handler = proc(
       stream: Stream, proto: ProtoCodec
   ) {.async: (raises: [CancelledError]).} =
-    if kad.stopping or not kad.started or not kad.isServer:
-      trace "Refusing inbound query while not serving", stream
-      await stream.reset()
-      return
-
-    kad.serverStreams.incl(stream)
-    defer:
-      kad.serverStreams.excl(stream)
-      await stream.close()
-    while not stream.atEof:
-      var buf =
-        try:
-          await stream.readLp(MaxMsgSize)
-        except LPStreamEOFError:
-          return
-        except LPStreamError as exc:
-          trace "Kademlia RPC request read failed",
-            err = exc.msg, stream, peerId = stream.peerId, protocol = proto
-          return
-      let bufLen = buf.len
-      let msg = Message.decode(move(buf)).valueOr:
-        trace "Kademlia RPC request decode failed",
-          err = error, peerId = stream.peerId, protocol = proto
-        return
-
-      let msgType = msg.msgType.get(MessageType.putValue)
-
-      kad_messages_received.inc(labelValues = [$msgType])
-      kad_message_received_bytes.inc(bufLen.int64, labelValues = [$msgType])
-
-      case msgType
-      of MessageType.findNode:
-        await kad.handleFindNode(stream, msg)
-      of MessageType.putValue:
-        await kad.handlePutValue(stream, msg)
-      of MessageType.getValue:
-        await kad.handleGetValue(stream, msg)
-      of MessageType.addProvider:
-        await kad.handleAddProvider(stream, msg)
-      of MessageType.getProviders:
-        await kad.handleGetProviders(stream, msg)
-      of MessageType.ping:
-        await kad.handlePing(stream, msg)
-      of MessageType.register:
-        trace "Kademlia RPC request rejected",
-          messageType = $MessageType.register, reason = "unsupported message type"
-        continue
-      of MessageType.getAds:
-        trace "Kademlia RPC request rejected",
-          messageType = $MessageType.getAds, reason = "unsupported message type"
-        continue
+    await kad.serveStream(stream, proto, MaxMsgSize)
 
   return kad
 
