@@ -14,6 +14,7 @@ import
     protocols/service_discovery/routing_table_manager,
     protocols/service_discovery/service_discovery_metrics,
     protocols/service_discovery/types,
+    stream/bufferstream,
     stream/connection,
     switch,
     varint,
@@ -188,6 +189,41 @@ suite "Service Discovery Component - Fault Stream":
         metricValue(cd_messages_sent, [label]) == sentBefore + 1.0
         metricValue(cd_message_sent_bytes, [label]) ==
           bytesSentBefore + float64(len(payload))
+
+  asyncTest "only the received Kademlia types raise the kad message counters":
+    const DiscoTypes =
+      [kad_protobuf.MessageType.register, kad_protobuf.MessageType.getAds]
+    const KadTypes = [
+      kad_protobuf.MessageType.findNode, kad_protobuf.MessageType.putValue,
+      kad_protobuf.MessageType.getValue, kad_protobuf.MessageType.addProvider,
+      kad_protobuf.MessageType.getProviders, kad_protobuf.MessageType.ping,
+    ]
+    let node = setupServiceDiscoveryNode()
+    node.started = true
+
+    for msgType in @KadTypes & @DiscoTypes:
+      let label = $msgType
+      checkpoint label
+      let receivedBefore = metricValue(kad_messages_received, [label])
+      let bytesBefore = metricValue(kad_message_received_bytes, [label])
+
+      let request =
+        kad_protobuf.Message(msgType: Opt.some(msgType), key: makeServiceId())
+      let stream = RecordingStream.new()
+      defer:
+        await stream.close()
+      stream.peerId = PeerId.random()
+      # The stream queues one item, so the handler must read while the test pushes.
+      let serving = node.handler(stream, node.codec)
+      await stream.pushData(encodedReply(request))
+      await stream.pushEof()
+      await serving
+
+      let counted = if msgType in KadTypes: 1.0 else: 0.0
+      check:
+        metricValue(kad_messages_received, [label]) == receivedBefore + counted
+        metricValue(kad_message_received_bytes, [label]) ==
+          bytesBefore + counted * float64(len(request.encode()))
 
   asyncTest "a lookup that ends cancels its queries":
     const LookupTimeout = 100.millis

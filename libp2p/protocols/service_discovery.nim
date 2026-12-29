@@ -71,6 +71,15 @@ proc bootstrapServiceTable*(
   await disco.refreshTable(rtable, forceRefresh = true)
   debug "Service table bootstrap complete", serviceId
 
+method handleRequest*(
+    disco: ServiceDiscovery, stream: Stream, msg: Message, msgSize: int
+) {.async: (raises: [CancelledError]).} =
+  ## Answer REGISTER and GET_ADS here, and every other type as plain Kademlia.
+  if msg.msgType in [Opt.some(MessageType.register), Opt.some(MessageType.getAds)]:
+    await disco.handleMessage(stream, msg)
+  else:
+    await procCall(handleRequest(KadDHT(disco), stream, msg, msgSize))
+
 proc new*(
     T: typedesc[ServiceDiscovery],
     switch: Switch,
@@ -123,48 +132,7 @@ proc new*(
   disco.handler = proc(
       stream: Stream, proto: ProtoCodec
   ) {.async: (raises: [CancelledError]).} =
-    if disco.stopping or not disco.started or not disco.isServer:
-      trace "Refusing inbound query while not serving", stream
-      await stream.reset()
-      return
-
-    disco.serverStreams.incl(stream)
-    defer:
-      disco.serverStreams.excl(stream)
-      await stream.close()
-    while not stream.atEof:
-      let buf =
-        try:
-          await stream.readLp(ServiceDiscoveryMaxMsgSize)
-        except LPStreamEOFError:
-          return
-        except LPStreamError as exc:
-          trace "Read error when handling service-discovery RPC", err = exc.msg, stream
-          return
-      let msg = Message.decode(buf).valueOr:
-        trace "Failed to decode message", err = error
-        return
-
-      let msgType = msg.msgType.get(MessageType.putValue)
-      case msgType
-      of MessageType.findNode:
-        await disco.handleFindNode(stream, msg)
-      of MessageType.putValue:
-        await disco.handlePutValue(stream, msg)
-      of MessageType.getValue:
-        await disco.handleGetValue(stream, msg)
-      of MessageType.addProvider:
-        await disco.handleAddProvider(stream, msg)
-      of MessageType.getProviders:
-        await disco.handleGetProviders(stream, msg)
-      of MessageType.ping:
-        await disco.handlePing(stream, msg)
-      else:
-        if msgType in @[MessageType.register, MessageType.getAds]:
-          await disco.handleMessage(stream, msg)
-        else:
-          trace "Received invalid message type", msgType = msgType
-          return
+    await disco.serveStream(stream, proto, ServiceDiscoveryMaxMsgSize)
 
   return disco
 
