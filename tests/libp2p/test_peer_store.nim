@@ -421,6 +421,33 @@ suite "AddressBook TTL / confidence":
     check book.len == 0
     check changes[] == @[peerId1, peerId1]
 
+  test "partial expiry preserves the temporary verified dial slot at zero capacity":
+    let book = AddressBook(maxInactivePeers: 1)
+    book.extend(peerId1, [addr1], AddressConfidence.Low)
+    book.maxInactivePeers = 0
+    book.markConnected(peerId1, addr2)
+    book.book[peerId1][0].lastUpdated = Moment.now() - 1.hours
+    book.pruneExpired()
+    check book[peerId1] == @[addr2]
+    book.releasePendingDial(peerId1)
+    check peerId1 notin book
+
+  test "batch pruning cannot restore a peer evicted after lowering capacity":
+    let book = AddressBook(maxInactivePeers: 2)
+    for id in [peerId1, peerId2]:
+      book.set(id, [addr1])
+      book.extend(id, [addr2], AddressConfidence.Low)
+      book.book[id][1].lastUpdated = Moment.now() - 1.hours
+    # Touch the first peer in traversal order so the second is evicted first.
+    let order = toSeq(book.book.keys)
+    book.extend(order[0], [addr1])
+    book.maxInactivePeers = 1
+    let changes = newRecorder(book)
+    book.pruneExpired()
+    check book[order[0]] == @[addr1]
+    check order[1] notin book
+    check changes[].count(order[1]) == 1
+
   test "verified dial survives admission before connection registration":
     let store = PeerStore.new(nil)
     let book = store[AddressBook]

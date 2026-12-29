@@ -101,6 +101,7 @@ type
   InactivePeerEntry = object
     level: AddressConfidence
     updated: Moment
+    pendingDialSlot: bool
     node: DoublyLinkedNode[PeerId]
 
   AddressBook* = ref object of PeerBook[seq[AddressEntry]]
@@ -305,6 +306,7 @@ proc trackInactive(
       min(book.oldestTimestamp[entry.confidence], entry.lastUpdated)
     level = max(level, entry.confidence)
   var updated = Moment.now()
+  var pendingDialSlot = false
   if pruning:
     book.inactive.withValue(id, previous):
       if previous.level == level:
@@ -312,11 +314,14 @@ proc trackInactive(
       # Custom TTLs can expire a stronger address first. Preserve recency
       # even when moving the peer into a different confidence queue.
       updated = previous.updated
+      pendingDialSlot = previous.pendingDialSlot
 
   book.untrack(id)
   let node = newDoublyLinkedNode(id)
   book.byConfidence[level].add(node)
-  book.inactive[id] = InactivePeerEntry(level: level, updated: updated, node: node)
+  book.inactive[id] = InactivePeerEntry(
+    level: level, updated: updated, pendingDialSlot: pendingDialSlot, node: node
+  )
   true
 
 proc reorderInactive(book: AddressBook) =
@@ -389,6 +394,8 @@ proc storeEntries(
       if verifiedDial:
         # Keep one verified dial while connection registration is pending,
         # including at zero capacity. Disconnect reapplies the configured cap.
+        book.inactive.withValue(id, entry):
+          entry.pendingDialSlot = true
         break
       # A weaker newcomer cannot displace a stronger peer.
       book.untrack(id)
@@ -602,8 +609,13 @@ proc pruneExpired*(addressBook: AddressBook) =
     addressBook.reorderInactive()
 
   for (peerId, alive) in pending:
+    if peerId notin addressBook.book:
+      continue
     if alive.len > 0:
-      addressBook.storeEntries(peerId, alive, pruning = true)
+      let pendingDial = addressBook.inactive.getOrDefault(peerId).pendingDialSlot
+      addressBook.storeEntries(
+        peerId, alive, verifiedDial = pendingDial, pruning = true
+      )
     else:
       discard addressBook.del(peerId)
 
