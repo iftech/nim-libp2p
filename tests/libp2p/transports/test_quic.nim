@@ -19,6 +19,7 @@ import
 import ../../tools/[unittest, crypto as cryptoTools, multiaddress]
 import ./basic_tests
 import ./cancellation_tests
+import ./key_exchange_tests
 import ./stream_tests
 import ./utils
 
@@ -104,6 +105,7 @@ suite "Quic transport":
     quicTransProvider, ma(addressIP4), Opt.some(ma(addressIP6)), streamProvider
   )
   cancellationTransportTest(quicTransProvider, addressIP4)
+  keyExchangeTests()
 
   test "QUIC reset codes preserve direction priority and map out-of-range values":
     privateAccess(QuicStream)

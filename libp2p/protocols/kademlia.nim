@@ -454,7 +454,7 @@ proc new*(
       let msgType = msg.msgType.get(MessageType.putValue)
 
       kad_messages_received.inc(labelValues = [$msgType])
-      kad_message_bytes_received.inc(bufLen.int64, labelValues = [$msgType])
+      kad_message_received_bytes.inc(bufLen.int64, labelValues = [$msgType])
 
       case msgType
       of MessageType.findNode:

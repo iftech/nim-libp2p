@@ -352,9 +352,8 @@ suite "Explicit address resolution":
     let switch = makeStandardSwitch(ma("/memorytransport/*"))
     startAndDeferStop(@[switch])
     let
-      firstGate = newAsyncEvent()
+      gate = newAsyncEvent()
       entered = newAsyncEvent()
-      secondGate = newAsyncEvent()
       candidate = ma("/ip4/8.8.8.8/tcp/1234")
     var calls: int
     switch.addressManager.addMapper(
@@ -362,22 +361,22 @@ suite "Explicit address resolution":
           input: seq[MultiAddress]
       ): Future[seq[MultiAddress]] {.async: (raises: [CancelledError]).} =
         inc calls
-        if calls == 1:
-          entered.fire()
-          await firstGate.wait()
-        else:
-          await secondGate.wait()
+        entered.fire()
+        await gate.wait()
         input,
       AddrSource.Upnp,
     )
     let pending = switch.refreshAddresses()
     await entered.wait()
+    entered.clear()
     switch.addressManager.add(candidate, AddrSource.Listen)
-    firstGate.fire()
-    checkUntilTimeout:
-      calls == 2
+    # release only the first pass, so the second pass blocks on the gate
+    gate.fire()
+    gate.clear()
+    await entered.wait()
+    check calls == 2
     check candidate in switch.peerAddrs
-    secondGate.fire()
+    gate.fire()
     await pending
     checkUntilTimeout:
       switch.localPeerInfo.addressRevision == switch.addressManager.revision

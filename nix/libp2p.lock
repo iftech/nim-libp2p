@@ -303,8 +303,8 @@
       }
     },
     "lsquic": {
-      "version": "0.13.0",
-      "vcsRevision": "e20f04505d5d3d72956341ce9ef21a2ff904fcb0",
+      "version": "0.14.0",
+      "vcsRevision": "c2c9a969e8100e1959b47c42078b2c1005489b14",
       "url": "https://github.com/iftech/nim-lsquic",
       "downloadMethod": "git",
       "dependencies": [
@@ -317,7 +317,7 @@
         "boringssl"
       ],
       "checksums": {
-        "sha1": "95f07af51f7ff6ca6221899ac8c139ef6a6f075f"
+        "sha1": "af836d6f1cde807127bfd3ea4cae2ef88eb98e6f"
       }
     }
   },

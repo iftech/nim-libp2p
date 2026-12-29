@@ -46,7 +46,7 @@ export
   natservice.AutonatV2ServiceConfig, natservice.AutonatV2Service, natservice.natService,
   mdns.MdnsPeer, mdns.MdnsPeerFound, mdns.MdnsService, mdns.MdnsMinQueryInterval,
   mdns.MdnsMaxQueryInterval, mdns.MdnsDefaultQueryInterval,
-  mdns.MdnsDefaultMaxPendingCallbacks
+  mdns.MdnsDefaultMaxPendingCallbacks, quictransport.QuicKeyExchange
 
 const
   BuilderRngInitCause = "Could not initialize RNG"
@@ -81,7 +81,8 @@ type
       ## any handshake, so an active attacker can force `/noise`; mount
       ## NoiseHFS alone when a classical session is not acceptable. This
       ## does not reach QUIC, which is secured by its own TLS handshake and
-      ## ignores the mounted secure protocols.
+      ## ignores the mounted secure protocols; see the `keyExchange`
+      ## parameter of `withQuicTransport` for that.
 
   KadMode* {.pure.} = enum
     Client ## never serves queries; only issues them
@@ -137,6 +138,7 @@ type
     mdnsEnabled: bool
     mdnsCallback: MdnsPeerFound
     mdnsQueryInterval: Duration
+    mdnsAllowMismatchedIps: bool
     mdnsMaxPendingCallbacks: int
     addressManagerConfig: Opt[AddressManagerConfig]
     enableWildcardResolver: bool
@@ -199,6 +201,7 @@ proc withMdns*(
     onPeerFound: MdnsPeerFound = nil,
     queryInterval: Duration = MdnsDefaultQueryInterval,
     maxPendingCallbacks: int = MdnsDefaultMaxPendingCallbacks,
+    allowMismatchedIps = false,
 ): SwitchBuilder =
   ## Enable mDNS and optionally handle discovered peers.
   if enabled:
@@ -207,6 +210,7 @@ proc withMdns*(
     doAssert maxPendingCallbacks >= 0, "mDNS callback limit cannot be negative"
   ## Each call replaces the full mDNS configuration: passing no `onPeerFound`
   ## clears a callback registered by an earlier `withMdns` call.
+  b.mdnsAllowMismatchedIps = allowMismatchedIps
   b.mdnsEnabled = enabled
   b.mdnsCallback = onPeerFound
   b.mdnsQueryInterval = queryInterval
@@ -336,12 +340,16 @@ proc withQuicTransport*(
     inTimeout: Duration = DefaultChanTimeout,
     outTimeout: Duration = DefaultChanTimeout,
     engineConfig: QuicEngineConfig = DefaultQuicEngineConfig,
+    keyExchange: QuicKeyExchange = QuicKeyExchange.Default,
 ): SwitchBuilder =
+  ## `keyExchange = QuicKeyExchange.HybridOnly` makes QUIC refuse a peer that
+  ## offers only a classical key exchange. Together with mounting NoiseHFS
+  ## alone, it leaves a switch with no classical session on any transport.
   b.withTransport(
     proc(config: TransportConfig): Transport =
       QuicTransport.new(
         config.upgr, config.privateKey, config.rng, config.connManager, inTimeout,
-        outTimeout, engineConfig,
+        outTimeout, engineConfig, keyExchange,
       )
   )
 
@@ -745,6 +753,7 @@ proc addServices(b: SwitchBuilder, switch: Switch) =
         b.mdnsCallback,
         queryInterval = b.mdnsQueryInterval,
         maxPendingCallbacks = b.mdnsMaxPendingCallbacks,
+        allowMismatchedIps = b.mdnsAllowMismatchedIps,
       )
     )
 

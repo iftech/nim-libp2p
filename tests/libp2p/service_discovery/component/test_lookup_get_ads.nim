@@ -13,12 +13,14 @@ import
     protocols/service_discovery/dial_backoff,
     protocols/service_discovery/discoverer,
     protocols/service_discovery/routing_table_manager,
+    protocols/service_discovery/service_discovery_metrics,
     protocols/service_discovery/types,
     switch,
   ]
 import ../../../../libp2p/protocols/kademlia/protobuf as kad_protobuf
-import ../../../tools/[fault_stream, lifecycle, unittest]
+import ../../../tools/[fault_stream, lifecycle, metrics_utils, unittest]
 import ../utils
+from ../../kademlia/utils import drainAdmissionProbes
 
 const BucketWait = 50.millis
 
@@ -286,6 +288,29 @@ suite "Service Discovery Component - Lookup Get Ads":
       found.isOk()
       found.get().len == kLookup
 
+  asyncTest "lookup queries a registrar once when it is in the search table and in a reply":
+    let conf = ServiceDiscoveryConfig.new()
+    # The lookup queries farRegistrarNode first, then closeRegistrarNode.
+    let (farRegistrarNode, closeRegistrarNode, serviceName) =
+      setupRegistrarsInDistinctBuckets(conf)
+    let discovererNode = setupServiceDiscoveryNode(discoConfig = conf)
+    startAndDeferStop(@[discovererNode, farRegistrarNode, closeRegistrarNode])
+
+    # The discoverer knows both registrars, so its search table has both.
+    await connect(discovererNode, farRegistrarNode)
+    await connect(discovererNode, closeRegistrarNode)
+    # farRegistrarNode knows closeRegistrarNode, so its reply has it as a closer peer.
+    await connect(farRegistrarNode, closeRegistrarNode)
+
+    let getAdsLabel = $kad_protobuf.MessageType.getAds
+    let sentBefore = metricValue(cd_messages_sent, [getAdsLabel])
+    let found = await discovererNode.lookup(serviceName.hashServiceId())
+
+    check:
+      found.isOk()
+      # One request and one reply for each of the two registrars.
+      metricValue(cd_messages_sent, [getAdsLabel]) == sentBefore + 4.0
+
   asyncTest "lookup iterates buckets from farthest to closest":
     # fLookup=1, only the first-queried registrar's ad is returned
     let conf = ServiceDiscoveryConfig.new(safetyParam = 0.0, fLookup = 1)
@@ -331,8 +356,9 @@ suite "Service Discovery Component - Lookup Get Ads":
     check:
       found.get().len == 0
 
+    await discovererNode.drainAdmissionProbes()
     let serviceTable = discovererNode.rtManager.getTable(serviceId).get()
-    checkUntilTimeout:
+    check:
       serviceTable.hasPeer(otherKey)
       discovererNode.rtable.hasPeer(otherKey)
 
@@ -371,8 +397,9 @@ suite "Service Discovery Component - Lookup Get Ads":
     let found = await discovererNode.lookup(serviceId)
     check found.isOk()
 
+    await discovererNode.drainAdmissionProbes()
     let serviceTable = discovererNode.rtManager.getTable(serviceId).get()
-    checkUntilTimeout:
+    check:
       sharedBucketKeys.countIt(serviceTable.hasPeer(it)) == 1
       sharedBucketKeys.countIt(discovererNode.rtable.hasPeer(it)) == 1
 

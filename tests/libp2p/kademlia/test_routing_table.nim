@@ -265,15 +265,15 @@ suite "KadDHT Routing Table":
     discard rt.insert(key2)
     discard rt.insert(key3)
 
-    check rt.buckets[TargetBucket].peers[0] == key1
+    check rt.buckets[TargetBucket].peers == @[key1, key2, key3]
 
     let previousLastSeen = rt.registry.get(key1).get().lastSeen
 
     discard rt.insert(key1)
 
-    # Re-inserting existing key updates lastSeen without changing bucket position
+    # The bucket keeps one entry per key, in the same order
     check:
-      rt.buckets[TargetBucket].peers[0] == key1
+      rt.buckets[TargetBucket].peers == @[key1, key2, key3]
       rt.registry.get(key1).get().lastSeen > previousLastSeen
 
   test "findClosest returns sorted keys":

@@ -138,7 +138,9 @@ method readOnce*(
   when defined(libp2p_agents_metrics):
     stream.session.trackPeerIdentity()
     if stream.session.tracked:
-      libp2p_peers_traffic_read.inc(readLen.int64, labelValues = [stream.shortAgent])
+      libp2p_peers_traffic_read_bytes.inc(
+        readLen.int64, labelValues = [stream.shortAgent]
+      )
   return readLen
 
 method write*(
@@ -155,7 +157,7 @@ method write*(
     when defined(libp2p_agents_metrics):
       stream.session.trackPeerIdentity()
       if stream.session.tracked:
-        libp2p_peers_traffic_write.inc(
+        libp2p_peers_traffic_write_bytes.inc(
           bytesLen.int64, labelValues = [stream.shortAgent]
         )
   except StreamError:
@@ -363,6 +365,16 @@ type CertGenerator =
 
 type QuicAcceptType = typeof(default(QuicEndpoint).accept())
 
+type QuicKeyExchange* {.pure.} = enum
+  ## Which TLS key-exchange groups a `QuicTransport` offers and accepts.
+  Default
+    ## The TLS library's own list. It prefers the hybrid X25519MLKEM768 group
+    ## and falls back to X25519 with a peer that does not offer it.
+  HybridOnly
+    ## X25519MLKEM768 and nothing else. A handshake with a peer that offers
+    ## only X25519 fails, as a dialer and as a listener, so no connection of
+    ## this transport is left with a classical key exchange.
+
 type QuicTransport* = ref object of Transport
   listeners: seq[QuicEndpoint]
   acceptFuts: seq[QuicAcceptType]
@@ -376,6 +388,7 @@ type QuicTransport* = ref object of Transport
   inTimeout: Duration
   outTimeout: Duration
   engineConfig: QuicEngineConfig
+  keyExchange: QuicKeyExchange
 
 type PeerIdCertificateVerifier = ref object of CertificateVerifier
   expectedPeerId: PeerId
@@ -424,6 +437,7 @@ proc new*(
     inTimeout: Duration = DefaultChanTimeout,
     outTimeout: Duration = DefaultChanTimeout,
     engineConfig: QuicEngineConfig = DefaultQuicEngineConfig,
+    keyExchange: QuicKeyExchange = QuicKeyExchange.Default,
 ): QuicTransport =
   doAssert not rng.isNil, "Rng is nil"
 
@@ -435,6 +449,7 @@ proc new*(
     inTimeout: inTimeout,
     outTimeout: outTimeout,
     engineConfig: engineConfig,
+    keyExchange: keyExchange,
   )
   procCall Transport(self).initialize()
   self
@@ -449,6 +464,7 @@ proc new*(
     inTimeout: Duration = DefaultChanTimeout,
     outTimeout: Duration = DefaultChanTimeout,
     engineConfig: QuicEngineConfig = DefaultQuicEngineConfig,
+    keyExchange: QuicKeyExchange = QuicKeyExchange.Default,
 ): QuicTransport =
   doAssert not rng.isNil, "Rng is nil"
 
@@ -460,6 +476,7 @@ proc new*(
     inTimeout: inTimeout,
     outTimeout: outTimeout,
     engineConfig: engineConfig,
+    keyExchange: keyExchange,
   )
   procCall Transport(self).initialize()
   self
@@ -468,6 +485,13 @@ method handles*(transport: QuicTransport, address: MultiAddress): bool {.raises:
   if not procCall Transport(transport).handles(address):
     return false
   QUIC_V1.match(address)
+
+proc groups(keyExchange: QuicKeyExchange): seq[TLSGroup] =
+  case keyExchange
+  of QuicKeyExchange.Default:
+    @[]
+  of QuicKeyExchange.HybridOnly:
+    @[TLSGroupX25519MLKEM768]
 
 proc makeConfig(self: QuicTransport): LPResult[TLSConfig] =
   let pubkey = self.privateKey.getPublicKey().valueOr:
@@ -487,6 +511,7 @@ proc makeConfig(self: QuicTransport): LPResult[TLSConfig] =
         cert.privateKey,
         @[alpn],
         Opt.some(CertificateVerifier(certVerifier)),
+        self.keyExchange.groups,
       )
     )
   except QuicConfigError as e:

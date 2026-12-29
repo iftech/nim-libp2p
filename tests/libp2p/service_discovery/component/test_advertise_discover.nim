@@ -303,10 +303,8 @@ suite "Service Discovery Component - Advertise Discover":
 
     check remoteTasks.len > 0
 
-    # After one advertExpiry following Confirmed, the remote tasks should
-    # have terminated (new behavior: they return instead of looping).
-    checkUntilTimeout:
-      remoteTasks.allIt(it.fut.finished)
+    # A remote task returns one advertExpiry after Confirmed.
+    await allFutures(remoteTasks.mapIt(it.fut))
 
     # The slot stays empty while the registrar expires the ad.
     checkUntilTimeout:

@@ -171,6 +171,11 @@ proc new*(T: typedesc[Secure], codec: ProtoCodec): T =
   s.handler = handle
   s
 
+proc new*(
+    T: typedesc[Secure], codec: string
+): T {.deprecated: "use ProtoCodec for protocol IDs".} =
+  T.new(ProtoCodec(codec))
+
 method secure*(
     s: Secure, conn: RawConn, peerId: Opt[PeerId]
 ): Future[SecureConn] {.

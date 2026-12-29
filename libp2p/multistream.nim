@@ -303,13 +303,8 @@ proc list*(
 
   await stream.writeLp(Ls) # send ls
 
-  var list = newSeq[ProtoCodec]()
   let ms = string.fromBytes(await stream.readLp(MsgSize))
-  for s in ms.split("\n"):
-    if s.len() > 0:
-      list.add(ProtoCodec(s))
-
-  list
+  parseDelimitedProtoCodecs(ms)
 
 proc tryHandleImpl(
     _: type MultistreamSelect,
@@ -390,6 +385,11 @@ proc lookupProtocol*(m: MultistreamSelect, proto: ProtoCodec): Opt[LPProtocol] =
     if (h.match != nil and h.match(proto)) or h.protos.contains(proto):
       return Opt.some(h.protocol)
   return Opt.none(LPProtocol)
+
+proc lookupProtocol*(
+    m: MultistreamSelect, proto: string
+): Opt[LPProtocol] {.deprecated: "use ProtoCodec for protocol IDs".} =
+  m.lookupProtocol(ProtoCodec(proto))
 
 proc handle*(
     m: MultistreamSelect, stream: Stream, active: bool = false

@@ -16,7 +16,6 @@ import
     protocols/service_discovery/types,
     stream/connection,
     switch,
-    utils/moment,
     varint,
   ]
 import ../../../../libp2p/protocols/kademlia/protobuf as kad_protobuf
@@ -131,34 +130,38 @@ suite "Service Discovery Component - Fault Stream":
 
     let msgType = kad_protobuf.MessageType.getAds
     let label = $msgType
-    let countBefore =
-      metricValueByName(cd_message_duration_ms, "cd_message_duration_ms_count", [label])
-    let sumBefore =
-      metricValueByName(cd_message_duration_ms, "cd_message_duration_ms_sum", [label])
+    let countBefore = metricValueByName(
+      cd_message_duration_seconds, "cd_message_duration_seconds_count", [label]
+    )
+    let sumBefore = metricValueByName(
+      cd_message_duration_seconds, "cd_message_duration_seconds_sum", [label]
+    )
     let sentBefore = metricValue(cd_messages_sent, [label])
     let receivedBefore = metricValue(cd_messages_received, [label])
-    let bytesSentBefore = metricValue(cd_message_bytes_sent, [label])
-    let bytesReceivedBefore = metricValue(cd_message_bytes_received, [label])
+    let bytesSentBefore = metricValue(cd_message_sent_bytes, [label])
+    let bytesReceivedBefore = metricValue(cd_message_received_bytes, [label])
 
     let request = kad_protobuf.Message(msgType: Opt.some(msgType), key: makeServiceId())
     clientNode.switch.peerStore[AddressBook][server.peerId] = server.peerAddrs
     let res = await clientNode.send(server.peerId, request)
     check res.isOk()
 
-    let countAfter =
-      metricValueByName(cd_message_duration_ms, "cd_message_duration_ms_count", [label])
-    let sumAfter =
-      metricValueByName(cd_message_duration_ms, "cd_message_duration_ms_sum", [label])
-    let observedMs = sumAfter - sumBefore
+    let countAfter = metricValueByName(
+      cd_message_duration_seconds, "cd_message_duration_seconds_count", [label]
+    )
+    let sumAfter = metricValueByName(
+      cd_message_duration_seconds, "cd_message_duration_seconds_sum", [label]
+    )
+    let observedSeconds = sumAfter - sumBefore
     check:
       countAfter == countBefore + 1.0
-      observedMs >= replyDelay.toMilliseconds()
-      observedMs < 5000.0
+      observedSeconds >= replyDelay.nanoseconds.float64 / 1_000_000_000.0
+      observedSeconds < 5.0
       metricValue(cd_messages_sent, [label]) == sentBefore + 1.0
       metricValue(cd_messages_received, [label]) == receivedBefore + 1.0
-      metricValue(cd_message_bytes_sent, [label]) ==
+      metricValue(cd_message_sent_bytes, [label]) ==
         bytesSentBefore + float64(len(request.encode()))
-      metricValue(cd_message_bytes_received, [label]) ==
+      metricValue(cd_message_received_bytes, [label]) ==
         bytesReceivedBefore + float64(len(replyBytes))
 
   asyncTest "answering a REGISTER or GET_ADS labels the metrics with the bare type":
@@ -168,7 +171,7 @@ suite "Service Discovery Component - Fault Stream":
       checkpoint label
       let receivedBefore = metricValue(cd_messages_received, [label])
       let sentBefore = metricValue(cd_messages_sent, [label])
-      let bytesSentBefore = metricValue(cd_message_bytes_sent, [label])
+      let bytesSentBefore = metricValue(cd_message_sent_bytes, [label])
 
       let stream = RecordingStream.new()
       defer:
@@ -183,7 +186,7 @@ suite "Service Discovery Component - Fault Stream":
       check:
         metricValue(cd_messages_received, [label]) == receivedBefore + 1.0
         metricValue(cd_messages_sent, [label]) == sentBefore + 1.0
-        metricValue(cd_message_bytes_sent, [label]) ==
+        metricValue(cd_message_sent_bytes, [label]) ==
           bytesSentBefore + float64(len(payload))
 
   asyncTest "a lookup that ends cancels its queries":

@@ -40,7 +40,7 @@ suite "PeerStore Address TTL - Component":
     await dialer.connect(listener)
 
     # A successful dial marks the dialed address High.
-    checkUntilTimeout:
+    check:
       dialer.peerStore[AddressBook].entries(listener.peerId).anyIt(
         it.confidence == AddressConfidence.High
       )
@@ -86,7 +86,7 @@ suite "PeerStore Address TTL - Component":
 
     await dialer.connect(listener)
 
-    checkUntilTimeout:
+    check:
       dialer.peerStore[AddressBook].entries(listener.peerId).anyIt(
         it.confidence == AddressConfidence.High
       )
@@ -190,31 +190,28 @@ suite "PeerStore Address TTL - Component":
     # refreshed, so an idle long-lived connection stays redialable.
     let
       listener = makeStandardSwitch()
-      # low is small so the prune loop runs often.
-      # medium and high are large so the address does not expire on its own during setup.
-      dialer = makeStandardSwitchBuilder()
-        .withAddressConfidenceTtls(
-          AddressConfidenceTtls(low: 50.milliseconds, medium: 1.hours, high: 1.hours)
-        )
-        .build()
+      dialer = makeStandardSwitch()
     startAndDeferStop(@[listener, dialer])
 
     let peerId = listener.peerId
     await dialer.connect(peerId, listener.peerAddrs)
 
     # The dial stores the listener's address.
-    checkUntilTimeout:
+    check:
       dialer.peerStore[AddressBook].entries(peerId).len > 0
 
-    # Back-date the entries beyond the TTL to emulate an idle connection.
+    # Back-date the entries beyond the longest TTL to emulate an idle connection.
+    let backDate = Moment.now() - 2 * dialer.peerStore[AddressBook].ttls.high
     for i in 0 ..< dialer.peerStore[AddressBook].book[peerId].len:
-      dialer.peerStore[AddressBook].book[peerId][i].lastUpdated = Moment.now() - 2.hours
+      dialer.peerStore[AddressBook].book[peerId][i].lastUpdated = backDate
 
     check dialer.isConnected(peerId)
     check dialer.peerStore[AddressBook][peerId].len > 0
 
-    # The prune loop refreshes the old address while the connection is still open.
-    checkUntilTimeout:
+    # A prune refreshes the old address while the connection is still open.
+    dialer.peerStore[AddressBook].pruneExpired()
+
+    check:
       dialer.peerStore[AddressBook].entries(peerId).len > 0
       dialer.peerStore[AddressBook].entries(peerId).allIt(
         not it.isExpired(dialer.peerStore[AddressBook].ttls)
@@ -223,9 +220,7 @@ suite "PeerStore Address TTL - Component":
 
     await dialer.disconnect(peerId)
 
-    checkUntilTimeout:
-      not dialer.isConnected(peerId)
-
     check:
+      not dialer.isConnected(peerId)
       dialer.peerStore[AddressBook][peerId].len > 0
       peerId in dialer.peerStore[AddressBook]

@@ -121,6 +121,25 @@ suite "Service Discovery Component - Register":
     check regResp.isOk()
     check regResp.get().status == kad_protobuf.RegistrationStatus.Rejected
 
+    let advertExpiry = registrarNode.discoConfig.advertExpiry
+    # The registration window opens after advertExpiry, so this retry is too early.
+    var earlyTicket = Ticket(
+      advertisement: adBytes,
+      tInit: now - advertExpiry.seconds,
+      tMod: now,
+      tWaitFor: advertExpiry,
+      signature: Opt.none(seq[byte]),
+    )
+    check earlyTicket.sign(registrarKey).isOk()
+
+    let earlyRegResp = await advertiserNode.sendRegister(
+      registrarNode.switch.peerId, serviceId, adBytes, Opt.some(earlyTicket)
+    )
+    check:
+      earlyRegResp.isOk()
+      earlyRegResp.get().status == kad_protobuf.RegistrationStatus.Rejected
+      registrarNode.countAdsInCache(serviceId) == 0
+
   asyncTest "back-to-back REGISTERs return identical waits":
     # Anti-grinding: tMod + tWaitFor (eligibility moment) must never move earlier across retries.
     # Seed another advertiser's ad so occupancy forces Wait for a first-time registration.

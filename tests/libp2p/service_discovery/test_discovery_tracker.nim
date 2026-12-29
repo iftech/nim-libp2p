@@ -9,14 +9,45 @@ import
     protocols/service_discovery,
     protocols/service_discovery/discoverer,
     protocols/service_discovery/discovery_tracker,
+    protocols/service_discovery/service_discovery_metrics,
     protocols/service_discovery/types,
   ]
-import ../../tools/unittest
+import ../../tools/[metrics_utils, unittest]
 import ./utils
 
 suite "Discovery tracker":
   teardown:
     checkTrackers()
+
+  asyncTest "records discovery durations in seconds":
+    let tracker = DiscoveryTracker.new(PeerId.random())
+    let serviceId = makeServiceId()
+    let allBefore = metricValueByName(
+      cd_provider_discovery_seconds, "cd_provider_discovery_seconds_count"
+    )
+    let firstBefore = metricValueByName(
+      cd_first_provider_discovery_seconds, "cd_first_provider_discovery_seconds_count"
+    )
+    let sumBefore = metricValueByName(
+      cd_first_provider_discovery_seconds, "cd_first_provider_discovery_seconds_sum"
+    )
+    tracker.startInterest(serviceId)
+    await sleepAsync(20.milliseconds)
+    tracker.recordProvider(serviceId, PeerId.random(), FromLookup)
+    tracker.recordProvider(serviceId, PeerId.random(), FromLookup)
+    let elapsed =
+      metricValueByName(
+        cd_first_provider_discovery_seconds, "cd_first_provider_discovery_seconds_sum"
+      ) - sumBefore
+    check:
+      metricValueByName(
+        cd_provider_discovery_seconds, "cd_provider_discovery_seconds_count"
+      ) == allBefore + 2.0
+      metricValueByName(
+        cd_first_provider_discovery_seconds, "cd_first_provider_discovery_seconds_count"
+      ) == firstBefore + 1.0
+      elapsed > 0.019
+      elapsed < 1.0
 
   test "records nothing without a registered interest":
     let disco = setupServiceDiscoveryNode()

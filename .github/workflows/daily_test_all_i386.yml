@@ -56,8 +56,11 @@ jobs:
       - name: Run test_all in an i386 container
         timeout-minutes: 20
         run: |
+          # Chronos binds netlink sockets using getpid(). With host networking,
+          # a private PID namespace can make that ID collide with a host process,
+          # causing interface enumeration to return no interfaces.
           # Some tests read fixtures from paths recorded during compilation.
-          docker run --rm --platform linux/386 --network host \
+          docker run --rm --platform linux/386 --network host --pid host \
             --user "$(id -u):$(id -g)" \
             --mount "type=bind,source=$PWD,target=$PWD,readonly" --workdir "$PWD" \
             debian:trixie-slim ./tests/test_all --output-level=VERBOSE --console

@@ -28,6 +28,16 @@ suite "SwitchBuilder":
       not node.services.anyIt(it of MdnsService)
       not node.services.anyIt(it of IdentifyPusher)
 
+  test "QUIC key exchange can be set with only the builders import":
+    let node = SwitchBuilder
+      .new()
+      .withAddress(MultiAddress.init("/ip4/127.0.0.1/udp/0/quic-v1").get())
+      .withRng(rng())
+      .withQuicTransport(keyExchange = QuicKeyExchange.HybridOnly)
+      .withNoise()
+      .build()
+    check node.transports.len == 1
+
   test "enabling mDNS adds service":
     let node = tcpBuilder().withMdns().build()
     check node.services.anyIt(it of MdnsService)

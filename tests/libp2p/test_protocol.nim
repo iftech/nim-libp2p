@@ -7,6 +7,26 @@ import chronos, metrics
 import ../../libp2p/[peerid, protocols/protocol, stream/connection]
 import ../tools/[unittest, crypto, metrics_utils]
 
+{.push warning[Deprecated]: off.}
+suite "Legacy protocol API":
+  asyncTest "string handlers receive the selected protocol":
+    var selected = ""
+    proc legacyHandler(
+        stream: Stream, proto: string
+    ) {.async: (raises: [CancelledError]).} =
+      selected = proto
+
+    let p = LPProtocol.new(@["/legacy/1"], legacyHandler, 2, 1)
+    check p.codecs == @[ProtoCodec("/legacy/1")]
+    await p.handler(nil, ProtoCodec("/legacy/1"))
+    check selected == "/legacy/1"
+
+    p.codec = "/legacy/2"
+    p.handler = legacyHandler
+    await p.handler(nil, ProtoCodec("/legacy/2"))
+    check selected == "/legacy/2"
+{.pop.}
+
 proc handler(
     stream: Stream, proto: ProtoCodec
 ): Future[void] {.async: (raises: [CancelledError]).} =

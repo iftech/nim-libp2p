@@ -29,6 +29,7 @@ type PeerIDAuthClientStub* = ref object of PeerIDAuthClient
   challengeServer*: Opt[string]
   requestedUris*: seq[Uri]
   payloads*: seq[string]
+  onPosted*: AsyncEvent # fires after post
   authHeaders*: seq[string]
 
 proc new*(T: typedesc[PeerIDAuthClientStub]): PeerIDAuthClientStub =
@@ -42,7 +43,16 @@ proc new*(T: typedesc[PeerIDAuthClientStub]): PeerIDAuthClientStub =
     wwwAuthenticate: Opt.none(string),
     authenticationInfo: Opt.none(string),
     challengeServer: Opt.none(string),
+    onPosted: newAsyncEvent(),
   )
+
+proc waitForPayloads*(
+    self: PeerIDAuthClientStub, count: int
+) {.async: (raises: [CancelledError]).} =
+  ## Waits until `count` payloads are recorded.
+  while len(self.payloads) < count:
+    self.onPosted.clear()
+    await self.onPosted.wait()
 
 proc extractField(data, key: string): string =
   for segment in data.split(","):
@@ -90,6 +100,9 @@ method get*(
 method post*(
     self: PeerIDAuthClientStub, uri: Uri, payload: string, authHeader: string
 ): Future[PeerIDAuthResponse] {.async: (raises: [HttpError, CancelledError]).} =
+  defer:
+    self.onPosted.fire()
+
   self.requestedUris.add(uri)
   self.payloads.add(payload)
   self.authHeaders.add(authHeader)

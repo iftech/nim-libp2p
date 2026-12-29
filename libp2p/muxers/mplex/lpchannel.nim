@@ -6,6 +6,8 @@
 import std/[oids, strformat]
 import pkg/[chronos, chronicles, metrics]
 import ./coder, ../muxer, ../../stream/[bufferstream, connection], ../../peerinfo
+when defined(libp2p_mplex_metrics):
+  import ../../utils/[linked_metrics, metrics_helpers]
 
 export connection
 
@@ -18,8 +20,9 @@ when defined(libp2p_mplex_metrics):
     buckets = [0.0, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0, 128.0, 256.0, 512.0]
   declareCounter libp2p_mplex_qlenclose,
     "connections closed because a channel reached the in-flight write limit"
-  declareHistogram libp2p_mplex_qtime,
+  declareHistogram libp2p_mplex_qtime_seconds,
     "time spent waiting for an mplex channel write to complete in seconds"
+  declareLegacyHistogram(libp2p_mplex_qtime_seconds, "libp2p_mplex_qtime")
 
 when defined(libp2p_network_protocols_metrics):
   declareCounter libp2p_protocols_bytes,
@@ -248,8 +251,9 @@ proc completeWrite(
 
     when defined(libp2p_mplex_metrics):
       libp2p_mplex_qlen.observe(s.writes.int64 - 1)
-      libp2p_mplex_qtime.time:
-        await fut
+      let started = Moment.now()
+      await fut
+      libp2p_mplex_qtime_seconds.observeDuration(started)
     else:
       await fut
 
