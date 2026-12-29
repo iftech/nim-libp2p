@@ -326,6 +326,8 @@ method readOnce*(
         await receivedDataFut.cancelAndWait()
     await closedRemotelyFut or receivedDataFut
     if channel.closedRemotely.isSet() and channel.recvQueue.isEmpty():
+      if channel.remoteReset:
+        raise newLPStreamResetError()
       channel.isEof = true
       channel.clearQueues()
       return
