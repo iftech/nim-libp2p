@@ -133,7 +133,7 @@ suite "Service Discovery Component - Find Random":
     check (await discos[0].ping(discos[1].switch.peerInfo)).isOk()
 
   asyncTest "a disco node does not count a GET_VALUE it receives":
-    # TODO: iftech/nim-libp2p#3776
+    # TODO: 3776
     let discos = setupServiceDiscoveryNodes(2)
     startAndDeferStop(discos)
     await connect(discos[0], discos[1])
