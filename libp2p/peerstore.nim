@@ -43,6 +43,9 @@ import
 when defined(libp2p_agents_metrics):
   import utils/agents
 
+logScope:
+  topics = "peerstore"
+
 const IdentifyCloseTimeout* = 5.seconds
   ## Grace for the remote's EOF once identify is done.
 
