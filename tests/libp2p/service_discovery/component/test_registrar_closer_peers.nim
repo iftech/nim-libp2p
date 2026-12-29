@@ -407,11 +407,9 @@ suite "Service Discovery Component - Registrar Closer Peers":
 
     let serviceName = "service"
     let serviceId = serviceName.hashServiceId()
-    let adBytes = makeAdvertisement(
-        serviceName, advertiserNode.switch.localPeerInfo.privateKey
-      )
-      .encode()
-      .get()
+    let ad =
+      makeAdvertisement(serviceName, advertiserNode.switch.localPeerInfo.privateKey)
+    let adBytes = ad.encode().get()
 
     # Create RegT via a Confirmed registration before the discoverer is
     # connected, so the discoverer is not seeded into it.
@@ -432,13 +430,10 @@ suite "Service Discovery Component - Registrar Closer Peers":
       not tableBefore.get().hasPeer(clientDiscovererKey)
 
     let found = await discovererNode.lookup(serviceId)
-    check found.isOk()
-    check found.get().len == 1
+    check found.get() == @[ad]
 
     let clientFound = await clientDiscovererNode.lookup(serviceId)
-    check:
-      clientFound.isOk()
-      clientFound.get().len == 1
+    check clientFound.get() == @[ad]
 
     let tableAfter = registrarNode.rtManager.getTable(serviceId)
     check tableAfter.isSome()
