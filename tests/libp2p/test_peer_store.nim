@@ -421,6 +421,19 @@ suite "AddressBook TTL / confidence":
     check book.len == 0
     check changes[] == @[peerId1, peerId1]
 
+  test "unrelated writes preserve an earlier pending dial":
+    for limit in [0, 1]:
+      let book = AddressBook(maxInactivePeers: limit)
+      book.markConnected(peerId1, addr1)
+      book.set(peerId2, [addr2], AddressConfidence.Infinite)
+      book.markConnected(peerId2, addr2)
+      check book[peerId1] == @[addr1]
+      check peerId2 notin book
+      book.releasePendingDial(peerId1)
+      book.markConnected(peerId2, addr2)
+      check book[peerId2] == @[addr2]
+      check peerId1 notin book
+
   test "ordinary updates preserve a pending dial until unregistered disconnect":
     let store = PeerStore.new(nil, maxInactivePeers = 0)
     let book = store[AddressBook]

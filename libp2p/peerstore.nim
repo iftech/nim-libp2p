@@ -340,15 +340,19 @@ proc reorderInactive(book: AddressBook) =
   for entry in ordered:
     book.byConfidence[entry.level].add(entry.node)
 
-proc evictionCandidate(book: AddressBook, id: PeerId, verifiedDial: bool): Opt[PeerId] =
-  ## Select the oldest peer at the weakest confidence level.
-  ## A verified dial can precede registration of the active connection.
+proc evictionCandidate(book: AddressBook, id: PeerId, newDial: bool): Opt[PeerId] =
+  ## Prefer ordinary peers, then the incoming dial, then an existing pending dial.
+  var pending, incoming: Opt[PeerId]
   for queue in book.byConfidence:
     for victim in queue.items:
-      if victim == id and verifiedDial and book.inactive.len > 1:
-        continue
-      return Opt.some(victim)
-  Opt.none(PeerId)
+      if victim == id and newDial:
+        incoming = Opt.some(victim)
+      elif book.inactive.getOrDefault(victim).pendingDialSlot:
+        if pending.isNone:
+          pending = Opt.some(victim)
+      else:
+        return Opt.some(victim)
+  if incoming.isSome: incoming else: pending
 
 proc pruneExpired*(addressBook: AddressBook) {.gcsafe.}
 
@@ -379,44 +383,50 @@ proc storeEntries(
     if entries.len == 0:
       discard book.del(id)
       return
-  let changed =
+  var notifyStoredPeer =
     verifiedDial or pruning or
     book.addressesChanged(id, book.book.getOrDefault(id), entries)
   if id notin book.connectedPeers:
     discard book.trackInactive(id, entries, pruning)
 
+  var newDial = false
+  if verifiedDial:
+    book.inactive.withValue(id, entry):
+      newDial = not entry.pendingDialSlot
+      entry.pendingDialSlot = true
+
   let existed = id in book.book
   book.book[id] = entries
   while book.maxInactivePeers >= 0 and book.inactive.len > book.maxInactivePeers:
-    let protectDial = verifiedDial or book.inactive.getOrDefault(id).pendingDialSlot
-    let victim = book.evictionCandidate(id, protectDial).valueOr:
+    let victim = book.evictionCandidate(id, newDial).valueOr:
       error "AddressBook has inactive peers but no eviction candidate",
         inactivePeers = book.inactive.len, maxInactivePeers = book.maxInactivePeers
       break
+    if book.inactive.len == 1 and book.inactive.getOrDefault(victim).pendingDialSlot:
+      # Zero capacity still allows one dial to await registration.
+      break
     if victim == id:
-      if protectDial:
-        # Keep one verified dial while connection registration is pending,
-        # including at zero capacity. Disconnect reapplies the configured cap.
-        book.inactive.withValue(id, entry):
-          entry.pendingDialSlot = true
-        break
-      # A weaker newcomer cannot displace a stronger peer.
+      # Evicting a newcomer leaves no observable change for this peer.
+      notifyStoredPeer = false
       book.untrack(id)
       book.book.del(id)
       if existed:
         book.notifyChangeHandlers(id)
-      return
-    discard book.del(victim)
-  if changed:
+    else:
+      discard book.del(victim)
+  if notifyStoredPeer:
     book.notifyChangeHandlers(id)
 
 proc releasePendingDial*(book: AddressBook, id: PeerId) =
   ## Reapply inactive retention when a dial no longer awaits registration.
   ## An independently registered connection keeps its address protection.
+  var reapply = false
   book.inactive.withValue(id, entry):
     if entry.pendingDialSlot:
       entry.pendingDialSlot = false
-      book.storeEntries(id, book.book.getOrDefault(id))
+      reapply = true
+  if reapply:
+    book.storeEntries(id, book.book.getOrDefault(id))
 
 proc refreshExpired(addressBook: AddressBook, peerId: PeerId, now = Moment.now()) =
   var entries = addressBook.book.getOrDefault(peerId)
