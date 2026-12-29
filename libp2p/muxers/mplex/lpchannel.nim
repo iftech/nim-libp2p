@@ -201,7 +201,8 @@ method readOnce*(
     trace "readOnce", channel = s, bytes
     if bytes == 0:
       await s.closeUnderlying()
-    return bytes
+    if bytes > 0 or not s.remoteReset:
+      return bytes
   except CancelledError as exc:
     await s.reset()
     raise exc
@@ -210,6 +211,7 @@ method readOnce*(
     # there's no way to gracefully recover / use the channel any more
     await s.reset()
     raise newLPStreamConnDownError(exc)
+  raise newLPStreamResetError()
 
 proc prepareWrite(
     s: LPChannel, msg: sink seq[byte]

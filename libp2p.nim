@@ -47,20 +47,10 @@ else:
       crypto/crypto,
       protocols/pubsub,
       protocodec,
+      protocodec_converters,
     ]
 
   export
-    switch, peerid, peerinfo, connection, multiaddress, crypto, lpstream, bufferstream,
-    muxer, mplex, transport, tcptransport, noise, errors, cid, multihash, multicodec,
-    logging, builders, pubsub, quictransport
-  export protocodec
-
-  converter toProtoCodec*(s: string): ProtoCodec {.deprecated: "use ProtoCodec(s)".} =
-    ## Compatibility for downstream code that passes string literals as codecs.
-    ProtoCodec(s)
-
-  converter toProtoCodecs*(
-      s: seq[string]
-  ): seq[ProtoCodec] {.deprecated: "use seq[ProtoCodec]".} =
-    ## Compatibility for downstream code that builds codec lists from strings.
-    toProtoCodecSeq(s)
+    protocodec, switch, peerid, peerinfo, connection, multiaddress, crypto, lpstream,
+    bufferstream, muxer, mplex, transport, tcptransport, noise, errors, cid, multihash,
+    multicodec, logging, builders, pubsub, quictransport, protocodec_converters

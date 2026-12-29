@@ -5,6 +5,7 @@
 
 import std/[hashes, strutils]
 import chronicles, protobuf_serialization
+import stew/byteutils
 import ./utils/shortlog
 
 ## A multistream-select protocol id, such as `/ipfs/ping/1.0.0`.
@@ -12,20 +13,62 @@ type ProtoCodec* = distinct string
 
 const UnsetProtoCodec* = ProtoCodec("") ## The empty protocol id.
 
-## Compares two protocol ids byte by byte.
 func `==`*(a, b: ProtoCodec): bool {.borrow.}
-## Hashes the protocol id string.
+func `<`*(a, b: ProtoCodec): bool {.borrow.}
+func `<=`*(a, b: ProtoCodec): bool {.borrow.}
 func hash*(c: ProtoCodec): Hash {.borrow.}
-## Returns the protocol id string.
 func `$`*(c: ProtoCodec): string {.borrow.}
-## Returns the length of the protocol id string.
 func len*(c: ProtoCodec): int {.borrow.}
-## Joins two protocol ids.
 func `&`*(a, b: ProtoCodec): ProtoCodec {.borrow.}
-## Appends a string to a protocol id.
 func `&`*(a: ProtoCodec, b: string): ProtoCodec {.borrow.}
-## Prepends a string to a protocol id.
 func `&`*(a: string, b: ProtoCodec): ProtoCodec {.borrow.}
+func `&`*(a: ProtoCodec, b: char): ProtoCodec {.borrow.}
+func `&`*(a: char, b: ProtoCodec): ProtoCodec {.borrow.}
+
+func `[]`*(c: ProtoCodec, i: int): char =
+  string(c)[i]
+
+func `[]`*(c: ProtoCodec, i: BackwardsIndex): char =
+  string(c)[i]
+
+func `[]`*[T, U: Ordinal](c: ProtoCodec, s: HSlice[T, U]): ProtoCodec =
+  ProtoCodec(string(c)[s])
+
+func `[]=`*(c: var ProtoCodec, i: int, value: char) =
+  string(c)[i] = value
+
+func `[]=`*(c: var ProtoCodec, i: BackwardsIndex, value: char) =
+  string(c)[i] = value
+
+func `[]=`*[T, U: Ordinal](c: var ProtoCodec, s: HSlice[T, U], value: string) =
+  string(c)[s] = value
+
+func `[]=`*[T, U: Ordinal](c: var ProtoCodec, s: HSlice[T, U], value: ProtoCodec) =
+  string(c)[s] = string(value)
+
+func contains*(c: ProtoCodec, value: char): bool =
+  string(c).contains(value)
+
+func contains*(c: ProtoCodec, value: string): bool =
+  string(c).contains(value)
+
+func contains*(c, value: ProtoCodec): bool =
+  string(c).contains(string(value))
+
+func `&=`*(c: var ProtoCodec, value: char) =
+  string(c).add(value)
+
+func `&=`*(c: var ProtoCodec, value: string) =
+  string(c).add(value)
+
+func `&=`*(c: var ProtoCodec, value: ProtoCodec) =
+  string(c).add(string(value))
+
+func toBytes*(c: ProtoCodec): seq[byte] =
+  string(c).toBytes()
+
+func fromBytes*(T: type ProtoCodec, bytes: openArray[byte]): ProtoCodec =
+  ProtoCodec(string.fromBytes(bytes))
 
 func isSet*(c: ProtoCodec): bool =
   ## True when the protocol id is not empty.
