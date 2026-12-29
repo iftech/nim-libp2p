@@ -70,7 +70,6 @@ func toBytes*(c: ProtoCodec): seq[byte] =
 func fromBytes*(T: type ProtoCodec, bytes: openArray[byte]): ProtoCodec =
   ProtoCodec(string.fromBytes(bytes))
 
-
 func isSet*(c: ProtoCodec): bool =
   ## True when the protocol id is not empty.
   len(c) > 0
