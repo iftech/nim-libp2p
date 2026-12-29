@@ -103,8 +103,24 @@ proc peerId*(s: Switch): PeerId =
 proc publicKey*(s: Switch): PublicKey =
   s.localPeerInfo.publicKey()
 
+proc privateKey*(s: Switch): PrivateKey =
+  s.localPeerInfo.privateKey()
+
 proc peerAddrs*(s: Switch): seq[MultiAddress] =
   s.localPeerInfo.peerAddrs()
+
+proc publishAddresses*(s: Switch, addrs: seq[MultiAddress]): LPResult[bool] =
+  ## Replace the currently published addresses. A later address resolution
+  ## can replace them again.
+  s.localPeerInfo.publishAddresses(
+    AddressResolution(revision: s.localPeerInfo.addressRevision, addrs: addrs)
+  )
+
+proc addPeerInfoObserver*(s: Switch, observer: PeerInfoObserver) =
+  s.localPeerInfo.addObserver(observer)
+
+proc removePeerInfoObserver*(s: Switch, observer: PeerInfoObserver) =
+  s.localPeerInfo.removeObserver(observer)
 
 proc observedAddrManager*(
     s: Switch
