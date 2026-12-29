@@ -101,6 +101,25 @@ proc makeDialer(
     dialBackoff = dialBackoff,
   )
 
+type ClosedUpgradeTransport = ref object of Transport
+  upgraded: seq[PeerId]
+
+method dial(
+    self: ClosedUpgradeTransport,
+    hostname: string,
+    address: MultiAddress,
+    peerId: Opt[PeerId],
+    dir: Direction,
+): Future[RawConn] {.async: (raises: [transport.TransportError, CancelledError]).} =
+  return Connection.new(peerId.valueOr(PeerId.random()), dir, timeout = ZeroDuration)
+
+method upgrade(
+    self: ClosedUpgradeTransport, conn: RawConn, peerId: Opt[PeerId]
+): Future[Muxer] {.async: (raises: [CancelledError, LPError]).} =
+  self.upgraded.add(conn.peerId)
+  await conn.close()
+  return Muxer(connection: conn)
+
 type BackoffCase = object
   label: string
   held, fresh: seq[MultiAddress]
@@ -118,6 +137,53 @@ template dialedBy(
 suite "Dialer":
   teardown:
     checkTrackers()
+
+  asyncTest "Rejected registration releases the verified address at zero capacity":
+    let
+      store = PeerStore.new(nil, maxInactivePeers = 0)
+      manager = ConnManager.new()
+      peer = PeerId.random()
+      dialer = Dialer.new(
+        PeerId.random(),
+        manager,
+        store,
+        @[Transport(ClosedUpgradeTransport())],
+        MultistreamSelect.new(),
+      )
+    manager.peerStore = store
+    defer:
+      await manager.stop()
+
+    expect DialFailedError:
+      await dialer.connect(peer, makeTcpAddrs(1))
+    check:
+      not manager.contains(peer)
+      store[AddressBook].entries(peer).len == 0
+
+  asyncTest "Only the ranked winner reserves a verified dial slot":
+    let
+      transport = ClosedUpgradeTransport()
+      store = PeerStore.new(nil, maxInactivePeers = 0)
+      manager = ConnManager.new()
+      dialer = Dialer.new(
+        PeerId.random(),
+        manager,
+        store,
+        @[Transport(transport)],
+        MultistreamSelect.new(),
+        dialRanking = true,
+      )
+    defer:
+      await manager.stop()
+    let winner = await dialer.dialAndUpgrade(Opt.none(PeerId), makeTcpAddrs(2))
+    require not winner.isNil
+    defer:
+      await winner.close()
+      store[AddressBook].releasePendingDial(winner.connection.peerId)
+      check store[AddressBook].len == 0
+    check transport.upgraded.len == 2
+    check store[AddressBook].len == 1
+    check winner.connection.peerId in store[AddressBook]
 
   asyncTest "Connect forces a new connection":
     let
