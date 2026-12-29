@@ -105,6 +105,7 @@ type
     connectedPeers: HashSet[PeerId]
     maxInactivePeers: int = 1000
     inactive: Table[PeerId, InactivePeerEntry]
+    oldestTimestamp: array[AddressConfidence, Moment]
     byConfidence: array[AddressConfidence, DoublyLinkedList[PeerId]]
 
   KeyBook* = ref object of PeerBook[PublicKey]
@@ -206,23 +207,25 @@ func len*[T](peerBook: PeerBook[T]): int =
 # AddressBook per-address TTLs #
 ################################
 
+func ttlFor(ttls: AddressConfidenceTtls, confidence: AddressConfidence): Duration =
+  case confidence
+  of AddressConfidence.Low: ttls.low
+  of AddressConfidence.Medium: ttls.medium
+  of AddressConfidence.High: ttls.high
+  of AddressConfidence.Infinite: ZeroDuration
+
 proc isExpired*(entry: AddressEntry, ttls: AddressConfidenceTtls): bool =
   ## Returns true only when the TTL is positive and the elapsed time exceeds it.
-  let ttl =
-    case entry.confidence
-    of AddressConfidence.Low:
-      ttls.low
-    of AddressConfidence.Medium:
-      ttls.medium
-    of AddressConfidence.High:
-      ttls.high
-    of AddressConfidence.Infinite:
-      return false
+  let ttl = ttls.ttlFor(entry.confidence)
+  ttl > ZeroDuration and Moment.now() - entry.lastUpdated > ttl
 
-  if ttl <= ZeroDuration:
-    return false
-
-  Moment.now() - entry.lastUpdated > ttl
+proc mayHaveExpired(book: AddressBook): bool =
+  let now = Moment.now()
+  for level in AddressConfidence.Low .. AddressConfidence.High:
+    let ttl = book.ttls.ttlFor(level)
+    if ttl > ZeroDuration and now - book.oldestTimestamp[level] > ttl:
+      return true
+  false
 
 func higherConfidence(
     prevConf: Table[MultiAddress, AddressConfidence],
@@ -295,6 +298,8 @@ proc trackInactive(
   ## Preserve recency during pruning, otherwise move to the newest position.
   var level = AddressConfidence.Low
   for entry in entries:
+    book.oldestTimestamp[entry.confidence] =
+      min(book.oldestTimestamp[entry.confidence], entry.lastUpdated)
     level = max(level, entry.confidence)
   var updated = Moment.now()
   if pruning:
@@ -339,6 +344,8 @@ proc evictionCandidate(book: AddressBook, id: PeerId, verifiedDial: bool): Opt[P
       return Opt.some(victim)
   Opt.none(PeerId)
 
+proc pruneExpired*(addressBook: AddressBook) {.gcsafe.}
+
 proc storeEntries(
     book: AddressBook,
     id: PeerId,
@@ -347,7 +354,21 @@ proc storeEntries(
     pruning = false,
 ) =
   ## Bound all inactive peers independently of PeerStore's disconnect queue.
-  ## Each queue is ordered by last update so admission never scans the book.
+  ## Refresh the queues under capacity pressure only when a TTL could have elapsed.
+  let inactive = id notin book.connectedPeers
+  let overCapacity =
+    book.maxInactivePeers >= 0 and
+    book.inactive.len + ord(inactive and id notin book.inactive) > book.maxInactivePeers
+  if not pruning and overCapacity and book.mayHaveExpired():
+    book.pruneExpired()
+  var entries = entries
+  if overCapacity and inactive and not pruning and entries.anyIt(
+    it.isExpired(book.ttls)
+  ):
+    entries = entries.filterIt(not it.isExpired(book.ttls))
+    if entries.len == 0:
+      discard book.del(id)
+      return
   let changed =
     verifiedDial or pruning or
     book.addressesChanged(id, book.book.getOrDefault(id), entries)
@@ -547,6 +568,9 @@ proc pruneExpired*(addressBook: AddressBook) =
   ## other peer metadata (keys, protocols, agent version, etc.) is left intact.
   var pending: seq[(PeerId, seq[AddressEntry])]
   var refresh: seq[PeerId]
+  # Rebuild the conservative timestamp bounds while visiting the inactive peers.
+  for timestamp in addressBook.oldestTimestamp.mitems:
+    timestamp = Moment.high
   for peerId, entries in addressBook.book:
     if peerId in addressBook.connectedPeers:
       if entries.anyIt(it.isExpired(addressBook.ttls)):
@@ -554,6 +578,9 @@ proc pruneExpired*(addressBook: AddressBook) =
       continue
 
     let alive = entries.filterIt(not it.isExpired(addressBook.ttls))
+    for entry in alive:
+      addressBook.oldestTimestamp[entry.confidence] =
+        min(addressBook.oldestTimestamp[entry.confidence], entry.lastUpdated)
     if alive.len < entries.len:
       pending.add((peerId, alive))
 

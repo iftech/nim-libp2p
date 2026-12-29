@@ -435,6 +435,21 @@ suite "AddressBook TTL / confidence":
     store.markPeerDisconnected(peerId2)
     check book[peerId2] == @[addr2]
 
+  asyncTest "expired high confidence cannot block a live admission":
+    for keepLow in [false, true]:
+      let book = AddressBook(maxInactivePeers: 1)
+      book.set(peerId1, [addr1], AddressConfidence.High)
+      if keepLow:
+        book.extend(peerId1, [addr2], AddressConfidence.Low)
+      book.ttls.high = 1.milliseconds
+      await sleepAsync(2.milliseconds)
+      require addr1 notin book[peerId1]
+      book.set(peerId2, [addr2], AddressConfidence.Medium)
+      check:
+        peerId1 notin book
+        book[peerId2] == @[addr2]
+        book.len == 1
+
   test "partial expiry preserves eviction order even when confidence drops":
     for level in [AddressConfidence.Low, AddressConfidence.High]:
       let book = AddressBook(maxInactivePeers: 2)
