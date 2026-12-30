@@ -16,7 +16,7 @@ func ip6(a, b: uint8, rest: uint8 = 0): IpAddress =
   var addr_v6 = [0'u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
   addr_v6[0] = a
   addr_v6[1] = b
-  addr_v6[15] = rest
+  addr_v6[7] = rest
   IpAddress(family: IpAddressFamily.IPv6, address_v6: addr_v6)
 
 # IP Similarity Score Semantics:
@@ -42,14 +42,16 @@ suite "IpTree":
     check canonicalIp(parseIpAddress("::ffff:10.0.0.1")) == ip4(10, 0, 0, 1)
     check canonicalIp(parseIpAddress("::ffff:192.168.1.1")) == ip4(192, 168, 1, 1)
 
-  test "canonicalIp leaves IPv4 and non-mapped IPv6 unchanged":
+  test "canonicalIp leaves IPv4 unchanged and masks IPv6 to /64":
     let v4 = ip4(10, 0, 0, 1)
     let v6 = ip6(0x20, 0x01, 1)
     let compatible = parseIpAddress("::10.0.0.1")
     check:
       canonicalIp(v4) == v4
       canonicalIp(v6) == v6
-      canonicalIp(compatible) == compatible
+      canonicalIp(compatible) == parseIpAddress("::")
+      canonicalIp(parseIpAddress("2001:db8:1:2:3:4:5:6")) ==
+        parseIpAddress("2001:db8:1:2::")
 
   test "insertIps / removeIps / ipsLen":
     let tree = IpTree.new()
@@ -130,19 +132,22 @@ suite "IpTree":
 
   test "removeIp prunes dead branches but keeps branches still in use":
     let tree = IpTree.new()
-    # 10.0.0.1 and 10.0.0.2 share every bit except the last.
+    # 10.0.0.1, 10.0.0.2 and 10.0.0.3 share every bit except the last two.
     let ipA = ip4(10, 0, 0, 1)
     let ipB = ip4(10, 0, 0, 2)
+    let ipC = ip4(10, 0, 0, 3)
 
     tree.insertIp(ipA)
     tree.insertIp(ipB)
+    tree.insertIp(ipC)
     tree.removeIp(ipA)
 
-    # The shared prefix is still needed by ipB, so it must stay linked.
+    # The shared prefix is still needed by ipB and ipC, so it must stay linked.
     check not tree.root.left.isNil
     check tree.ipScore(ipB) > 0.9
 
     tree.removeIp(ipB)
+    tree.removeIp(ipC)
 
     # Nothing left using this branch: fully pruned back to the root.
     check tree.root.counter == 0
@@ -228,12 +233,18 @@ suite "IpTree":
     let tree = IpTree.new()
     let ip = ip6(0x20, 0x01, 1)
     tree.insertIp(ip)
+    tree.insertIp(ip6(0x20, 0x01, 2))
     check tree.ipScore(ip) > 0.9
 
   test "ipScore detects IPv6 prefix similarity":
     let tree = IpTree.new()
     tree.insertIp(ip6(0x20, 0x01, 10))
     check tree.ipScore(ip6(0x20, 0x01, 20)) > 0.7
+
+  test "ipScore divides an IPv6 score by 64":
+    let tree = IpTree.new()
+    tree.insertIp(parseIpAddress("2001:db8::"))
+    check tree.ipScore(parseIpAddress("2001:db8:0:1::")) == 63.0 / 64.0
 
   test "ipScore returns low score for completely different IPv6 addresses":
     let tree = IpTree.new()
@@ -245,15 +256,42 @@ suite "IpTree":
     let tree = IpTree.new()
     tree.insertIp(ip4(192, 168, 1, 1))
     tree.insertIp(ip6(0x20, 0x01, 1))
+    tree.insertIp(ip6(0x20, 0x01, 2))
 
     check tree.root.counter == 1
-    check tree.root6.counter == 1
+    check tree.root6.counter == 2
 
     # A never-seen IPv6 address scores 0 even though the (unrelated) IPv4
     # tree is populated.
     check tree.ipScore(ip6(0xf0, 0x00, 1)) == 0.0
-    # An IPv6 address matching the one inserted still scores high.
+    # An IPv6 address sharing a prefix with another inserted /64 scores high.
     check tree.ipScore(ip6(0x20, 0x01, 1)) > 0.9
+
+  test "countIp returns 0 for missing path and counts duplicates":
+    let tree = IpTree.new()
+    let ip = ip4(192, 168, 1, 1)
+    check tree.countIp(ip) == 0
+    tree.insertIp(ip)
+    check tree.countIp(ip) == 1
+    tree.insertIp(ip)
+    check tree.countIp(ip) == 2
+    check tree.countIp(ip4(192, 168, 1, 2)) == 0
+    check tree.countIp(ip4(10, 0, 0, 1)) == 0
+
+  test "ipScore of a lone IP is 0 even with duplicate entries":
+    let tree = IpTree.new()
+    let ip = ip4(192, 168, 1, 1)
+    tree.insertIp(ip)
+    check tree.ipScore(ip) == 0.0
+    tree.insertIp(ip)
+    check tree.ipScore(ip) == 0.0
+
+  test "two IPv6 addresses in one /64 hit the same leaf":
+    let tree = IpTree.new()
+    tree.insertIp(parseIpAddress("2001:db8:1::1"))
+    tree.insertIp(parseIpAddress("2001:db8:1::2"))
+    check tree.countIp(parseIpAddress("2001:db8:1::3")) == 2
+    check tree.countIp(parseIpAddress("2001:db8:1:1::1")) == 0
 
   test "ipScore returns 0.0 for empty tree":
     let tree = IpTree.new()
@@ -263,6 +301,7 @@ suite "IpTree":
     let tree = IpTree.new()
     let ip = ip4(192, 168, 1, 1)
     tree.insertIp(ip)
+    tree.insertIp(ip4(192, 168, 1, 2))
     check tree.ipScore(ip) > 0.9
 
   test "ipScore detects /24 subnet similarity":
@@ -292,6 +331,7 @@ suite "IpTree":
     let tree = IpTree.new()
     let base = ip4(192, 168, 1, 100)
     tree.insertIp(base)
+    tree.insertIp(ip4(192, 168, 1, 101))
 
     check tree.ipScore(base) > 0.9
     check tree.ipScore(ip4(192, 168, 1, 200)) > 0.7
@@ -307,11 +347,16 @@ suite "IpTree":
   test "insert and remove maintains scoring consistency":
     let tree = IpTree.new()
     let ip = ip4(192, 168, 1, 1)
+    let neighbor = ip4(192, 168, 1, 2)
 
     tree.insertIp(ip)
+    tree.insertIp(neighbor)
     check tree.ipScore(ip) > 0.9
 
     tree.removeIp(ip)
+    check tree.countIp(ip) == 0
+
+    tree.removeIp(neighbor)
     check tree.ipScore(ip) == 0.0
 
   test "similar IPs with single bit difference":
