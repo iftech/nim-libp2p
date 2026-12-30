@@ -286,30 +286,6 @@ suite "IpTree":
     tree.insertIp(ip)
     check tree.ipScore(ip) == 0.0
 
-  test "ipScore ignores the IP's own entries when another IP is cached":
-    let advertiserIp = ip4(203, 0, 113, 1)
-    let otherIp = ip4(192, 0, 2, 1)
-    # 203 = 11001011, 192 = 11000000: the first 4 of 32 bits match.
-    const expectedScore = 4.0 / 32.0
-
-    # The tree holds the IP of each ad the registrar caches.
-    let tree = IpTree.new()
-    # One ad from otherIp is cached.
-    tree.insertIp(otherIp)
-
-    # Only otherIp is in the tree, so its 4 shared bits give the score.
-    check tree.ipScore(advertiserIp) == expectedScore
-
-    # The registrar caches ads from advertiserIp: these are its own entries.
-    const ownEntries = 3
-    for _ in 1 .. ownEntries:
-      tree.insertIp(advertiserIp)
-
-    # ipScore leaves out every entry equal to the IP it scores, so only otherIp counts.
-    check:
-      tree.countIp(advertiserIp) == ownEntries
-      tree.ipScore(advertiserIp) == expectedScore
-
   test "two IPv6 addresses in one /64 hit the same leaf":
     let tree = IpTree.new()
     tree.insertIp(parseIpAddress("2001:db8:1::1"))

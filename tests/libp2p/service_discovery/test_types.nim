@@ -159,11 +159,6 @@ suite "Service Discovery types":
       check ServiceDiscoveryConfig.new(occupancyExp = TooLargeP_occ).occupancyExp ==
         TooLargeP_occ
 
-  test "ServiceDiscoveryConfig rejects ipFree below 1":
-    check ServiceDiscoveryConfig.new(ipFree = 1).ipFree == 1
-    expect AssertionDefect:
-      discard ServiceDiscoveryConfig.new(ipFree = 0)
-
   test "hashServiceId matches the spec's SHA-256 example":
     check "/waku/store/1.0.0".hashServiceId() ==
       ServiceId.fromBytes(

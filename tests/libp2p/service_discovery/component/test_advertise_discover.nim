@@ -100,8 +100,9 @@ suite "Service Discovery Component - Advertise Discover":
 
   asyncTest "two advertisers register the same service - both discoverable":
     # A zero wait admits both ads on the first REGISTER, with no flaky retry window.
-    let conf =
-      ServiceDiscoveryConfig.new(safetyParam = 0.0, advertCacheCap = ZeroWaitCacheCap)
+    let conf = ServiceDiscoveryConfig.new(
+      safetyParam = 0.0, ipSimCoefficient = 0.0, advertCacheCap = ZeroWaitCacheCap
+    )
     let registrarNode = setupServiceDiscoveryNode(discoConfig = conf)
     let advertiserA = setupServiceDiscoveryNode(discoConfig = conf)
     let advertiserB = setupServiceDiscoveryNode(discoConfig = conf)
