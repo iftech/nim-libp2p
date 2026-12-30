@@ -51,9 +51,8 @@ suite "Service Discovery - XPR key binding":
 
     let signer = discos[2].switch.peerInfo
     let service = makeServiceInfo()
-    let advert = makeAdvertisement(
-      service.id, discos[2].switch.localPeerInfo.privateKey, signer.addrs
-    )
+    let advert =
+      makeAdvertisement(service.id, discos[2].switch.privateKey, signer.addrs)
     check discos[0].startAdvertising(service, Opt.some(advert.encode())).isOk()
 
     checkUntilTimeout:

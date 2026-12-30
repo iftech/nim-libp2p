@@ -3,7 +3,7 @@
 
 {.used.}
 
-import chronos
+import chronos, results
 import
   ../../libp2p/
     [address_manager, peerinfo, switch, protocols/protocol, stream/connection]
@@ -65,6 +65,24 @@ proc mappingService(address: MultiAddress): MappingService =
 suite "Explicit address resolution":
   teardown:
     checkTrackers()
+
+  test "Switch publishes addresses to registered observers":
+    let switch = makeStandardSwitch(ma("/memorytransport/*"))
+    let first = @[ma("/ip4/1.2.3.4/tcp/4")]
+    let second = @[ma("/ip4/5.6.7.8/tcp/8")]
+    var observed: seq[seq[MultiAddress]]
+    let observer: PeerInfoObserver = proc(peer: PeerInfo, kind: PeerInfoChangeKind) =
+      if kind == PeerInfoChangeKind.AddressesChanged:
+        observed.add(peer.addrs)
+
+    switch.addPeerInfoObserver(observer)
+    check switch.publishAddresses(first).get()
+    check not switch.publishAddresses(first).get()
+    check observed == @[first]
+    switch.removePeerInfoObserver(observer)
+    check switch.publishAddresses(second).get()
+    check switch.peerAddrs == second
+    check observed == @[first]
 
   asyncTest "input changes discard suspended passes without derived state":
     let manager = AddressManager.new()
@@ -160,7 +178,7 @@ suite "Explicit address resolution":
     switch.services.add(first)
     switch.services.add(second)
     var publications: int
-    switch.localPeerInfo.addObserver(
+    switch.addPeerInfoObserver(
       proc(peer: PeerInfo, kind: PeerInfoChangeKind) =
         if kind == PeerInfoChangeKind.AddressesChanged:
           inc publications
@@ -187,7 +205,7 @@ suite "Explicit address resolution":
     service.fail = true
     switch.services.add(service)
     var publications: int
-    switch.localPeerInfo.addObserver(
+    switch.addPeerInfoObserver(
       proc(peer: PeerInfo, kind: PeerInfoChangeKind) =
         if kind == PeerInfoChangeKind.AddressesChanged:
           inc publications
@@ -208,7 +226,7 @@ suite "Explicit address resolution":
     service.gate = newAsyncEvent()
     switch.services.add(service)
     var publications: int
-    switch.localPeerInfo.addObserver(
+    switch.addPeerInfoObserver(
       proc(peer: PeerInfo, kind: PeerInfoChangeKind) =
         if kind == PeerInfoChangeKind.AddressesChanged:
           inc publications
@@ -233,7 +251,7 @@ suite "Explicit address resolution":
     service.gate = newAsyncEvent()
     switch.services.add(service)
     var publications: int
-    switch.localPeerInfo.addObserver(
+    switch.addPeerInfoObserver(
       proc(peer: PeerInfo, kind: PeerInfoChangeKind) =
         if kind == PeerInfoChangeKind.AddressesChanged:
           inc publications

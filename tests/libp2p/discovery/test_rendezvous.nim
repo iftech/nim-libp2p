@@ -105,9 +105,7 @@ proc new*(
 proc advertise*(
     rdv: CustomRendezVous, namespace: string, customPeerRecord: CustomPeerRecord
 ) {.async: (raises: [CancelledError, AdvertiseError]).} =
-  let se = SignedPayload[CustomPeerRecord].init(
-    rdv.switch.localPeerInfo.privateKey, customPeerRecord
-  ).valueOr:
+  let se = SignedPayload[CustomPeerRecord].init(rdv.switch.privateKey, customPeerRecord).valueOr:
     raise newException(AdvertiseError, "Failed to sign Custom Peer Record")
   let sprBuff = se.encode()
   await rdv.advertise(namespace, rdv.config.minDuration, rdv.peers, sprBuff)
@@ -1134,10 +1132,10 @@ suite "RendezVous":
       staleRecord = CustomPeerRecord.init(advertiser.switch.peerId, staleSeqNo)
       newestRecord = CustomPeerRecord.init(advertiser.switch.peerId, newestSeqNo)
       signedStale = SignedPayload[CustomPeerRecord]
-        .init(advertiser.switch.localPeerInfo.privateKey, staleRecord)
+        .init(advertiser.switch.privateKey, staleRecord)
         .tryGet()
       signedNewest = SignedPayload[CustomPeerRecord]
-        .init(advertiser.switch.localPeerInfo.privateKey, newestRecord)
+        .init(advertiser.switch.privateKey, newestRecord)
         .tryGet()
     await advertiser.advertise(
       namespace,
