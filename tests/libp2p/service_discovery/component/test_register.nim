@@ -59,11 +59,8 @@ proc startAdvertising(
     advertiser.discoConfig.bucketsCount, Provided,
   )
 
-  let adBytes = makeAdvertisement(
-      serviceName, advertiser.switch.localPeerInfo.privateKey
-    )
-    .encode()
-    .get()
+  let adBytes =
+    makeAdvertisement(serviceName, advertiser.switch.privateKey).encode().get()
 
   advertiser.advertiseToRegistrar(
     serviceId, registrar.switch.peerId, Opt.none(Ticket), adBytes
@@ -99,12 +96,9 @@ suite "Service Discovery Component - Register":
 
     let serviceName = "out-of-window-service"
     let serviceId = serviceName.hashServiceId()
-    let adBytes = makeAdvertisement(
-        serviceName, advertiserNode.switch.localPeerInfo.privateKey
-      )
-      .encode()
-      .get()
-    let registrarKey = registrarNode.switch.localPeerInfo.privateKey
+    let adBytes =
+      makeAdvertisement(serviceName, advertiserNode.switch.privateKey).encode().get()
+    let registrarKey = registrarNode.switch.privateKey
     let now = getTime().toUnix()
     var ticket = Ticket(
       advertisement: adBytes,
@@ -154,12 +148,9 @@ suite "Service Discovery Component - Register":
 
     let serviceName = "service"
     let serviceId = serviceName.hashServiceId()
-    let advertiserKey = advertiserNode.switch.localPeerInfo.privateKey
-    let seedAdBytes = makeAdvertisement(
-        serviceName, seederNode.switch.localPeerInfo.privateKey
-      )
-      .encode()
-      .get()
+    let advertiserKey = advertiserNode.switch.privateKey
+    let seedAdBytes =
+      makeAdvertisement(serviceName, seederNode.switch.privateKey).encode().get()
     let adBytes =
       makeAdvertisement(serviceName, advertiserKey, seqNo = 1).encode().get()
     let registrarPeerId = registrarNode.switch.peerId
@@ -198,7 +189,7 @@ suite "Service Discovery Component - Register":
     let serviceName = "service"
     let serviceId = serviceName.hashServiceId()
     let registrarPeerId = registrarNode.switch.peerId
-    let advertiserKey = advertiserNode.switch.localPeerInfo.privateKey
+    let advertiserKey = advertiserNode.switch.privateKey
     let addrA = makeMultiAddress("10.0.0.1")
     let addrB = makeMultiAddress("10.0.0.2")
     let addrC = makeMultiAddress("10.0.0.3")
@@ -269,16 +260,10 @@ suite "Service Discovery Component - Register":
     let serviceId = serviceName.hashServiceId()
     let registrarPeerId = registrarNode.switch.peerId
 
-    let maloryAdBytes = makeAdvertisement(
-        serviceName, maloryNode.switch.localPeerInfo.privateKey
-      )
-      .encode()
-      .get()
-    let legitimateAdBytes = makeAdvertisement(
-        serviceName, legitimateNode.switch.localPeerInfo.privateKey
-      )
-      .encode()
-      .get()
+    let maloryAdBytes =
+      makeAdvertisement(serviceName, maloryNode.switch.privateKey).encode().get()
+    let legitimateAdBytes =
+      makeAdvertisement(serviceName, legitimateNode.switch.privateKey).encode().get()
 
     let oldTInit = getTime().toUnix() - 3600
     var invalidTicket = Ticket(
@@ -288,7 +273,7 @@ suite "Service Discovery Component - Register":
       tWaitFor: 0.secs,
       signature: Opt.none(seq[byte]),
     )
-    check invalidTicket.sign(maloryNode.switch.localPeerInfo.privateKey).isOk()
+    check invalidTicket.sign(maloryNode.switch.privateKey).isOk()
 
     let maliciousResp = await maloryNode.sendRegister(
       registrarPeerId, serviceId, maloryAdBytes, Opt.some(invalidTicket)
@@ -330,9 +315,7 @@ suite "Service Discovery Component - Register":
       Provided,
     )
 
-    let adBytes = makeAdvertisement(serviceName, disco.switch.localPeerInfo.privateKey)
-      .encode()
-      .get()
+    let adBytes = makeAdvertisement(serviceName, disco.switch.privateKey).encode().get()
     let selfPeer = disco.switch.peerId
 
     let fut = disco.advertiseToRegistrar(serviceId, selfPeer, Opt.none(Ticket), adBytes)
@@ -353,9 +336,7 @@ suite "Service Discovery Component - Register":
 
     let serviceName = "self-refresh-service"
     let serviceId = serviceName.hashServiceId()
-    let adBytes = makeAdvertisement(serviceName, disco.switch.localPeerInfo.privateKey)
-      .encode()
-      .get()
+    let adBytes = makeAdvertisement(serviceName, disco.switch.privateKey).encode().get()
     let selfPeer = disco.switch.peerInfo.peerId
 
     let firstResponse: RegistrationResponse =

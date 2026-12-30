@@ -153,7 +153,7 @@ suite "GossipSub Component - Custom Stream Support":
       nodes[0].extensionsState.peerHasTopicStreams(nodes[1].switch.peerId)
     let peer = nodes[0].peers.getOrDefault(nodes[1].switch.peerId)
     var message = Message.init(nodes[0].switch.peerId, "reply", topic, 10'u64)
-    check message.signMessage(nodes[0].localPeerInfo.privateKey).isOk
+    check message.signMessage(nodes[0].privateKey).isOk
     let rpc = RPCMsg(messages: @[message])
     nodes[0].broadcastResponse(
       @[peer], rpc, MessagePriority.Low, useCustomStream = true

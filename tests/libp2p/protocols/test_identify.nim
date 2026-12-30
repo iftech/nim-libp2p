@@ -354,8 +354,8 @@ suite "Identify":
         toHashSet(switch2.peerStore[AddressBook][switch1.peerId]) ==
           toHashSet(switch1.peerAddrs)
 
-        switch1.peerStore[KeyBook][switch2.peerId] == switch2.peerInfo.publicKey
-        switch2.peerStore[KeyBook][switch1.peerId] == switch1.peerInfo.publicKey
+        switch1.peerStore[KeyBook][switch2.peerId] == switch2.publicKey
+        switch2.peerStore[KeyBook][switch1.peerId] == switch1.publicKey
 
         switch1.peerStore[AgentBook][switch2.peerId] == switch2.peerInfo.agentVersion
         switch2.peerStore[AgentBook][switch1.peerId] == switch1.peerInfo.agentVersion
@@ -382,13 +382,7 @@ suite "Identify":
     asyncTest "simple push identify":
       switch2.localPeerInfo.addProtocol(NewProtocolCodec)
       let updatedAddrs = switch2.peerAddrs & @[ma("/ip4/127.0.0.1/tcp/5555")]
-      discard switch2.localPeerInfo
-        .publishAddresses(
-          AddressResolution(
-            revision: switch2.localPeerInfo.addressRevision + 1, addrs: updatedAddrs
-          )
-        )
-        .get()
+      discard switch2.publishAddresses(updatedAddrs).get()
 
       check:
         toHashSet(switch1.peerStore[AddressBook][switch2.peerId]) !=
@@ -408,13 +402,7 @@ suite "Identify":
     asyncTest "wrong peer id push identify":
       switch2.localPeerInfo.addProtocol(NewProtocolCodec)
       let updatedAddrs = switch2.peerAddrs & @[ma("/ip4/127.0.0.1/tcp/5555")]
-      discard switch2.localPeerInfo
-        .publishAddresses(
-          AddressResolution(
-            revision: switch2.localPeerInfo.addressRevision + 1, addrs: updatedAddrs
-          )
-        )
-        .get()
+      discard switch2.publishAddresses(updatedAddrs).get()
 
       check:
         toHashSet(switch1.peerStore[AddressBook][switch2.peerId]) !=

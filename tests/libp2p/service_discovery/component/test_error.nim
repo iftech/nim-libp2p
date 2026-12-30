@@ -186,11 +186,8 @@ suite "Service Discovery Component - Error Handling":
     await connect(registrarNode, clientNode)
 
     let serviceId = "service".hashServiceId()
-    let adBytes = makeAdvertisement(
-        "other-service", clientNode.switch.localPeerInfo.privateKey
-      )
-      .encode()
-      .get()
+    let adBytes =
+      makeAdvertisement("other-service", clientNode.switch.privateKey).encode().get()
     let msg = kad_protobuf.Message(
       msgType: kad_protobuf.MessageType.register,
       key: serviceId,
@@ -376,11 +373,8 @@ suite "Service Discovery Component - Error Handling":
     startAndDeferStop(@[registrarNode, clientNode])
     await connect(registrarNode, clientNode)
 
-    let adBytes = makeAdvertisement(
-        "service", clientNode.switch.localPeerInfo.privateKey
-      )
-      .encode()
-      .get()
+    let adBytes =
+      makeAdvertisement("service", clientNode.switch.privateKey).encode().get()
 
     for keyLen in [0, 31, 33, 64]:
       let key = newSeq[byte](keyLen)
@@ -411,16 +405,10 @@ suite "Service Discovery Component - Error Handling":
     await connect(registrarNode, clientNode)
 
     let serviceId = "service".hashServiceId()
-    let adBytes = makeAdvertisement(
-        "service", clientNode.switch.localPeerInfo.privateKey
-      )
-      .encode()
-      .get()
-    let otherAdBytes = makeAdvertisement(
-        "other", clientNode.switch.localPeerInfo.privateKey
-      )
-      .encode()
-      .get()
+    let adBytes =
+      makeAdvertisement("service", clientNode.switch.privateKey).encode().get()
+    let otherAdBytes =
+      makeAdvertisement("other", clientNode.switch.privateKey).encode().get()
 
     var badTicket = kad_protobuf.Ticket(
       advertisement: otherAdBytes,
@@ -429,7 +417,7 @@ suite "Service Discovery Component - Error Handling":
       tWaitFor: 1.secs,
       signature: Opt.none(seq[byte]),
     )
-    check badTicket.sign(registrarNode.switch.localPeerInfo.privateKey).isOk()
+    check badTicket.sign(registrarNode.switch.privateKey).isOk()
 
     let msg = kad_protobuf.Message(
       msgType: kad_protobuf.MessageType.register,
@@ -457,11 +445,8 @@ suite "Service Discovery Component - Error Handling":
     await connect(registrarNode, clientNode)
 
     let serviceId = "service".hashServiceId()
-    let adBytes = makeAdvertisement(
-        "service", clientNode.switch.localPeerInfo.privateKey
-      )
-      .encode()
-      .get()
+    let adBytes =
+      makeAdvertisement("service", clientNode.switch.privateKey).encode().get()
 
     # Sign with a different node's key
     let otherNode = setupServiceDiscoveryNode()
@@ -472,7 +457,7 @@ suite "Service Discovery Component - Error Handling":
       tWaitFor: 10.secs,
       signature: Opt.none(seq[byte]),
     )
-    check badTicket.sign(otherNode.switch.localPeerInfo.privateKey).isOk()
+    check badTicket.sign(otherNode.switch.privateKey).isOk()
 
     let msg = kad_protobuf.Message(
       msgType: kad_protobuf.MessageType.register,

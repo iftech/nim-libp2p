@@ -50,7 +50,7 @@ suite "GossipSub Component - Topic streams lifecycle":
       await stream.close()
     await stream.writeLp(TopicRPCHeader(topic: topic).encode())
     var firstMsg = Message.init(nodes[1].switch.peerId, firstMessage, topic, 1'u64)
-    check firstMsg.signMessage(nodes[1].localPeerInfo.privateKey).isOk
+    check firstMsg.signMessage(nodes[1].privateKey).isOk
     await stream.writeLp(firstMsg.topicRPC().encode())
     check (await handled.popFirst()) == firstMessage
 
@@ -60,7 +60,7 @@ suite "GossipSub Component - Topic streams lifecycle":
     check (await stream.readOnce(addr data, 1)) == 0
 
     var secondMsg = Message.init(nodes[1].switch.peerId, secondMessage, topic, 2'u64)
-    check secondMsg.signMessage(nodes[1].localPeerInfo.privateKey).isOk
+    check secondMsg.signMessage(nodes[1].privateKey).isOk
     await stream.writeLp(secondMsg.topicRPC().encode())
     await readerDone.wait()
     await allFutures(nodes[0].pendingTasks)
