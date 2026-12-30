@@ -369,6 +369,26 @@ suite "Service Discovery Registrar - waitingTime":
       registrar.waitingTime(discoConfig, serviceId, PeerId(), ips, now + 50.secs)
     check later.service == MaxLowerBoundFactor * advertExpiry - 50.secs
 
+  test "waitingTime caps each component where the formula's value overflows":
+    const CacheCap = 40
+    let registrar = Registrar.new(advertCacheCap = CacheCap)
+    let discoConfig = ServiceDiscoveryConfig.new()
+    let serviceId = makeServiceId(255) # not among the seeded services
+    let now = Moment.now()
+
+    # One slot stays free, so the formula runs instead of the full-cache cap.
+    registrar.ads.seedOccupancy(CacheCap - 1, now)
+
+    # An advertiser with no IP gets the maximum IP score, 1.
+    let w = registrar.waitingTime(discoConfig, serviceId, PeerId(), @[], now)
+
+    # E / (1 - c/C)^P_occ = 900 s / (1 - 39/40)^10 = 9.4e18 s. The formula multiplies it by
+    # G = 1e-7 for the service and by the score for the IP. A Duration holds up to 9.2e9 s.
+    check:
+      w.service == MaxLowerBoundFactor * Default_E
+      w.ips.len == 1
+      w.ips[0].wait == MaxLowerBoundFactor * Default_E
+
   test "waitingTime formula includes safety parameter":
     let registrar = Registrar.new()
     let discoConfig = ServiceDiscoveryConfig.new(safetyParam = 0.5)
@@ -743,12 +763,28 @@ suite "Service Discovery Registrar - waitingTime":
     updateLowerBounds(registrar, serviceId, wait, now)
 
     let elapsed = 5.secs
+    # The same ads are cached, so this request's own wait outlasts the stored wait.
+    let ownWait = registrar.waitingTime(conf, serviceId, PeerId(), @[ip], now + elapsed)
+    check:
+      ownWait.service == wait.service
+      ownWait.ips[0].wait == wait.ips[0].wait
+
+    # An empty cache makes the request's own wait shorter, so the stored wait raises it.
     registrar.ads.clear()
     let later = registrar.waitingTime(conf, serviceId, PeerId(), @[ip], now + elapsed)
 
     check:
       later.service >= wait.service - elapsed
       later.ips[0].wait >= wait.ips[0].wait - elapsed
+
+    updateLowerBounds(registrar, serviceId, later, now + elapsed)
+    let lastWait =
+      registrar.waitingTime(conf, serviceId, PeerId(), @[ip], now + 2 * elapsed)
+
+    # The raised wait ends when the first one does, so storing it did not restart the wait.
+    check:
+      lastWait.service == wait.service - 2 * elapsed
+      lastWait.ips[0].wait == wait.ips[0].wait - 2 * elapsed
 
   test "total equals service plus the largest IP component":
     let registrar = Registrar.new(100)
