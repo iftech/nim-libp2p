@@ -143,6 +143,7 @@ proc startLocalRegistration(disco: ServiceDiscovery) =
     return
 
   let selfPeer = disco.switch.peerInfo.peerId
+  disco.localRegistrationService = sid
   disco.localRegistrationLoop = disco.advertiseToRegistrar(
     sid,
     selfPeer,
@@ -240,20 +241,47 @@ proc maintainRegistrations*(
       (disco.localRegistrationLoop.isNil or disco.localRegistrationLoop.finished):
     disco.startLocalRegistration()
 
+proc take(
+    running: var HashSet[AdvertiseTask], serviceId: ServiceId
+): seq[Future[void]] =
+  var kept: HashSet[AdvertiseTask]
+  var taken: seq[Future[void]]
+  for t in running:
+    if t.serviceId == serviceId:
+      taken.add(t.fut)
+    else:
+      kept.incl(t)
+
+  running = kept
+  taken
+
+proc takeRunningTasks(
+    disco: ServiceDiscovery, serviceId: ServiceId
+): seq[Future[void]] =
+  let taken = disco.advertiser.running.take(serviceId)
+  cd_advertiser_pending_actions.set(float64(len(disco.advertiser.running)))
+  taken
+
 proc republishProvidedAdverts*(
     disco: ServiceDiscovery
 ) {.async: (raises: [CancelledError]).} =
   ## Rebuilds this node's own adverts, then registers every stored advert.
-  var refreshed = false
+  ## Only the tasks of the rebuilt adverts restart; the others keep their tickets.
+  var refreshed: seq[ServiceId]
   disco.getAdvertBytes(Opt.none(seq[byte])).ifValue(fresh):
-    for advert in disco.advertiser.providedAdverts.mvalues:
+    for sid, advert in disco.advertiser.providedAdverts.mpairs:
       if advert.callerSupplied:
         continue
       advert.bytes = fresh
-      refreshed = true
+      refreshed.add(sid)
 
-  if refreshed:
-    await disco.stopRegistrations()
+  var stale: seq[Future[void]]
+  for sid in refreshed:
+    stale.add(disco.takeRunningTasks(sid))
+  await noCancel(stale.cancelAndWait())
+
+  if disco.localRegistrationService in refreshed:
+    await disco.stopLocalRegistration()
 
   disco.startLocalRegistration()
   await disco.maintainRegistrations()
@@ -498,23 +526,10 @@ proc restartXprPublishing*(disco: ServiceDiscovery) =
   disco.xprPublishLoop = disco.maintainXprsAfter(disco.xprPublishLoop)
   reportBackgroundFailure(disco.xprPublishLoop, "service discovery XPR publishing")
 
-proc takeServiceTasks(a: Advertiser, serviceId: ServiceId): seq[Future[void]] =
-  var kept: HashSet[AdvertiseTask]
-  var taken: seq[Future[void]]
-  for t in a.running:
-    if t.serviceId == serviceId:
-      taken.add(t.fut)
-    else:
-      kept.incl(t)
-
-  a.running = kept
-  cd_advertiser_pending_actions.set(a.running.len.float64)
-  taken
-
 proc cancelServiceTasks(
     disco: ServiceDiscovery, serviceId: ServiceId
 ): seq[Future[void]] =
-  let cancelled = disco.advertiser.takeServiceTasks(serviceId)
+  let cancelled = disco.takeRunningTasks(serviceId)
   cancelled.cancelSoon()
   cancelled
 
@@ -524,7 +539,7 @@ proc addProvidedService*(
     advert: Opt[seq[byte]] = Opt.none(seq[byte]),
 ): LPResult[void] =
   ## A caller-supplied `advert` is published as is and never enters this node's
-  ## own record. A second call for the same service replaces its advert.
+  ## own record. A second call replaces the advert, unless it supplies the same one.
   if not disco.isServer:
     return err(AdvClientModeCause)
 
@@ -542,6 +557,13 @@ proc addProvidedService*(
 
   let serviceId = service.id.hashServiceId()
   let replacing = serviceId in disco.advertiser.providedAdverts
+
+  # A new task would send REGISTER without the ticket that the running task holds.
+  if replacing and advert.isSome() and
+      disco.advertiser.providedAdverts.getOrDefault(serviceId) ==
+      ProvidedAdvert(bytes: advert.get(), callerSupplied: true, signer: signer):
+    debug "Provided service advert unchanged", service = service.id, serviceId
+    return ok()
 
   if not replacing and
       not disco.rtManager.addService(
@@ -592,7 +614,7 @@ proc removeProvidedService*(
 ) {.async: (raises: [CancelledError]).} =
   let sid = serviceId.hashServiceId()
 
-  await disco.advertiser.takeServiceTasks(sid).cancelAndWait()
+  await disco.takeRunningTasks(sid).cancelAndWait()
 
   disco.advertiser.providedAdverts.del(sid)
 
