@@ -357,6 +357,7 @@ async fn topology(address_file: &str) -> anyhow::Result<()> {
     let mut control_subscribers = HashSet::new();
     let mut started = false;
     let mut ready = HashSet::new();
+    let mut confirmed = false;
     let mut acknowledgements = HashSet::new();
 
     loop {
@@ -401,8 +402,8 @@ async fn topology(address_file: &str) -> anyhow::Result<()> {
                     .context("missing fixture object id")?;
                 if topic_id == topic(0) {
                     ensure!(
-                        have == 7 && msg.pieces.as_deref() == Some(&[7][..]),
-                        "premature confirmation"
+                        msg.pieces.as_deref() == Some(&[7][..]),
+                        "invalid confirmation"
                     );
                     ensure!(
                         id.len() >= 2 && id[0] == NIM && [1, 4].contains(&id[1]),
@@ -410,19 +411,9 @@ async fn topology(address_file: &str) -> anyhow::Result<()> {
                     );
                     if id.len() == 2 {
                         ensure!(ready.insert(peer_id), "duplicate ready");
-                        if ready.len() == 2 {
-                            peer.broadcast(
-                                topic(0),
-                                Message {
-                                    id: vec![RUST, 255],
-                                    metadata: vec![],
-                                    pieces: Some(vec![7]),
-                                },
-                            )?;
-                        }
                     } else {
                         ensure!(
-                            id.len() == 3 && id[2] == 255 && ready.len() == 2,
+                            id.len() == 3 && id[2] == 255 && confirmed,
                             "invalid final ack"
                         );
                         ensure!(acknowledgements.insert(peer_id), "duplicate ack");
@@ -446,6 +437,19 @@ async fn topology(address_file: &str) -> anyhow::Result<()> {
                 }
             }
             Update::Disconnected { .. } => bail!("unexpected disconnect"),
+        }
+
+        // Confirmations can arrive before the last piece on the separate data stream.
+        if !confirmed && have == 7 && ready.len() == 2 {
+            peer.broadcast(
+                topic(0),
+                Message {
+                    id: vec![RUST, 255],
+                    metadata: vec![],
+                    pieces: Some(vec![7]),
+                },
+            )?;
+            confirmed = true;
         }
     }
 }
