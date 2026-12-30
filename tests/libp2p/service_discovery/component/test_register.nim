@@ -414,3 +414,11 @@ suite "Service Discovery Component - Register":
     check gap < MinTicketWait
 
     await fut.cancelAndWait()
+
+  test "ticketWait is tWaitFor, capped at advertExpiry":
+    let config = ServiceDiscoveryConfig.new(advertExpiry = 10.secs)
+    check:
+      # A tWaitFor between MinTicketWait and advertExpiry is kept.
+      ticketWait(config, 3.secs) == 3.secs
+      # A longer tWaitFor is cut to advertExpiry.
+      ticketWait(config, 11.secs) == 10.secs

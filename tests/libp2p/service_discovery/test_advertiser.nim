@@ -3,6 +3,7 @@
 {.used.}
 
 import std/sequtils
+from std/times import getTime, toUnix
 import chronos, results, sets, tables
 import
   ../../../libp2p/[
@@ -16,7 +17,9 @@ import
     stream/connection,
     varint,
   ]
-import ../../tools/[crypto, fault_stream, lifecycle, multiaddress, protobuf, unittest]
+import
+  ../../tools/
+    [bufferstream, crypto, fault_stream, lifecycle, multiaddress, protobuf, unittest]
 import ./utils
 
 proc holdUntil(gate: AsyncEvent) {.async: (raises: [CancelledError]).} =
@@ -353,6 +356,90 @@ suite "Advertiser - caller-supplied advertisement":
     check disco.startAdvertising(service, Opt.some(first)).isOk()
     check disco.startAdvertising(service, Opt.some(second)).isOk()
     check disco.advertiser.providedAdverts[serviceId].bytes == second
+
+  asyncTest "a second addProvidedService with the same ad sends REGISTER without the ticket":
+    # TODO: 3781
+    # The two nodes never start, so test streams carry the messages between them.
+    let advertiserNode = setupServiceDiscoveryNode()
+    # With an empty cache and no IP weight, the registrar makes an ad wait
+    # advertExpiry * safetyParam = 250 s.
+    let registrarNode = setupServiceDiscoveryNode(
+      discoConfig = ServiceDiscoveryConfig.new(
+        advertExpiry = 100.secs,
+        safetyParam = 2.5,
+        ipSimCoefficient = 0.0,
+        registrationWindow = 10.secs,
+      )
+    )
+
+    # The advertiser knows one registrar, so it sends every REGISTER to it.
+    let registrarPeerId = registrarNode.switch.peerInfo.peerId
+    check advertiserNode.rtable.insert(registrarPeerId)
+    # The advertiser sends REGISTER only to a peer with an address in the peerStore.
+    advertiserNode.switch.peerStore[AddressBook][registrarPeerId] =
+      @[makeMultiAddress("127.0.0.1")]
+
+    let service = makeServiceInfo()
+    let ad = makeAdvertisement(service.id)
+    let advert = ad.encode().get()
+
+    # The ticket says that the ad has already waited 200 s, so the test does not wait.
+    let now = getTime().toUnix()
+    var retryTicket = Ticket(
+      advertisement: advert, tInit: now - 200, tMod: now - 100, tWaitFor: 100.secs
+    )
+    check retryTicket.sign(registrarNode.switch.localPeerInfo.privateKey).isOk()
+    # The registrar answers Wait with a new ticket for the 50 s that are left.
+    let firstWaitReply = registrarNode.registerAd(
+      service.id.hashServiceId(), ad, ticket = Opt.some(retryTicket)
+    )
+
+    # firstStream brings this reply to the advertiser.
+    let firstStream = FaultStream.new(
+      reply = encodedReply(
+        Message(
+          msgType: Opt.some(MessageType.register), register: Opt.some(firstWaitReply)
+        )
+      )
+    )
+    advertiserNode.switch = FaultSwitch.new(advertiserNode.switch, firstStream)
+    defer:
+      await advertiserNode.stopRegistrations()
+      await firstStream.close()
+
+    # The application advertises the ad.
+    check advertiserNode.addProvidedService(service, Opt.some(advert)).isOk()
+    let waitingTask = advertiserNode.advertiser.running.toSeq()[0]
+    check:
+      # The advertiser has read the reply and holds the new ticket until its retry.
+      firstStream.reads > 0
+      not waitingTask.fut.finished()
+
+    # firstStream is closed after its reply, so the next REGISTER needs a new stream.
+    let secondStream = ReplyStream.new()
+    FaultSwitch(advertiserNode.switch).stream = secondStream
+    defer:
+      await secondStream.close()
+      await secondStream.replies.close()
+
+    # The application advertises the same ad again before the retry.
+    check advertiserNode.addProvidedService(service, Opt.some(advert)).isOk()
+
+    # The test reads the REGISTER that the second call sent.
+    let requestBytes = await secondStream.replies.readLp(ServiceDiscoveryMaxMsgSize)
+    let request = Message.decode(requestBytes).get()
+    let registerMsg = request.register.get()
+    # The registrar answers Wait again.
+    let secondWaitReply = registrarNode
+      .registration(advertiserNode.switch.peerInfo.peerId, request).register
+      .get()
+    check:
+      # The REGISTER has the same ad and no ticket.
+      registerMsg.advertisement == Opt.some(advert)
+      registerMsg.ticket.isNone()
+      # Without the ticket, the registrar counts the waiting time from zero.
+      secondWaitReply.ticket.get().tWaitFor.get() >
+        firstWaitReply.ticket.get().tWaitFor.get()
 
   test "a rejected replacement keeps the current advertisement":
     let disco = setupServiceDiscoveryNode()

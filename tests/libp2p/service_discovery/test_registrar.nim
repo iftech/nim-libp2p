@@ -582,8 +582,11 @@ suite "Service Discovery Registrar - request handlers":
     )
     let reply = disco.registration(advertiserId, inMsg).register.get()
 
-    check reply.status == kadprotobuf.RegistrationStatus.Wait
-    check reply.ticket.get().tWaitFor == advertExpiry
+    check:
+      reply.status == kadprotobuf.RegistrationStatus.Wait
+      reply.ticket.get().tWaitFor == advertExpiry
+      # The new ticket keeps the time of the first attempt.
+      reply.ticket.get().tInit == retryTicket.tInit
 
   test "registration stores the full waiting time as the lower bound":
     let advertExpiry = 100.secs
@@ -843,6 +846,33 @@ suite "Service Discovery Registrar - request handlers":
       check:
         reply.status == kadprotobuf.RegistrationStatus.Wait
         reply.ticket.get().tWaitFor == c.offered
+
+  test "a first REGISTER gets a ticket for the formula's waiting time":
+    let conf = ServiceDiscoveryConfig.new(
+      advertExpiry = 100.secs,
+      advertCacheCap = 10,
+      occupancyExp = 2.0,
+      safetyParam = 0.01,
+    )
+    let disco = setupServiceDiscoveryNode(discoConfig = conf)
+    let serviceName = "service"
+    let serviceId = serviceName.hashServiceId()
+    let cachedIps = @[parseIpAddress("192.0.2.1")]
+    # The connection IP shares 4 leading bits with the one cached IP, so it scores 4/32.
+    let connectionIps = @[parseIpAddress("203.0.113.1")]
+
+    # Half-full cache, with one ad for the same service.
+    disco.registrar.ads.seedOccupancy(4)
+    disco.registrar.seedAd(serviceId, makeAdvertisement(serviceName), ips = cachedIps)
+
+    let reply =
+      disco.registerAd(serviceId, makeAdvertisement(serviceName), connectionIps)
+
+    # E / (1 - c/C)^P_occ * (c_s/C + score + G):
+    # 100 s / (1 - 5/10)^2 * (1/10 + 4/32 + 0.01) = 94 s.
+    check:
+      reply.status == kadprotobuf.RegistrationStatus.Wait
+      reply.ticket.get().tWaitFor == 94.secs
 
   test "registration at the default wait confirms a retry presented at the start of the ticket window":
     # A wide window keeps a stalled runner inside it.
