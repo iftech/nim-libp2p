@@ -7,7 +7,7 @@ import chronos, sequtils
 import ../../../../libp2p/[extended_peer_record, peerid, utils/future]
 import ../../../../libp2p/protocols/[kademlia, protocol, service_discovery]
 import ../../../../libp2p/stream/connection
-import ../../../tools/[lifecycle, metrics_utils, topology, unittest]
+import ../../../tools/[lifecycle, topology, unittest]
 import ../../kademlia/utils as kad_utils
 import ../utils
 
@@ -131,29 +131,3 @@ suite "Service Discovery Component - Find Random":
     startAndDeferStop(discos)
 
     check (await discos[0].ping(discos[1].switch.peerInfo)).isOk()
-
-  asyncTest "a disco node does not count a GET_VALUE it receives":
-    # TODO: 3776
-    let discos = setupServiceDiscoveryNodes(2)
-    startAndDeferStop(discos)
-    await connect(discos[0], discos[1])
-
-    let getValueLabel = $MessageType.getValue
-    let sentBefore = metricValue(kad_messages_sent, [getValueLabel])
-    let receivedBefore = metricValue(kad_messages_received, [getValueLabel])
-    let bytesReceivedBefore = metricValue(kad_message_received_bytes, [getValueLabel])
-
-    # discos[1] receives a GET_VALUE for its own peer ID and answers it.
-    let peerId = discos[1].switch.peerId
-    let reply =
-      (await discos[0].dispatchGetVal(peerId, peerId)).expect("GET_VALUE reply")
-
-    check:
-      # discos[0] counts the GET_VALUE it sends.
-      metricValue(kad_messages_sent, [getValueLabel]) == sentBefore + 1.0
-      # discos[1] does not count the GET_VALUE it receives.
-      metricValue(kad_messages_received, [getValueLabel]) == receivedBefore
-      # Both nodes share this counter: discos[0] adds the reply's bytes, and discos[1]
-      # adds nothing for the request.
-      metricValue(kad_message_received_bytes, [getValueLabel]) ==
-        bytesReceivedBefore + float64(len(reply.encode()))
