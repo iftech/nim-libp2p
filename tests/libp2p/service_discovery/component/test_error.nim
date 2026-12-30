@@ -269,7 +269,14 @@ suite "Service Discovery Component - Error Handling":
     defer:
       await clientSwitch.stop()
 
-    let oversizedMsg = newSeq[byte](ServiceDiscoveryMaxMsgSize + 1)
+    # The request decodes and earns a reply, so only the read limit can refuse it.
+    let oversizedMsg = kad_protobuf.Message(
+      msgType: kad_protobuf.MessageType.register,
+      key: Key.fromBytes(newSeq[byte](ServiceDiscoveryMaxMsgSize)),
+    ).encode()
+    check:
+      len(oversizedMsg) > ServiceDiscoveryMaxMsgSize
+      kad_protobuf.Message.decode(oversizedMsg).isOk()
 
     expect LPStreamError:
       discard await clientSwitch.sendRawMessage(registrarNode, oversizedMsg)

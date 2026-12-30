@@ -133,7 +133,9 @@ proc destroy[T](shared: ptr SharedState[T]) =
 proc workerLoop[T](shared: ptr SharedState[T]) {.thread.} =
   {.cast(gcsafe).}:
     while shared[].running.load():
-      discard shared[].requestSignal.waitSync()
+      # When workers race to consume a signal, Chronos subtracts elapsed time
+      # before retrying. Keep the remaining timeout within a 32-bit timeval.
+      discard shared[].requestSignal.waitSync(1.hours)
       while true:
         var
           job: ptr Job[T]

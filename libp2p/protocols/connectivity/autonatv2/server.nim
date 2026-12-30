@@ -14,6 +14,7 @@ import
     transports/transport,
     multicodec,
     peerid,
+    peerstore,
     wire,
     utils/ipaddr,
     utils/linked_metrics,
@@ -187,6 +188,8 @@ proc forceNewConnection(
     mux = await self.switch.dialer.dialAndUpgrade(Opt.some(pid), addrs)
     if mux.isNil():
       return Opt.none(DialBackConn)
+    # Dial-back muxers never enter the connection manager.
+    self.switch.peerStore[AddressBook].releasePendingDial(mux.connection.peerId)
     return Opt.some(
       DialBackConn(
         mux: mux,

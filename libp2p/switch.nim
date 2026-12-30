@@ -31,7 +31,7 @@ import
   address_manager,
   observedaddrmanager,
   utils/future,
-  crypto/rng
+  crypto/[crypto, rng]
 
 export
   connmanager, upgrade, dialer, peerstore, address_manager, observedaddrmanager,
@@ -102,6 +102,25 @@ proc peerId*(s: Switch): PeerId =
 
 proc peerAddrs*(s: Switch): seq[MultiAddress] =
   s.localPeerInfo.peerAddrs()
+
+proc publicKey*(s: Switch): PublicKey =
+  s.localPeerInfo.publicKey()
+
+proc privateKey*(s: Switch): PrivateKey =
+  s.localPeerInfo.privateKey()
+
+proc publishAddresses*(s: Switch, addrs: seq[MultiAddress]): LPResult[bool] =
+  ## Replace the currently published addresses. A later address resolution
+  ## can replace them again.
+  s.localPeerInfo.publishAddresses(
+    AddressResolution(revision: s.localPeerInfo.addressRevision, addrs: addrs)
+  )
+
+proc addPeerInfoObserver*(s: Switch, observer: PeerInfoObserver) =
+  s.localPeerInfo.addObserver(observer)
+
+proc removePeerInfoObserver*(s: Switch, observer: PeerInfoObserver) =
+  s.localPeerInfo.removeObserver(observer)
 
 proc observedAddrManager*(
     s: Switch

@@ -7,9 +7,10 @@ import std/tables
 import chronos, results, metrics
 import ../stream/connection
 import ../protocodec
+import ../protocodec_converters
 import ../utils/[opt, linked_metrics]
 
-export results, protocodec
+export results, protocodec, protocodec_converters
 
 declareCounter(
   libp2p_protocol_stream_cap_rejections,

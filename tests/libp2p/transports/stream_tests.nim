@@ -237,6 +237,34 @@ template streamTransportTest*(
       clientStreamHandler,
     )
 
+  asyncTest "remote reset fails a pending read":
+    let serverDone = newFuture[void]()
+    let reading = newFuture[void]()
+
+    proc serverStreamHandler(stream: MuxedStream) {.async: (raises: []).} =
+      noExceptionWithStreamClose(stream, serverDone):
+        var data: array[1, byte]
+        await stream.readExactly(addr data[0], data.len)
+        let pendingRead = stream.readOnce(addr data[0], data.len)
+        reading.complete()
+        expect LPStreamResetError:
+          discard await pendingRead
+
+    proc clientStreamHandler(stream: MuxedStream) {.async: (raises: []).} =
+      noExceptionWithStreamClose(stream):
+        await stream.write(@[byte 1])
+        await reading
+        await stream.reset()
+        await serverDone
+
+    await runSingleStreamScenario(
+      @[addressIP4],
+      transportProvider,
+      streamProvider,
+      serverStreamHandler,
+      clientStreamHandler,
+    )
+
   asyncTest "EOF handling - first readOnce at EOF + repeated reads":
     let serverHandlerDone = newFuture[void]()
 

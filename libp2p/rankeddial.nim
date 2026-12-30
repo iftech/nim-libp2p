@@ -7,7 +7,7 @@ import std/[algorithm, sequtils, sets]
 
 import pkg/[chronos, chronicles, metrics]
 
-import dialcandidate, muxers/muxer, utils/collections, utils/future
+import dialcandidate, multiaddress, muxers/muxer, utils/collections, utils/future
 
 logScope:
   topics = "libp2p dialer"
@@ -38,7 +38,7 @@ type
     exhausted: AsyncEvent
 
   PendingAttempt = object
-    rank: DialRank
+    candidate: DialCandidate
     attempt: DialAttempt
 
   RankedDial* = ref object
@@ -46,6 +46,7 @@ type
     attempt: proc(candidate: DialCandidate): DialAttempt {.gcsafe, raises: [].}
     expand: proc(candidate: DialCandidate): CandidateLookup {.gcsafe, raises: [].}
     resolve: proc(candidate: DialCandidate): CandidateLookup {.gcsafe, raises: [].}
+    winnerAddress*: MultiAddress
     dialable: DialBudget
     unresolved: DialBudget
     queued: seq[DialCandidate] ## best rank first, in arrival order within a rank
@@ -164,7 +165,7 @@ proc openSlots(dial: RankedDial) =
     dial.queued.delete(0)
     trace "Ranked dial attempt opened", candidate
     dial.pending.add(
-      PendingAttempt(rank: candidate.dialRank(), attempt: dial.attempt(candidate))
+      PendingAttempt(candidate: candidate, attempt: dial.attempt(candidate))
     )
 
 proc takeWinner(dial: RankedDial): Muxer =
@@ -179,7 +180,8 @@ proc takeWinner(dial: RankedDial): Muxer =
 
     dial.pending.del(i)
     if slot.attempt.completed() and not isNil(slot.attempt.value()):
-      libp2p_dial_winner_rank.inc(labelValues = [$slot.rank])
+      libp2p_dial_winner_rank.inc(labelValues = [$slot.candidate.dialRank()])
+      dial.winnerAddress = slot.candidate.address
       return slot.attempt.value()
 
   nil
