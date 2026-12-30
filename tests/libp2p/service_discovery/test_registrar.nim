@@ -382,11 +382,12 @@ suite "Service Discovery Registrar - waitingTime":
     # An advertiser with no IP gets the maximum IP score, 1.
     let w = registrar.waitingTime(discoConfig, serviceId, PeerId(), @[], now)
 
-    # E / (1 - c/C)^P_occ = 900 s / (1 - 39/40)^10 = 9.4e18 s. The formula multiplies it by
-    # G = 1e-7 for the service and by the score for the IP. A Duration holds up to 9.2e9 s.
+    # A Duration holds up to 9.2e9 s.
     check:
+      # Service: E / (1 - c/C)^P_occ * G = 900 s / (1 - 39/40)^10 * 1e-7 = 9.4e11 s.
       w.service == MaxLowerBoundFactor * Default_E
       w.ips.len == 1
+      # IP: E / (1 - c/C)^P_occ * score = 900 s / (1 - 39/40)^10 * 1 = 9.4e18 s.
       w.ips[0].wait == MaxLowerBoundFactor * Default_E
 
   test "waitingTime formula includes safety parameter":
@@ -763,13 +764,6 @@ suite "Service Discovery Registrar - waitingTime":
     updateLowerBounds(registrar, serviceId, wait, now)
 
     let elapsed = 5.secs
-    # The same ads are cached, so this request's own wait outlasts the stored wait.
-    let ownWait = registrar.waitingTime(conf, serviceId, PeerId(), @[ip], now + elapsed)
-    check:
-      ownWait.service == wait.service
-      ownWait.ips[0].wait == wait.ips[0].wait
-
-    # An empty cache makes the request's own wait shorter, so the stored wait raises it.
     registrar.ads.clear()
     let later = registrar.waitingTime(conf, serviceId, PeerId(), @[ip], now + elapsed)
 
@@ -777,14 +771,57 @@ suite "Service Discovery Registrar - waitingTime":
       later.service >= wait.service - elapsed
       later.ips[0].wait >= wait.ips[0].wait - elapsed
 
-    updateLowerBounds(registrar, serviceId, later, now + elapsed)
-    let lastWait =
-      registrar.waitingTime(conf, serviceId, PeerId(), @[ip], now + 2 * elapsed)
+  test "a request gets the formula's wait when less is left of the stored wait":
+    let registrar = Registrar.new()
+    let conf = ServiceDiscoveryConfig.new(advertExpiry = 100.secs, safetyParam = 0.5)
+    let serviceId = makeServiceId()
+    let now = initMoment(1000)
 
-    # The raised wait ends when the first one does, so storing it did not restart the wait.
+    # An advertiser with no IP gets the maximum IP score, 1.
+    let firstWait = registrar.waitingTime(conf, serviceId, PeerId(), @[], now)
+    # The registrar stores that wait: 50 s for the service and 100 s for the IP.
+    updateLowerBounds(registrar, serviceId, firstWait, now)
+
+    # 10 s later, 40 s and 90 s of the stored waits are left.
+    let secondWait =
+      registrar.waitingTime(conf, serviceId, PeerId(), @[], now + 10.secs)
+
+    # The cache is still empty, so the formula gives the same wait as for the first request.
     check:
-      lastWait.service == wait.service - 2 * elapsed
-      lastWait.ips[0].wait == wait.ips[0].wait - 2 * elapsed
+      # Service: E * G = 100 s * 0.5 = 50 s.
+      secondWait.service == 50.secs
+      # IP: E * score = 100 s * 1 = 100 s.
+      secondWait.ips[0].wait == 100.secs
+
+  test "a request that gets the stored wait does not restart it":
+    # A zero safetyParam gives a registrar with an empty cache a zero waiting time,
+    # so only a stored wait makes a request wait.
+    let registrar = Registrar.new()
+    let conf = ServiceDiscoveryConfig.new(safetyParam = 0.0)
+    let serviceId = makeServiceId()
+    let ip = parseIpAddress("198.51.100.1")
+    let storedAt = initMoment(1000)
+    let storedWaitEnd = storedAt + 100.secs
+
+    # A wait of 100 s is stored for the service and for the IP.
+    registrar.boundService[serviceId] = storedWaitEnd
+    registrar.timestampService[serviceId] = storedAt
+    registrar.boundIp[$ip] = storedWaitEnd
+    registrar.timestampIp[$ip] = storedAt
+
+    # A request that comes 10 s later gets the 90 s that are left.
+    let now = storedAt + 10.secs
+    let w = registrar.waitingTime(conf, serviceId, PeerId(), @[ip], now)
+    check:
+      w.service == 90.secs
+      w.ips[0].wait == 90.secs
+
+    # The registrar stores the wait it gave.
+    updateLowerBounds(registrar, serviceId, w, now)
+    # The stored wait still ends at the same time.
+    check:
+      registrar.boundService[serviceId] == storedWaitEnd
+      registrar.boundIp[$ip] == storedWaitEnd
 
   test "total equals service plus the largest IP component":
     let registrar = Registrar.new(100)
@@ -1152,28 +1189,29 @@ suite "Service Discovery Registrar - request handlers":
     check w.total in expected .. expected + 1.secs
 
   test "a wait stored for a /64 applies to every IPv6 address in it":
-    # With safetyParam 0 and an empty cache, only a stored wait makes an advertiser wait.
+    # A zero safetyParam gives a registrar with an empty cache a zero waiting time,
+    # so only a stored wait makes an advertiser wait.
     let disco = setupServiceDiscoveryNode(
       discoConfig = ServiceDiscoveryConfig.new(safetyParam = 0.0)
     )
     let serviceName = "service"
     let serviceId = serviceName.hashServiceId()
+    let ad = makeAdvertisement(serviceName)
+    # The registrar keys the wait stored for an IPv6 address by its /64.
     let ipKey = $parseIpAddress("2001:db8:1::")
     let now = Moment.now()
 
+    # A wait of 100 s is stored for 2001:db8:1::/64.
     disco.registrar.boundIp[ipKey] = now + 100.secs
     disco.registrar.timestampIp[ipKey] = now
 
     # An address in the /64 gets the stored wait.
-    let reply = disco.registerAd(
-      serviceId, makeAdvertisement(serviceName), @[parseIpAddress("2001:db8:1::2")]
-    )
+    let reply = disco.registerAd(serviceId, ad, @[parseIpAddress("2001:db8:1::2")])
     check reply.status == kadprotobuf.RegistrationStatus.Wait
 
     # An address in the neighboring /64 gets no stored wait.
-    let neighborReply = disco.registerAd(
-      serviceId, makeAdvertisement(serviceName), @[parseIpAddress("2001:db8:1:1::1")]
-    )
+    let neighborReply =
+      disco.registerAd(serviceId, ad, @[parseIpAddress("2001:db8:1:1::1")])
     check neighborReply.status == kadprotobuf.RegistrationStatus.Confirmed
 
   test "registration stores a waiting time below the cap unchanged":
@@ -2832,7 +2870,8 @@ suite "Service Discovery Registrar - connection IPs":
     check slot.ips != @[parseIpAddress("10.0.0.99")]
 
   test "registration caches the /64 of an IPv6 connection IP":
-    # With safetyParam 0, an empty cache admits an ad without a wait.
+    # A zero safetyParam gives a registrar with an empty cache a zero waiting time,
+    # so it confirms the first REGISTER.
     let disco = setupServiceDiscoveryNode(
       discoConfig = ServiceDiscoveryConfig.new(safetyParam = 0.0)
     )
