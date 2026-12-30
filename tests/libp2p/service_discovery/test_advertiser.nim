@@ -373,7 +373,7 @@ suite "Advertiser - caller-supplied advertisement":
     )
 
     # The advertiser knows one registrar, so it sends every REGISTER to it.
-    let registrarPeerId = registrarNode.switch.peerInfo.peerId
+    let registrarPeerId = registrarNode.switch.peerId
     check advertiserNode.rtable.insert(registrarPeerId)
     # The advertiser sends REGISTER only to a peer with an address in the peerStore.
     advertiserNode.switch.peerStore[AddressBook][registrarPeerId] =
@@ -430,9 +430,8 @@ suite "Advertiser - caller-supplied advertisement":
     let request = Message.decode(requestBytes).get()
     let registerMsg = request.register.get()
     # The registrar answers Wait again.
-    let secondWaitReply = registrarNode
-      .registration(advertiserNode.switch.peerInfo.peerId, request).register
-      .get()
+    let secondWaitReply =
+      registrarNode.registration(advertiserNode.switch.peerId, request).register.get()
     check:
       # The REGISTER has the same ad and no ticket.
       registerMsg.advertisement == Opt.some(advert)
