@@ -24,7 +24,7 @@ runnableExamples:
 {.push raises: [].}
 
 import
-  std/[algorithm, lists, tables, sets, macros, sequtils],
+  std/[algorithm, lists, tables, sets, macros, net, sequtils],
   chronos,
   ./utils/heartbeat,
   ./crypto/crypto,
@@ -39,6 +39,7 @@ import
   ./stream/connection,
   ./multistream,
   ./muxers/muxer,
+  ./wire,
   utils/opt
 
 export protocodec_converters
@@ -91,6 +92,7 @@ type
     address*: MultiAddress
     confidence*: AddressConfidence
     lastUpdated*: Moment
+    publicIp: Opt[IpAddress]
 
   TimestampPolicy = enum
     ReplaceTimestamp
@@ -242,6 +244,11 @@ func higherConfidence(
   ## Returns the higher of the stored and incoming confidence for `ma`.
   ## A previously verified (High/Infinite) address is never downgraded.
   max(prevConf.getOrDefault(ma, incoming), incoming)
+
+func publicIp*(ma: MultiAddress): Opt[IpAddress] =
+  if not ma.isPublicMA():
+    return Opt.none(IpAddress)
+  ma.getIp()
 
 func findWithAddress(entries: openArray[AddressEntry], ma: MultiAddress): int =
   for i, e in entries:
@@ -474,6 +481,7 @@ func replacementEntries(
           address: normalized,
           confidence: higherConfidence(prevConf, normalized, confidence),
           lastUpdated: now,
+          publicIp: normalized.publicIp(),
         ),
         ReplaceTimestamp,
       )
@@ -486,6 +494,7 @@ func replacementEntries(
           address: normalized,
           confidence: entry.confidence,
           lastUpdated: entry.lastUpdated,
+          publicIp: entry.publicIp,
         ),
         KeepLatestTimestamp,
       )
@@ -525,6 +534,21 @@ proc `[]`*(addressBook: AddressBook, peerId: PeerId): seq[MultiAddress] =
     it.address
   )
 
+proc publicIps*(addressBook: AddressBook, peerId: PeerId): seq[IpAddress] =
+  ## Return the public IPs of the non-expired addresses for `peerId`.
+  var ips: seq[IpAddress]
+  for entry in addressBook.book.getOrDefault(peerId):
+    if not addressBook.isLive(peerId, entry):
+      continue
+
+    let ip = entry.publicIp.valueOr:
+      continue
+
+    if ip notin ips:
+      ips.add(ip)
+
+  return ips
+
 func entries*(addressBook: AddressBook, peerId: PeerId): seq[AddressEntry] =
   ## Return the raw entry list for `peerId`, including expired entries.
   addressBook.book.getOrDefault(peerId)
@@ -542,10 +566,14 @@ proc markConnected*(addressBook: AddressBook, peerId: PeerId, ma: MultiAddress) 
   ## At capacity, evicts the oldest entry of the lowest confidence, even Infinite.
 
   let now = Moment.now()
+  let normalized = ma.stripPeerId()
   var entries = addressBook.book.getOrDefault(peerId)
   entries.upsert(
     AddressEntry(
-      address: ma.stripPeerId(), confidence: AddressConfidence.High, lastUpdated: now
+      address: normalized,
+      confidence: AddressConfidence.High,
+      lastUpdated: now,
+      publicIp: normalized.publicIp(),
     ),
     ReplaceTimestamp,
     forceInsert = true,
@@ -575,13 +603,19 @@ proc extend*(
         address: entry.address.stripPeerId(),
         confidence: entry.confidence,
         lastUpdated: entry.lastUpdated,
+        publicIp: entry.publicIp,
       ),
       KeepLatestTimestamp,
     )
   for ma in addrs:
     let normalized = ma.stripPeerId()
     entries.upsert(
-      AddressEntry(address: normalized, confidence: confidence, lastUpdated: now),
+      AddressEntry(
+        address: normalized,
+        confidence: confidence,
+        lastUpdated: now,
+        publicIp: normalized.publicIp(),
+      ),
       ReplaceTimestamp,
     )
   if entries.len > 0: # empty only when previous and addrs are both empty

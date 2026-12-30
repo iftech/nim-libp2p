@@ -4,7 +4,7 @@
 {.used.}
 
 import std/importutils
-import std/[tables, sequtils]
+import std/[net, tables, sequtils]
 from std/times import nil
 import chronos
 import
@@ -601,6 +601,26 @@ suite "AddressBook TTL / confidence":
       lastUpdated: Moment.now() - 365.days,
     )
     check not entry.isExpired(ttls)
+
+  test "publicIps returns the IPs of connected peers and non-expired addresses":
+    let store = makeStore(1.hours, 1.hours, 24.hours)
+    let book = store[AddressBook]
+
+    # Ensure that a simple set value is returned.
+    book.set(peerId1, @[addr1])
+    check book.publicIps(peerId1) == @[parseIpAddress("1.2.3.4")]
+
+    # Ensure that a new connected peer address is returned.
+    book.markConnected(peerId2, addr2)
+    check book.publicIps(peerId2) == @[parseIpAddress("5.6.7.8")]
+
+    # Ensure that the peer address is not returned when the record expires.
+    book.book[peerId1][0].lastUpdated = Moment.now() - 2.hours
+    check book.publicIps(peerId1).len == 0
+
+    # Ensure that the same peer address is returned after a connection.
+    store.markPeerConnected(peerId1)
+    check book.publicIps(peerId1) == @[parseIpAddress("1.2.3.4")]
 
   test "pruneExpired removes only expired entries, keeps live ones":
     let book = makeBook(1.seconds, 1.hours, 24.hours)
