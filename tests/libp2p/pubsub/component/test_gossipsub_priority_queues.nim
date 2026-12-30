@@ -17,7 +17,7 @@ proc messageSize(node: GossipSub, topic: string, data: seq[byte]): int =
   ## Encoded size of the RPC that `node.publish` sends for `data`.
   var msg = Message.init(node.localPeerInfo.peerId, data, topic, node.msgSeqno)
   if node.sign:
-    msg.signMessage(node.privateKey).expect("sign message")
+    msg.signMessage(node.switch.privateKey).expect("sign message")
   RPCMsg.withMessages(msg).encodedSize()
 
 suite "GossipSub Component - Priority Queues":

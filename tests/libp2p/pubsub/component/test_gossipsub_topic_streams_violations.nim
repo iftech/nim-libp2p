@@ -356,7 +356,7 @@ suite "GossipSub Component - Topic streams violations and penalties":
       await stream.close()
     await stream.writeLp(TopicRPCHeader(topic: topic).encode())
     var message = Message.init(nodes[1].switch.peerId, secondMsg, topic, 2'u64)
-    check message.signMessage(nodes[1].privateKey).isOk
+    check message.signMessage(nodes[1].switch.privateKey).isOk
     await stream.writeLp(message.topicRPC().encode())
     check (await handled.popFirst()) == secondMsg
 
