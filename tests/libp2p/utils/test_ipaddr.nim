@@ -83,3 +83,20 @@ suite "IpAddr Utils":
     check not ipv4.isIPv6()
     check ipv6.isIPv6()
     check not ipv6.isIPv4()
+
+  test "isIPv4Mapped, mappedIPv4":
+    let mapped = parseIpAddress("::ffff:10.0.0.1")
+    check mapped.isIPv4Mapped()
+    check mapped.mappedIPv4() == parseIpAddress("10.0.0.1")
+    check not parseIpAddress("10.0.0.1").isIPv4Mapped()
+    check not parseIpAddress("::10.0.0.1").isIPv4Mapped() # IPv4-compatible
+    check not parseIpAddress("2001:db8::ffff:a00:1").isIPv4Mapped()
+
+  test "ipv6Prefix, maskIPv6":
+    let ip = parseIpAddress("2001:db8:1:2:3:4:5:6")
+    check ip.ipv6Prefix(64) == @[0x20'u8, 0x01, 0x0d, 0xb8, 0x00, 0x01, 0x00, 0x02]
+    check ip.ipv6Prefix(16) == @[0x20'u8, 0x01]
+    check ip.maskIPv6(64) == parseIpAddress("2001:db8:1:2::")
+    check ip.maskIPv6(56) == parseIpAddress("2001:db8:1::")
+    check ip.maskIPv6(128) == ip
+    check ip.maskIPv6(0) == parseIpAddress("::")
