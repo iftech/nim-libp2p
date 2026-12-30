@@ -143,9 +143,10 @@ suite "cbind config":
       discoConfig.advertCacheCap == 1_000
       discoConfig.registrationWindow == 1.secs
       discoConfig.bucketsCount == 16
-      # The binding has no setting for these two, so the core config sets them.
+      # The binding has no setting for these, so the core config sets them.
       discoConfig.occupancyExp == 10.0
       discoConfig.safetyParam == 1e-7
+      discoConfig.ipFree == 5
 
   test "parse: transports":
     const noTransport =
