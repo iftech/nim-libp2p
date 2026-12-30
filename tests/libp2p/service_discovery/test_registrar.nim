@@ -1115,6 +1115,31 @@ suite "Service Discovery Registrar - request handlers":
     let expected = MaxLowerBoundFactor * advertExpiry - 50.secs + advertExpiry
     check w.total in expected .. expected + 1.secs
 
+  test "a wait stored for a /64 applies to every IPv6 address in it":
+    # With safetyParam 0 and an empty cache, only a stored wait makes an advertiser wait.
+    let disco = setupServiceDiscoveryNode(
+      discoConfig = ServiceDiscoveryConfig.new(safetyParam = 0.0)
+    )
+    let serviceName = "service"
+    let serviceId = serviceName.hashServiceId()
+    let ipKey = $parseIpAddress("2001:db8:1::")
+    let now = Moment.now()
+
+    disco.registrar.boundIp[ipKey] = now + 100.secs
+    disco.registrar.timestampIp[ipKey] = now
+
+    # An address in the /64 gets the stored wait.
+    let reply = disco.registerAd(
+      serviceId, makeAdvertisement(serviceName), @[parseIpAddress("2001:db8:1::2")]
+    )
+    check reply.status == kadprotobuf.RegistrationStatus.Wait
+
+    # An address in the neighboring /64 gets no stored wait.
+    let neighborReply = disco.registerAd(
+      serviceId, makeAdvertisement(serviceName), @[parseIpAddress("2001:db8:1:1::1")]
+    )
+    check neighborReply.status == kadprotobuf.RegistrationStatus.Confirmed
+
   test "registration stores a waiting time below the cap unchanged":
     let advertExpiry = 100.secs
     let conf = ServiceDiscoveryConfig.new(
@@ -2769,3 +2794,19 @@ suite "Service Discovery Registrar - connection IPs":
     check slot.ips == connectionIps
     check slot.ips != @[parseIpAddress("10.0.0.1")]
     check slot.ips != @[parseIpAddress("10.0.0.99")]
+
+  test "registration caches the /64 of an IPv6 connection IP":
+    # With safetyParam 0, an empty cache admits an ad without a wait.
+    let disco = setupServiceDiscoveryNode(
+      discoConfig = ServiceDiscoveryConfig.new(safetyParam = 0.0)
+    )
+    let serviceName = "service"
+    let serviceId = serviceName.hashServiceId()
+    let ad = makeAdvertisement(serviceName)
+
+    let reply = disco.registerAd(serviceId, ad, @[parseIpAddress("2001:db8:1::1")])
+
+    check:
+      reply.status == kadprotobuf.RegistrationStatus.Confirmed
+      disco.registrar.ads.cachedIps(serviceId, ad.data.peerId) ==
+        @[parseIpAddress("2001:db8:1::")]
