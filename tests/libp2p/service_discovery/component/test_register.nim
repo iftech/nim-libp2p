@@ -182,13 +182,7 @@ suite "Service Discovery Component - Register":
       third.tMod.get() >= second.tMod.get()
 
   asyncTest "REGISTER replaces ad for the same advertiser":
-    # A sub-second expiry would prune the ad between REGISTERs, so the cap gives the zero wait.
-    let conf = ServiceDiscoveryConfig.new(
-      advertExpiry = 1.secs,
-      advertCacheCap = ZeroWaitCacheCap,
-      safetyParam = 0.0,
-      ipSimCoefficient = 0.0,
-    )
+    let conf = ServiceDiscoveryConfig.new(safetyParam = 0.0)
     let registrarNode = setupServiceDiscoveryNode(discoConfig = conf)
     let advertiserNode = setupServiceDiscoveryNode(discoConfig = conf)
 
