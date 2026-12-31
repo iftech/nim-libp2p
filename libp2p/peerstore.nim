@@ -88,11 +88,17 @@ type
     ## Never expires regardless of how long since the last update.
     Infinite
 
+  PublicIpCache = object
+    parsed: bool ## False until the first read.
+    ip: Opt[IpAddress] ## None when the address has no public IP.
+
   AddressEntry* = object
     address*: MultiAddress
     confidence*: AddressConfidence
     lastUpdated*: Moment
-    publicIp: Opt[IpAddress]
+    publicIp: PublicIpCache
+      ## Lazy cache of the public IP of `address`, parsed on the first read,
+      ## because parsing is costly with a lot of peers.
 
   TimestampPolicy = enum
     ReplaceTimestamp
@@ -229,12 +235,12 @@ func init*(
     confidence: AddressConfidence,
     lastUpdated: Moment,
 ): T =
-  T(
-    address: address,
-    confidence: confidence,
-    lastUpdated: lastUpdated,
-    publicIp: address.publicIp(),
-  )
+  T(address: address, confidence: confidence, lastUpdated: lastUpdated)
+
+func cachedPublicIp(entry: var AddressEntry): Opt[IpAddress] =
+  if not entry.publicIp.parsed:
+    entry.publicIp = PublicIpCache(parsed: true, ip: entry.address.publicIp())
+  entry.publicIp.ip
 
 proc isExpired*(entry: AddressEntry, ttls: AddressConfidenceTtls): bool =
   ## Returns true only when the TTL is positive and the elapsed time exceeds it.
@@ -542,15 +548,17 @@ proc `[]`*(addressBook: AddressBook, peerId: PeerId): seq[MultiAddress] =
 proc publicIps*(addressBook: AddressBook, peerId: PeerId): seq[IpAddress] =
   ## Return the public IPs of the non-expired addresses for `peerId`.
   var ips: seq[IpAddress]
-  for entry in addressBook.book.getOrDefault(peerId):
-    if not addressBook.isLive(peerId, entry):
-      continue
+  # `withValue` exposes the entries as references, so we can update them directly.
+  addressBook.book.withValue(peerId, entries):
+    for entry in entries[].mitems:
+      if not addressBook.isLive(peerId, entry):
+        continue
 
-    let ip = entry.publicIp.valueOr:
-      continue
+      let ip = entry.cachedPublicIp().valueOr:
+        continue
 
-    if ip notin ips:
-      ips.add(ip)
+      if ip notin ips:
+        ips.add(ip)
 
   return ips
 
