@@ -173,13 +173,9 @@ suite "Service Discovery Component - Register":
       third.tMod.get() >= second.tMod.get()
 
   asyncTest "REGISTER replaces ad for the same advertiser":
-    # A sub-second expiry would prune the ad between REGISTERs, so the cap gives the zero wait.
-    let conf = ServiceDiscoveryConfig.new(
-      advertExpiry = 1.secs,
-      advertCacheCap = ZeroWaitCacheCap,
-      safetyParam = 0.0,
-      ipSimCoefficient = 0.0,
-    )
+    # A zero safetyParam gives a registrar with an empty cache a zero waiting time,
+    # so it confirms the first REGISTER.
+    let conf = ServiceDiscoveryConfig.new(safetyParam = 0.0)
     let registrarNode = setupServiceDiscoveryNode(discoConfig = conf)
     let advertiserNode = setupServiceDiscoveryNode(discoConfig = conf)
 
@@ -215,6 +211,7 @@ suite "Service Discovery Component - Register":
     registerResponse = await advertiserNode.sendRegister(
       registrarPeerId, serviceId, originalAd.encode().get()
     )
+    # The registrar confirms a refresh from the same IPs without a wait.
     check registerResponse.get().status == kad_protobuf.RegistrationStatus.Confirmed
     check registrarNode.countAdsInCache(serviceId) == 1
     check registrarNode.getAdsInCache(serviceId)[0].envelope.signature.data ==
@@ -395,3 +392,11 @@ suite "Service Discovery Component - Register":
     check gap < MinTicketWait
 
     await fut.cancelAndWait()
+
+  test "ticketWait is tWaitFor, capped at advertExpiry":
+    let config = ServiceDiscoveryConfig.new(advertExpiry = 10.secs)
+    check:
+      # A tWaitFor between MinTicketWait and advertExpiry is kept.
+      ticketWait(config, 3.secs) == 3.secs
+      # A longer tWaitFor is cut to advertExpiry.
+      ticketWait(config, 11.secs) == 10.secs

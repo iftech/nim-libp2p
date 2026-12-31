@@ -121,6 +121,58 @@ suite "Service Discovery Component - Error Handling":
     # The handler reads an unset msgType as PUT_VALUE, and a PUT_VALUE without a record gets no reply.
     check await reply.isBlockedAfter(2.seconds, cancel = true)
 
+  asyncTest "a registrar answers a REGISTER and a GET_ADS on one stream":
+    let registrarNode = setupServiceDiscoveryNode(
+      discoConfig = ServiceDiscoveryConfig.new(safetyParam = 0.0)
+    )
+    let clientNode = setupServiceDiscoveryNode()
+    startAndDeferStop(@[registrarNode, clientNode])
+
+    let serviceName = "service"
+    let serviceId = serviceName.hashServiceId()
+    let adBytes = makeAdvertisement(
+        serviceName, clientNode.switch.localPeerInfo.privateKey
+      )
+      .encode()
+      .get()
+    let registerMsg = kad_protobuf.Message(
+      msgType: kad_protobuf.MessageType.register,
+      key: serviceId,
+      register: Opt.some(
+        kad_protobuf.RegisterMessage(
+          advertisement: adBytes,
+          status: Opt.none(kad_protobuf.RegistrationStatus),
+          ticket: Opt.none(kad_protobuf.Ticket),
+        )
+      ),
+    )
+    let getAdsMsg =
+      kad_protobuf.Message(msgType: kad_protobuf.MessageType.getAds, key: serviceId)
+
+    # clientNode sends both requests on one stream.
+    let stream =
+      await clientNode.switch.dial(registrarNode.switch, ExtendedServiceDiscoveryCodec)
+    defer:
+      await stream.close()
+
+    await stream.writeLp(registerMsg.encode())
+    let registerReply =
+      kad_protobuf.Message.decode(await stream.readLp(ServiceDiscoveryMaxMsgSize))
+
+    # A Confirmed REGISTER puts the ad in registrarNode's cache.
+    check registerReply.get().register.get().status ==
+      kad_protobuf.RegistrationStatus.Confirmed
+
+    await stream.writeLp(getAdsMsg.encode())
+    let getAdsReply =
+      kad_protobuf.Message.decode(await stream.readLp(ServiceDiscoveryMaxMsgSize))
+
+    check:
+      getAdsReply.get().msgType == kad_protobuf.MessageType.getAds
+      getAdsReply.get().getAds.isSome()
+      # The second reply returns the ad that the first request registered.
+      getAdsReply.get().getAds.get().advertisements == @[adBytes]
+
   asyncTest "REGISTER without register body returns Rejected":
     let registrarNode = setupServiceDiscoveryNode()
     let clientNode = setupServiceDiscoveryNode()
