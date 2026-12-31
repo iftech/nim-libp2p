@@ -223,6 +223,19 @@ func ttlFor(ttls: AddressConfidenceTtls, confidence: AddressConfidence): Duratio
   of AddressConfidence.High: ttls.high
   of AddressConfidence.Infinite: ZeroDuration
 
+func init*(
+    T: type AddressEntry,
+    address: MultiAddress,
+    confidence: AddressConfidence,
+    lastUpdated: Moment,
+): T =
+  T(
+    address: address,
+    confidence: confidence,
+    lastUpdated: lastUpdated,
+    publicIp: address.publicIp(),
+  )
+
 proc isExpired*(entry: AddressEntry, ttls: AddressConfidenceTtls): bool =
   ## Returns true only when the TTL is positive and the elapsed time exceeds it.
   let ttl = ttls.ttlFor(entry.confidence)
@@ -472,11 +485,8 @@ func replacementEntries(
         newEntries.findWithAddress(normalized) >= 0:
       preserved.excl(normalized)
       newEntries.upsert(
-        AddressEntry(
-          address: normalized,
-          confidence: higherConfidence(prevConf, normalized, confidence),
-          lastUpdated: now,
-          publicIp: normalized.publicIp(),
+        AddressEntry.init(
+          normalized, higherConfidence(prevConf, normalized, confidence), now
         ),
         ReplaceTimestamp,
       )
@@ -561,15 +571,9 @@ proc markConnected*(addressBook: AddressBook, peerId: PeerId, ma: MultiAddress) 
   ## At capacity, evicts the oldest entry of the lowest confidence, even Infinite.
 
   let now = Moment.now()
-  let normalized = ma.stripPeerId()
   var entries = addressBook.book.getOrDefault(peerId)
   entries.upsert(
-    AddressEntry(
-      address: normalized,
-      confidence: AddressConfidence.High,
-      lastUpdated: now,
-      publicIp: normalized.publicIp(),
-    ),
+    AddressEntry.init(ma.stripPeerId(), AddressConfidence.High, now),
     ReplaceTimestamp,
     forceInsert = true,
   )
@@ -604,15 +608,7 @@ proc extend*(
     )
   for ma in addrs:
     let normalized = ma.stripPeerId()
-    entries.upsert(
-      AddressEntry(
-        address: normalized,
-        confidence: confidence,
-        lastUpdated: now,
-        publicIp: normalized.publicIp(),
-      ),
-      ReplaceTimestamp,
-    )
+    entries.upsert(AddressEntry.init(normalized, confidence, now), ReplaceTimestamp)
   if entries.len > 0: # empty only when previous and addrs are both empty
     addressBook.storeEntries(key, entries)
 
