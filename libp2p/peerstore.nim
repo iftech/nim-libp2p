@@ -96,7 +96,7 @@ type
     address*: MultiAddress
     confidence*: AddressConfidence
     lastUpdated*: Moment
-    publicIp: PublicIpCache
+    publicIpCache: PublicIpCache
       ## Lazy cache of the public IP of `address`, parsed on the first read,
       ## because parsing is costly with a lot of peers.
 
@@ -237,10 +237,10 @@ func init*(
 ): T =
   T(address: address, confidence: confidence, lastUpdated: lastUpdated)
 
-func cachedPublicIp(entry: var AddressEntry): Opt[IpAddress] =
-  if not entry.publicIp.parsed:
-    entry.publicIp = PublicIpCache(parsed: true, ip: entry.address.publicIp())
-  entry.publicIp.ip
+func publicIp(entry: var AddressEntry): Opt[IpAddress] =
+  if not entry.publicIpCache.parsed:
+    entry.publicIpCache = PublicIpCache(parsed: true, ip: entry.address.publicIp())
+  entry.publicIpCache.ip
 
 proc isExpired*(entry: AddressEntry, ttls: AddressConfidenceTtls): bool =
   ## Returns true only when the TTL is positive and the elapsed time exceeds it.
@@ -505,7 +505,7 @@ func replacementEntries(
           address: normalized,
           confidence: entry.confidence,
           lastUpdated: entry.lastUpdated,
-          publicIp: entry.publicIp,
+          publicIpCache: entry.publicIpCache,
         ),
         KeepLatestTimestamp,
       )
@@ -554,7 +554,7 @@ proc publicIps*(addressBook: AddressBook, peerId: PeerId): seq[IpAddress] =
       if not addressBook.isLive(peerId, entry):
         continue
 
-      let ip = entry.cachedPublicIp().valueOr:
+      let ip = entry.publicIp().valueOr:
         continue
 
       if ip notin ips:
@@ -610,7 +610,7 @@ proc extend*(
         address: entry.address.stripPeerId(),
         confidence: entry.confidence,
         lastUpdated: entry.lastUpdated,
-        publicIp: entry.publicIp,
+        publicIpCache: entry.publicIpCache,
       ),
       KeepLatestTimestamp,
     )
