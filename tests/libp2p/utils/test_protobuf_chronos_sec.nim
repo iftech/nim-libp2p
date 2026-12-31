@@ -22,8 +22,8 @@ type
     vs {.fieldNumber: 1, pint.}: seq[int64]
 
 const
-  maxSecs = high(int64) div 1_000_000_000
-  minSecs = low(int64) div 1_000_000_000
+  Uint32Modulus = 1'i64 shl 32
+  MaxWireSeconds = Uint32Modulus - 1
 
 suite "protobuf_chronos_sec":
   test "Duration zero round-trips":
@@ -71,7 +71,7 @@ suite "protobuf_chronos_sec":
 
   test "seq[Duration] large values round-trip":
     let ns1: int64 = 1_234_567_890
-    let ns2: int64 = 9_123_456_789
+    let ns2: int64 = 4_123_456_789
     let orig = @[ns1.seconds, ns2.seconds]
     let enc = Protobuf.encode(DurationSeqMsg(durs: orig))
     let dec = Protobuf.decode(enc, DurationSeqMsg)
@@ -91,21 +91,32 @@ suite "protobuf_chronos_sec":
     let enc2 = Protobuf.encode(DurationSeqMsg(durs: @[2.seconds, 1.seconds]))
     check enc1 != enc2
 
-  test "Duration seconds at int64 nanosecond bounds decode":
-    check Protobuf.decode(Protobuf.encode(IntMsg(v: maxSecs)), DurationMsg).dur ==
-      maxSecs.seconds
-    check Protobuf.decode(Protobuf.encode(IntMsg(v: minSecs)), DurationMsg).dur ==
-      minSecs.seconds
-    check Protobuf.decode(
-      Protobuf.encode(IntSeqMsg(vs: @[minSecs, maxSecs])), DurationSeqMsg
-    ).durs == @[minSecs.seconds, maxSecs.seconds]
+  test "wire values wider than uint32 keep their low 32 bits":
+    # https://protobuf.dev/programming-guides/proto3/#updating
+    for (wire, expected) in [
+      (MaxWireSeconds, MaxWireSeconds),
+      (Uint32Modulus, 0'i64),
+      (Uint32Modulus + 1, 1'i64),
+      (high(int64), MaxWireSeconds),
+      (-1'i64, MaxWireSeconds),
+    ]:
+      checkpoint("wire value " & $wire)
+      check:
+        Protobuf.encode(DurationMsg(dur: expected.seconds)) ==
+          Protobuf.encode(IntMsg(v: expected))
+        Protobuf.decode(Protobuf.encode(IntMsg(v: wire)), DurationMsg).dur ==
+          expected.seconds
+        Protobuf.decode(Protobuf.encode(IntSeqMsg(vs: @[1'i64, wire])), DurationSeqMsg).durs ==
+          @[1.seconds, expected.seconds]
 
-  test "Duration seconds overflowing int64 nanoseconds are rejected":
-    for v in [maxSecs + 1, minSecs - 1, 1'i64 shl 62, high(int64), low(int64)]:
-      expect SerializationError:
-        discard Protobuf.decode(Protobuf.encode(IntMsg(v: v)), DurationMsg)
-
-  test "seq[Duration] seconds overflowing int64 nanoseconds are rejected":
-    for v in [maxSecs + 1, minSecs - 1, 1'i64 shl 62, high(int64), low(int64)]:
-      expect SerializationError:
-        discard Protobuf.decode(Protobuf.encode(IntSeqMsg(vs: @[1, v])), DurationSeqMsg)
+  test "Duration outside uint32 seconds is clamped on encode":
+    for (dur, expected) in [
+      (-1.seconds, 0'i64),
+      (Uint32Modulus.seconds, MaxWireSeconds),
+      (InfiniteDuration, MaxWireSeconds),
+    ]:
+      checkpoint("duration " & $dur)
+      check:
+        Protobuf.encode(DurationMsg(dur: dur)) == Protobuf.encode(IntMsg(v: expected))
+        Protobuf.encode(DurationSeqMsg(durs: @[dur])) ==
+          Protobuf.encode(DurationSeqMsg(durs: @[expected.seconds]))
