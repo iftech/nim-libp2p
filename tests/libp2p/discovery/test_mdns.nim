@@ -650,6 +650,7 @@ suite "mDNS discovery":
           processed.completeOnce()
       ,
       allowMismatchedIps = true,
+      inboundResponseInterval = 0.seconds,
     )
     # The callback still receives the discovery when policy rejects its address.
     let observing = MdnsService.new(
@@ -657,6 +658,7 @@ suite "mDNS discovery":
         inc calls
         found.fire(),
       allowMismatchedIps = true,
+      inboundResponseInterval = 0.seconds,
     )
     defer:
       await observing.stop(local)
@@ -713,18 +715,17 @@ suite "mDNS discovery":
       inc completed
 
     let
-      service = MdnsService.new()
-      local = makeStandardSwitchBuilder(ma(EphemeralWildcardAddress))
-        .withMdns(
-          onPeerFound = onPeerFound,
-          maxPendingCallbacks = maxPendingCallbacks,
-          allowMismatchedIps = true,
-        )
-        .build()
+      local = makeStandardSwitchBuilder(ma(EphemeralWildcardAddress)).build()
+      service = MdnsService.new(
+        onPeerFound = onPeerFound,
+        maxPendingCallbacks = maxPendingCallbacks,
+        allowMismatchedIps = true,
+        inboundResponseInterval = 0.seconds,
+      )
     defer:
-      await local.stop()
+      await service.stop(local)
       await sender.closeWait()
-    await local.start()
+    requireStarted(service, local)
     for i in 1 .. maxPendingCallbacks:
       await sender.sendSyntheticResponse()
       checkUntilTimeout:
@@ -828,6 +829,115 @@ suite "mDNS discovery":
     # an event-loop step alone cannot rule out later network delivery.
     await sleepAsync(MdnsResponseInterval)
     check foundCount == 1
+
+  test "per-packet peer cap limits distinct peers":
+    let
+      service = MdnsService.new(maxPeersPerPacket = 1)
+      local = PeerId.random()
+      p1 = PeerInfo(peerId: PeerId.random(), addrs: @[ma(PrivateAddress)])
+      p2 = PeerInfo(peerId: PeerId.random(), addrs: @[ma(AlternatePrivateAddress)])
+      m1 = service.announcement(p1, "peer-one")
+      m2 = service.announcement(p2, "peer-two")
+    var message = m1
+    for answer in m2.answers:
+      message.answers.add(answer)
+    for record in m2.additionals:
+      message.additionals.add(record)
+    check service.peers(message, local).len == 1
+
+  test "per-packet address cap limits processed addresses":
+    let
+      service = MdnsService.new(maxAddressesPerPacket = 1)
+      local = PeerId.random()
+      peer = PeerInfo(
+        peerId: PeerId.random(),
+        addrs: @[ma(PrivateAddress), ma(AlternatePrivateAddress)],
+      )
+      message = service.announcement(peer, FixtureInstance)
+      found = service.peers(message, local)
+    check:
+      found.len == 1
+      found[0].addrs.len == 1
+
+  asyncTest "inbound response rate limit drops burst responses":
+    let
+      sender = newMulticastSender()
+      first = PeerInfo(peerId: PeerId.random(), addrs: @[ma(PrivateAddress)])
+      second = PeerInfo(peerId: PeerId.random(), addrs: @[ma(AlternatePrivateAddress)])
+      local = makeStandardSwitchBuilder(ma(EphemeralWildcardAddress)).build()
+      service =
+        MdnsService.new(allowMismatchedIps = true, inboundResponseInterval = 1.seconds)
+    defer:
+      await service.stop(local)
+      await sender.closeWait()
+    requireStarted(service, local)
+
+    await sender.sendMulticast(service.announcement(first, "first-peer"))
+    checkUntilTimeout:
+      local.peerStore[AddressBook][first.peerId] == first.addrs
+
+    await sender.sendMulticast(service.announcement(second, "second-peer"))
+    await sleepAsync(100.milliseconds)
+    check local.peerStore[AddressBook][second.peerId].len == 0
+
+  asyncTest "mDNS peer cap evicts oldest retained peer":
+    let
+      sender = newMulticastSender()
+      first = PeerInfo(peerId: PeerId.random(), addrs: @[ma(PrivateAddress)])
+      second = PeerInfo(peerId: PeerId.random(), addrs: @[ma(AlternatePrivateAddress)])
+      local = makeStandardSwitchBuilder(ma(EphemeralWildcardAddress)).build()
+      service = MdnsService.new(
+        allowMismatchedIps = true, maxMdnsPeers = 1, inboundResponseInterval = 0.seconds
+      )
+      keep = ma(PrivateQuic6Address)
+    defer:
+      await service.stop(local)
+      await sender.closeWait()
+    requireStarted(service, local)
+
+    await sender.sendMulticast(service.announcement(first, "first-peer"))
+    checkUntilTimeout:
+      local.peerStore[AddressBook][first.peerId] == first.addrs
+    local.peerStore[AddressBook].extend(first.peerId, @[keep], AddressConfidence.Medium)
+
+    await sender.sendMulticast(service.announcement(second, "second-peer"))
+    checkUntilTimeout:
+      local.peerStore[AddressBook][second.peerId] == second.addrs
+    check:
+      keep in local.peerStore[AddressBook][first.peerId]
+      ma(PrivateAddress) notin local.peerStore[AddressBook][first.peerId]
+
+  asyncTest "mDNS peer cap refreshes seen peer and evicts merged addresses":
+    let
+      sender = newMulticastSender()
+      first = PeerInfo(peerId: PeerId.random(), addrs: @[ma(PrivateAddress)])
+      firstMore = PeerInfo(peerId: first.peerId, addrs: @[ma(PrivateQuic4Address)])
+      second = PeerInfo(peerId: PeerId.random(), addrs: @[ma(AlternatePrivateAddress)])
+      local = makeStandardSwitchBuilder(ma(EphemeralWildcardAddress)).build()
+      service = MdnsService.new(
+        allowMismatchedIps = true, maxMdnsPeers = 1, inboundResponseInterval = 0.seconds
+      )
+      keep = ma(PrivateQuic6Address)
+    defer:
+      await service.stop(local)
+      await sender.closeWait()
+    requireStarted(service, local)
+
+    await sender.sendMulticast(service.announcement(first, "first-peer"))
+    checkUntilTimeout:
+      local.peerStore[AddressBook][first.peerId] == first.addrs
+    local.peerStore[AddressBook].extend(first.peerId, @[keep], AddressConfidence.Medium)
+    await sender.sendMulticast(service.announcement(firstMore, "first-peer"))
+    checkUntilTimeout:
+      local.peerStore[AddressBook][first.peerId].contains(ma(PrivateQuic4Address))
+
+    await sender.sendMulticast(service.announcement(second, "second-peer"))
+    checkUntilTimeout:
+      local.peerStore[AddressBook][second.peerId] == second.addrs
+    check:
+      keep in local.peerStore[AddressBook][first.peerId]
+      ma(PrivateAddress) notin local.peerStore[AddressBook][first.peerId]
+      ma(PrivateQuic4Address) notin local.peerStore[AddressBook][first.peerId]
 
   asyncTest "two services discover each other over multicast":
     requireMdnsMulticastRoute()
