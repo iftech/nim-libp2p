@@ -622,6 +622,21 @@ suite "AddressBook TTL / confidence":
     store.markPeerConnected(peerId1)
     check book.publicIps(peerId1) == @[parseIpAddress("1.2.3.4")]
 
+  test "publicIps parses the IP of an address only once":
+    # Set a first peer in the address book.
+    let book = makeBook(1.hours, 1.hours, 24.hours)
+    book.set(peerId1, @[addr1])
+
+    # Get the IP to create it in the cache.
+    check book.publicIps(peerId1) == @[parseIpAddress("1.2.3.4")]
+
+    # Replace the address directly in the book, to ensure that the IP comes from
+    # the cache: parsing again would return the IP of addr2.
+    book.book[peerId1][0].address = addr2
+
+    # Because the IP is in cache, `publicIps` still returns the first IP.
+    check book.publicIps(peerId1) == @[parseIpAddress("1.2.3.4")]
+
   test "pruneExpired removes only expired entries, keeps live ones":
     let book = makeBook(1.seconds, 1.hours, 24.hours)
     book.set(peerId1, @[addr1], AddressConfidence.Low)
