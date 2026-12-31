@@ -373,7 +373,10 @@ proc evictMdnsPeer(peerStore: PeerStore, peer: MdnsPeer) =
   if current.len == 0:
     return
   let live = book[peer.peerId]
-  let kept = current.filterIt(it.address notin peer.addrs and it.address in live)
+  let kept = current.filterIt(
+    it.address in live and
+      (it.address notin peer.addrs or it.confidence > AddressConfidence.Low)
+  )
   if kept.len == current.len:
     return
   discard book.del(peer.peerId)
@@ -389,6 +392,8 @@ proc retainMdnsPeer(service: MdnsService, switch: Switch, peer: MdnsPeer): bool 
     if service.mdnsPeers[i].peerId == peer.peerId:
       let prev = service.mdnsPeers[i]
       for address in prev.addrs:
+        if tracked.addrs.len >= service.maxAddressesPerPacket:
+          break
         if address notin tracked.addrs:
           tracked.addrs.add(address)
       service.mdnsPeers.delete(i)
@@ -418,8 +423,8 @@ proc handleResponse(
   if service.maxMdnsPeers <= 0:
     return
   for peer in service.peers(message, switch.peerId, source):
-    if service.retainMdnsPeer(switch, peer):
-      service.notifyPeerFound(switch, peer)
+    discard service.retainMdnsPeer(switch, peer)
+    service.notifyPeerFound(switch, peer)
 
 proc isOwnQuery(service: MdnsService, message: DnsMessage): bool =
   # Our periodic query carries our own PTR as a known answer. This also
@@ -564,5 +569,7 @@ method stop*(
   service.advertisementBytes.setLen(0)
   service.multicastLimits.clear()
   service.inboundLimits.clear()
+  for peer in service.mdnsPeers:
+    switch.peerStore.evictMdnsPeer(peer)
   service.mdnsPeers.setLen(0)
   info "mDNS discovery stopped"

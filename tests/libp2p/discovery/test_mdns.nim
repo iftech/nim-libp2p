@@ -650,6 +650,7 @@ suite "mDNS discovery":
           processed.completeOnce()
       ,
       allowMismatchedIps = true,
+      inboundResponseInterval = 0.seconds,
     )
     # The callback still receives the discovery when policy rejects its address.
     let observing = MdnsService.new(
@@ -657,6 +658,7 @@ suite "mDNS discovery":
         inc calls
         found.fire(),
       allowMismatchedIps = true,
+      inboundResponseInterval = 0.seconds,
     )
     defer:
       await observing.stop(local)
@@ -713,18 +715,17 @@ suite "mDNS discovery":
       inc completed
 
     let
-      service = MdnsService.new()
-      local = makeStandardSwitchBuilder(ma(EphemeralWildcardAddress))
-        .withMdns(
-          onPeerFound = onPeerFound,
-          maxPendingCallbacks = maxPendingCallbacks,
-          allowMismatchedIps = true,
-        )
-        .build()
+      local = makeStandardSwitchBuilder(ma(EphemeralWildcardAddress)).build()
+      service = MdnsService.new(
+        onPeerFound = onPeerFound,
+        maxPendingCallbacks = maxPendingCallbacks,
+        allowMismatchedIps = true,
+        inboundResponseInterval = 0.seconds,
+      )
     defer:
-      await local.stop()
+      await service.stop(local)
       await sender.closeWait()
-    await local.start()
+    requireStarted(service, local)
     for i in 1 .. maxPendingCallbacks:
       await sender.sendSyntheticResponse()
       checkUntilTimeout:
