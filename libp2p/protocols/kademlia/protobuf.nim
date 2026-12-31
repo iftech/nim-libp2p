@@ -73,7 +73,7 @@ type
     tMod* {.fieldNumber: 3, pint.}: Opt[UnixTimestamp]
       # field 3 - Last modification timestamp (Unix time in seconds)
     tWaitFor* {.fieldNumber: 4, ext.}: Opt[Duration]
-      # field 4 - Remaining wait time in seconds
+      # field 4 - Remaining wait time in seconds (uint32)
     signature* {.fieldNumber: 5.}: Opt[seq[byte]] # field 5 - Ed25519 signature
 
   # Register message for Service Discovery
@@ -183,7 +183,7 @@ proc toBytes*(ticket: Ticket): seq[byte] {.raises: [], gcsafe.} =
   buf.add(sha256.digest(ad).data)
   buf.add(@(toBytesBE(ticket.tInit.get(0).uint64)))
   buf.add(@(toBytesBE(ticket.tMod.get(0).uint64)))
-  buf.add(@(toBytesBE(ticket.tWaitFor.get(ZeroDuration).seconds.uint32)))
+  buf.add(@(toBytesBE(ticket.tWaitFor.get(ZeroDuration).toWireSeconds())))
   buf
 
 proc sign*(
