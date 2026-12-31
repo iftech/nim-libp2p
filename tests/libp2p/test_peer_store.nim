@@ -653,6 +653,14 @@ suite "AddressBook TTL / confidence":
     # Because the IP is in cache, `publicIps` still returns the first IP.
     check book.publicIps(peerId1) == @[parseIpAddress("1.2.3.4")]
 
+  test "publicIps returns the new IP when the address changes":
+    let book = makeBook(1.hours, 1.hours, 24.hours)
+    book.set(peerId1, @[addr1])
+    check book.publicIps(peerId1) == @[parseIpAddress("1.2.3.4")]
+
+    book.set(peerId1, @[addr2])
+    check book.publicIps(peerId1) == @[parseIpAddress("5.6.7.8")]
+
   test "pruneExpired removes only expired entries, keeps live ones":
     let book = makeBook(1.seconds, 1.hours, 24.hours)
     book.set(peerId1, @[addr1], AddressConfidence.Low)
