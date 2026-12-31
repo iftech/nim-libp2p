@@ -429,7 +429,7 @@ suite "Service Discovery Component - Advertise Discover":
     let service = makeServiceInfo("rejected-service")
     let serviceId = service.id.hashServiceId()
     let newerAd = makeAdvertisement(
-      service.id, advertiserNode.switch.localPeerInfo.privateKey, seqNo = uint64.high
+      service.id, advertiserNode.switch.privateKey, seqNo = uint64.high
     )
     # The registrar holds a newer ad from the advertiser, so it rejects each REGISTER.
     registrarNode.registrar.seedAd(serviceId, newerAd)

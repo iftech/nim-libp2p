@@ -174,6 +174,8 @@ type
     refreshServiceTablesLoop*: Future[void]
     advertiserMaintenanceLoop*: Future[void]
     localRegistrationLoop*: Future[void]
+    localRegistrationService*: ServiceId
+      ## The service whose advert `localRegistrationLoop` registers.
     serviceBootstrapFuts*: Table[ServiceId, Future[void]]
     addressRepublish*: Future[void]
     addressObserver*: PeerInfoObserver

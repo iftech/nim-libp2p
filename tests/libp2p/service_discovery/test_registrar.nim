@@ -931,7 +931,7 @@ suite "Service Discovery Registrar - request handlers":
       tWaitFor: advertExpiry,
       signature: Opt.none(seq[byte]),
     )
-    check retryTicket.sign(disco.switch.localPeerInfo.privateKey).isOk()
+    check retryTicket.sign(disco.switch.privateKey).isOk()
 
     let inMsg = kadprotobuf.Message(
       msgType: kadprotobuf.MessageType.register,
@@ -1007,7 +1007,7 @@ suite "Service Discovery Registrar - request handlers":
       tWaitFor: advertExpiry,
       signature: Opt.none(seq[byte]),
     )
-    check retryTicket.sign(disco.switch.localPeerInfo.privateKey).isOk()
+    check retryTicket.sign(disco.switch.privateKey).isOk()
 
     let inMsg = kadprotobuf.Message(
       msgType: kadprotobuf.MessageType.register,
@@ -1054,7 +1054,7 @@ suite "Service Discovery Registrar - request handlers":
       tWaitFor: advertExpiry,
       signature: Opt.none(seq[byte]),
     )
-    check retryTicket.sign(disco.switch.localPeerInfo.privateKey).isOk()
+    check retryTicket.sign(disco.switch.privateKey).isOk()
 
     let reply = disco.registerAd(serviceId, ad, ticket = Opt.some(retryTicket))
 
@@ -1320,7 +1320,7 @@ suite "Service Discovery Registrar - request handlers":
     let offered = ticket.tWaitFor.get()
     ticket.tInit = ticket.tInit.get() - offered.seconds
     ticket.tMod = ticket.tMod.get() - offered.seconds
-    check ticket.sign(disco.switch.localPeerInfo.privateKey).isOk()
+    check ticket.sign(disco.switch.privateKey).isOk()
 
     let reply = disco.registerAd(serviceId, ad, connectionIps, ticket)
 
@@ -1445,7 +1445,7 @@ suite "Service Discovery Registrar - request handlers":
       tWaitFor: 0.secs,
       signature: Opt.none(seq[byte]),
     )
-    check ticket.sign(disco.switch.localPeerInfo.privateKey).isOk()
+    check ticket.sign(disco.switch.privateKey).isOk()
 
     let regMsg = kadprotobuf.RegisterMessage(
       advertisement: adBuf,
@@ -1473,7 +1473,7 @@ suite "Service Discovery Registrar - request handlers":
       tWaitFor: 0.secs,
       signature: Opt.none(seq[byte]),
     )
-    check ticket.sign(disco.switch.localPeerInfo.privateKey).isOk()
+    check ticket.sign(disco.switch.privateKey).isOk()
 
     let inMsg = kadprotobuf.Message(
       msgType: kadprotobuf.MessageType.register,
@@ -1506,7 +1506,7 @@ suite "Service Discovery Registrar - request handlers":
       tWaitFor: 0.secs,
       signature: Opt.none(seq[byte]),
     )
-    check ticket.sign(otherDisco.switch.localPeerInfo.privateKey).isOk()
+    check ticket.sign(otherDisco.switch.privateKey).isOk()
 
     let inMsg = kadprotobuf.Message(
       msgType: kadprotobuf.MessageType.register,
@@ -1666,7 +1666,7 @@ suite "Service Discovery Registrar - request handlers":
       serviceId2 in disco.registrar.timestampService
 
     let ticket = reply.ticket.get()
-    let registrarPubKey = disco.switch.localPeerInfo.privateKey.getPublicKey().get()
+    let registrarPubKey = disco.switch.privateKey.getPublicKey().get()
     check:
       ticket.advertisement == adBytes
       ticket.tWaitFor.isSome
@@ -1731,7 +1731,7 @@ suite "Service Discovery Registrar - request handlers":
       tWaitFor: 1.secs,
       signature: Opt.none(seq[byte]),
     )
-    check ticket.sign(disco.switch.localPeerInfo.privateKey).isOk()
+    check ticket.sign(disco.switch.privateKey).isOk()
 
     let inMsg = kadprotobuf.Message(
       msgType: kadprotobuf.MessageType.register,

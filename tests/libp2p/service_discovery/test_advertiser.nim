@@ -3,7 +3,6 @@
 {.used.}
 
 import std/sequtils
-from std/times import getTime, toUnix
 import chronos, results, sets, tables
 import
   ../../../libp2p/[
@@ -17,9 +16,7 @@ import
     stream/connection,
     varint,
   ]
-import
-  ../../tools/
-    [bufferstream, crypto, fault_stream, lifecycle, multiaddress, protobuf, unittest]
+import ../../tools/[crypto, fault_stream, lifecycle, multiaddress, protobuf, unittest]
 import ./utils
 
 proc holdUntil(gate: AsyncEvent) {.async: (raises: [CancelledError]).} =
@@ -38,6 +35,33 @@ proc encodedReply(msg: Message): seq[byte] =
   ## The message with the length prefix that readLp reads.
   let encoded = msg.encode()
   @(PB.toBytes(uint64(len(encoded))).toOpenArray()) & encoded
+
+proc answerRegisterWithWait(disco: ServiceDiscovery): FaultStream =
+  ## One registrar, whose stream answers the first REGISTER with Wait and a ticket.
+  let stream = FaultStream.new(
+    reply = encodedReply(
+      Message(
+        msgType: Opt.some(MessageType.register),
+        register: Opt.some(
+          RegisterMessage(
+            status: Opt.some(RegistrationStatus.Wait),
+            # The ticket tells the task to wait 3000 s before it sends REGISTER again.
+            ticket: Opt.some(makeTicket()),
+          )
+        ),
+      )
+    )
+  )
+  # Every dial the advertiser makes gets this stream.
+  disco.switch = FaultSwitch.new(disco.switch, stream)
+
+  let registrarPeerId = PeerId.random()
+  if not disco.rtable.insert(registrarPeerId):
+    raiseAssert "cannot insert the registrar " & $registrarPeerId
+  # The advertiser sends REGISTER only to a peer with an address in the peerStore.
+  disco.switch.peerStore[AddressBook][registrarPeerId] =
+    @[makeMultiAddress("127.0.0.1")]
+  stream
 
 suite "Advertiser - republish on address change":
   teardown:
@@ -162,6 +186,30 @@ suite "Advertiser - addProvidedService":
     await disco.republishProvidedAdverts()
 
     check disco.advertiser.providedAdverts[serviceId].bytes == advert
+
+  asyncTest "a moved address keeps the registrations of a caller-supplied advertisement":
+    let disco = setupServiceDiscoveryNode()
+    let stream = disco.answerRegisterWithWait()
+    defer:
+      await disco.stopRegistrations()
+      await stream.close()
+
+    let service = makeServiceInfo()
+    check disco
+      .addProvidedService(service, Opt.some(makeAdvertisement(service.id).encode()))
+      .isOk()
+    let waitingTask = disco.advertiser.running.toSeq()[0]
+    check stream.reads > 0
+    # An advert built from this node's record, so the address change refreshes one.
+    check disco.addProvidedService(makeServiceInfo("own-service")).isOk()
+
+    disco.switch.publishTestAddresses(@[makeMultiAddress("10.0.0.2")])
+    await disco.republishProvidedAdverts()
+
+    check:
+      # The task that holds the ticket sends the next REGISTER.
+      waitingTask in disco.advertiser.running
+      not waitingTask.fut.finished()
 
   test "with empty routing table: creates table but schedules no actions":
     let disco = setupServiceDiscoveryNode()
@@ -357,88 +405,27 @@ suite "Advertiser - caller-supplied advertisement":
     check disco.startAdvertising(service, Opt.some(second)).isOk()
     check disco.advertiser.providedAdverts[serviceId].bytes == second
 
-  asyncTest "a second addProvidedService with the same ad sends REGISTER without the ticket":
-    # TODO: 3781
-    # The two nodes never start, so test streams carry the messages between them.
-    let advertiserNode = setupServiceDiscoveryNode()
-    # With an empty cache and no IP weight, the registrar makes an ad wait
-    # advertExpiry * safetyParam = 250 s.
-    let registrarNode = setupServiceDiscoveryNode(
-      discoConfig = ServiceDiscoveryConfig.new(
-        advertExpiry = 100.secs,
-        safetyParam = 2.5,
-        ipSimCoefficient = 0.0,
-        registrationWindow = 10.secs,
-      )
-    )
-
-    # The advertiser knows one registrar, so it sends every REGISTER to it.
-    let registrarPeerId = registrarNode.switch.peerId
-    check advertiserNode.rtable.insert(registrarPeerId)
-    # The advertiser sends REGISTER only to a peer with an address in the peerStore.
-    advertiserNode.switch.peerStore[AddressBook][registrarPeerId] =
-      @[makeMultiAddress("127.0.0.1")]
+  asyncTest "a second startAdvertising with the same advertisement keeps the ticket":
+    let disco = setupServiceDiscoveryNode()
+    let stream = disco.answerRegisterWithWait()
+    defer:
+      await disco.stopRegistrations()
+      await stream.close()
 
     let service = makeServiceInfo()
-    let ad = makeAdvertisement(service.id)
-    let advert = ad.encode().get()
+    let advert = makeAdvertisement(service.id).encode()
+    check disco.startAdvertising(service, Opt.some(advert)).isOk()
+    let waitingTask = disco.advertiser.running.toSeq()[0]
+    let localLoop = disco.localRegistrationLoop
+    check stream.reads > 0
 
-    # The ticket says that the ad has already waited 200 s, so the test does not wait.
-    let now = getTime().toUnix()
-    var retryTicket = Ticket(
-      advertisement: advert, tInit: now - 200, tMod: now - 100, tWaitFor: 100.secs
-    )
-    check retryTicket.sign(registrarNode.switch.localPeerInfo.privateKey).isOk()
-    # The registrar answers Wait with a new ticket for the 50 s that are left.
-    let firstWaitReply = registrarNode.registerAd(
-      service.id.hashServiceId(), ad, ticket = Opt.some(retryTicket)
-    )
+    check disco.startAdvertising(service, Opt.some(advert)).isOk()
 
-    # firstStream brings this reply to the advertiser.
-    let firstStream = FaultStream.new(
-      reply = encodedReply(
-        Message(
-          msgType: Opt.some(MessageType.register), register: Opt.some(firstWaitReply)
-        )
-      )
-    )
-    advertiserNode.switch = FaultSwitch.new(advertiserNode.switch, firstStream)
-    defer:
-      await advertiserNode.stopRegistrations()
-      await firstStream.close()
-
-    # The application advertises the ad.
-    check advertiserNode.addProvidedService(service, Opt.some(advert)).isOk()
-    let waitingTask = advertiserNode.advertiser.running.toSeq()[0]
     check:
-      # The advertiser has read the reply and holds the new ticket until its retry.
-      firstStream.reads > 0
+      # The task that holds the ticket sends the next REGISTER.
+      disco.advertiser.running.toSeq() == @[waitingTask]
       not waitingTask.fut.finished()
-
-    # firstStream is closed after its reply, so the next REGISTER needs a new stream.
-    let secondStream = ReplyStream.new()
-    FaultSwitch(advertiserNode.switch).stream = secondStream
-    defer:
-      await secondStream.close()
-      await secondStream.replies.close()
-
-    # The application advertises the same ad again before the retry.
-    check advertiserNode.addProvidedService(service, Opt.some(advert)).isOk()
-
-    # The test reads the REGISTER that the second call sent.
-    let requestBytes = await secondStream.replies.readLp(ServiceDiscoveryMaxMsgSize)
-    let request = Message.decode(requestBytes).get()
-    let registerMsg = request.register.get()
-    # The registrar answers Wait again.
-    let secondWaitReply =
-      registrarNode.registration(advertiserNode.switch.peerId, request).register.get()
-    check:
-      # The REGISTER has the same ad and no ticket.
-      registerMsg.advertisement == Opt.some(advert)
-      registerMsg.ticket.isNone()
-      # Without the ticket, the registrar counts the waiting time from zero.
-      secondWaitReply.ticket.get().tWaitFor.get() >
-        firstWaitReply.ticket.get().tWaitFor.get()
+      disco.localRegistrationLoop == localLoop
 
   test "a rejected replacement keeps the current advertisement":
     let disco = setupServiceDiscoveryNode()
@@ -715,36 +702,13 @@ suite "Advertiser - maintainRegistrations":
     # Each bucket keeps one registration.
     let conf = ServiceDiscoveryConfig.new(kRegister = 1)
     let disco = setupServiceDiscoveryNode(discoConfig = conf)
-    # Use a FaultStream to answer the REGISTER with Wait instead of a registrar node.
-    let stream = FaultStream.new(
-      reply = encodedReply(
-        Message(
-          msgType: Opt.some(MessageType.register),
-          register: Opt.some(
-            RegisterMessage(
-              status: Opt.some(RegistrationStatus.Wait),
-              # The ticket tells the task to wait 3000 s before it sends REGISTER again.
-              ticket: Opt.some(makeTicket()),
-            )
-          ),
-        )
-      )
-    )
-    # Every dial the advertiser makes gets this stream.
-    disco.switch = FaultSwitch.new(disco.switch, stream)
+    let stream = disco.answerRegisterWithWait()
     defer:
       await disco.stopRegistrations()
       await stream.close()
 
     let service = makeServiceInfo()
     let serviceId = service.id.hashServiceId()
-    # One registrar, so addProvidedService starts one remote task.
-    let registrarPeerId = PeerId.random()
-    check disco.rtable.insert(registrarPeerId)
-    # The advertiser sends REGISTER only to a peer with an address in the peerStore.
-    disco.switch.peerStore[AddressBook][registrarPeerId] =
-      @[makeMultiAddress("127.0.0.1")]
-
     # The stream never suspends, so the task reads Wait inside addProvidedService.
     check disco.addProvidedService(service).isOk()
     let waitingTask = disco.advertiser.running.toSeq()[0]

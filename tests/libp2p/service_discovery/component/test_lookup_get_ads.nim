@@ -50,11 +50,8 @@ suite "Service Discovery Component - Lookup Get Ads":
 
     let serviceName = "cached-service"
     let serviceId = serviceName.hashServiceId()
-    let adBytes = makeAdvertisement(
-        serviceName, advertiserNode.switch.localPeerInfo.privateKey
-      )
-      .encode()
-      .get()
+    let adBytes =
+      makeAdvertisement(serviceName, advertiserNode.switch.privateKey).encode().get()
 
     let regResult =
       await advertiserNode.sendRegister(registrarNode.switch.peerId, serviceId, adBytes)
@@ -101,11 +98,8 @@ suite "Service Discovery Component - Lookup Get Ads":
     await connect(relayNode, discovererNode)
 
     let serviceId = serviceName.hashServiceId()
-    let adBytes = makeAdvertisement(
-        serviceName, advertiserNode.switch.localPeerInfo.privateKey
-      )
-      .encode()
-      .get()
+    let adBytes =
+      makeAdvertisement(serviceName, advertiserNode.switch.privateKey).encode().get()
     let regResult =
       await advertiserNode.sendRegister(holderNode.switch.peerId, serviceId, adBytes)
     check regResult.isOk()
@@ -407,11 +401,8 @@ suite "Service Discovery Component - Lookup Get Ads":
     let registrarNode = setupServiceDiscoveryNode()
     let discovererNode = setupServiceDiscoveryNode()
     let serviceName = "junk-service"
-    let adBytes = makeAdvertisement(
-        serviceName, discovererNode.switch.localPeerInfo.privateKey
-      )
-      .encode()
-      .get()
+    let adBytes =
+      makeAdvertisement(serviceName, discovererNode.switch.privateKey).encode().get()
     let reply = kad_protobuf.Message(
       msgType: kad_protobuf.MessageType.getAds,
       getAds: Opt.some(

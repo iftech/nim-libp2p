@@ -284,11 +284,8 @@ suite "Service Discovery Component - Registrar Closer Peers":
     let serviceName = "service"
     let serviceId = serviceName.hashServiceId()
 
-    let confirmedAdBytes = makeAdvertisement(
-        serviceName, confirmedNode.switch.localPeerInfo.privateKey
-      )
-      .encode()
-      .get()
+    let confirmedAdBytes =
+      makeAdvertisement(serviceName, confirmedNode.switch.privateKey).encode().get()
     let confirmedResponse = await confirmedNode.sendRegister(
       registrarNode.switch.peerId, serviceId, confirmedAdBytes
     )
@@ -310,11 +307,8 @@ suite "Service Discovery Component - Registrar Closer Peers":
     check not tableAfterConfirmed.get().hasPeer(waitKey)
 
     # The cache is full so the registrar returns Wait.
-    let waitAdBytes = makeAdvertisement(
-        serviceName, waitNode.switch.localPeerInfo.privateKey
-      )
-      .encode()
-      .get()
+    let waitAdBytes =
+      makeAdvertisement(serviceName, waitNode.switch.privateKey).encode().get()
     let waitResponse =
       await waitNode.sendRegister(registrarNode.switch.peerId, serviceId, waitAdBytes)
     check:
@@ -407,8 +401,7 @@ suite "Service Discovery Component - Registrar Closer Peers":
 
     let serviceName = "service"
     let serviceId = serviceName.hashServiceId()
-    let ad =
-      makeAdvertisement(serviceName, advertiserNode.switch.localPeerInfo.privateKey)
+    let ad = makeAdvertisement(serviceName, advertiserNode.switch.privateKey)
     let adBytes = ad.encode().get()
 
     # Create RegT via a Confirmed registration before the discoverer is
