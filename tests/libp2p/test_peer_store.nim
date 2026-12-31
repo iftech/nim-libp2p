@@ -4,7 +4,7 @@
 {.used.}
 
 import std/importutils
-import std/[tables, sequtils]
+import std/[net, tables, sequtils]
 from std/times import nil
 import chronos
 import
@@ -601,6 +601,65 @@ suite "AddressBook TTL / confidence":
       lastUpdated: Moment.now() - 365.days,
     )
     check not entry.isExpired(ttls)
+
+  test "publicIps returns the IPs of connected peers and non-expired addresses":
+    let store = makeStore(1.hours, 1.hours, 24.hours)
+    let book = store[AddressBook]
+
+    # Ensure that a simple set value is returned.
+    book.set(peerId1, @[addr1])
+    check book.publicIps(peerId1) == @[parseIpAddress("1.2.3.4")]
+
+    # Ensure that an address added by `markConnected` is returned.
+    book.markConnected(peerId2, addr2)
+    check book.publicIps(peerId2) == @[parseIpAddress("5.6.7.8")]
+
+    # Ensure that the peer address is not returned when the record expires.
+    book.book[peerId1][0].lastUpdated = Moment.now() - 2.hours
+    check book.publicIps(peerId1).len == 0
+
+    # Ensure that the same peer address is returned after a connection.
+    store.markPeerConnected(peerId1)
+    check book.publicIps(peerId1) == @[parseIpAddress("1.2.3.4")]
+
+  test "publicIps ignores private, relay and DNS addresses":
+    let book = makeBook(1.hours, 1.hours, 24.hours)
+    let privateAddr = ma("/ip4/192.168.1.1/tcp/1234")
+    let relayAddr = ma("/ip4/5.6.7.8/tcp/1234/p2p/" & $peerId2 & "/p2p-circuit")
+    let dnsAddr = ma("/dns4/example.com/tcp/1234")
+
+    book.set(peerId1, @[privateAddr, relayAddr, dnsAddr])
+    check book.publicIps(peerId1).len == 0
+
+  test "publicIps returns the same IP only once":
+    # Set two addresses with the same IP and different ports.
+    let book = makeBook(1.hours, 1.hours, 24.hours)
+    book.set(peerId1, @[addr1, ma("/ip4/1.2.3.4/tcp/5678")])
+
+    check book.publicIps(peerId1) == @[parseIpAddress("1.2.3.4")]
+
+  test "publicIps parses the IP of an address only once":
+    # Set a first peer in the address book.
+    let book = makeBook(1.hours, 1.hours, 24.hours)
+    book.set(peerId1, @[addr1])
+
+    # Get the IP to create it in the cache.
+    check book.publicIps(peerId1) == @[parseIpAddress("1.2.3.4")]
+
+    # Replace the address directly in the book, to ensure that the IP comes from
+    # the cache: parsing again would return the IP of addr2.
+    book.book[peerId1][0].address = addr2
+
+    # Because the IP is in cache, `publicIps` still returns the first IP.
+    check book.publicIps(peerId1) == @[parseIpAddress("1.2.3.4")]
+
+  test "publicIps returns the new IP when the address changes":
+    let book = makeBook(1.hours, 1.hours, 24.hours)
+    book.set(peerId1, @[addr1])
+    check book.publicIps(peerId1) == @[parseIpAddress("1.2.3.4")]
+
+    book.set(peerId1, @[addr2])
+    check book.publicIps(peerId1) == @[parseIpAddress("5.6.7.8")]
 
   test "pruneExpired removes only expired entries, keeps live ones":
     let book = makeBook(1.seconds, 1.hours, 24.hours)

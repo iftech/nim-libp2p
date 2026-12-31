@@ -24,7 +24,7 @@ runnableExamples:
 {.push raises: [].}
 
 import
-  std/[algorithm, lists, tables, sets, macros, sequtils],
+  std/[algorithm, lists, tables, sets, macros, net, sequtils],
   chronos,
   ./utils/heartbeat,
   ./crypto/crypto,
@@ -39,6 +39,7 @@ import
   ./stream/connection,
   ./multistream,
   ./muxers/muxer,
+  ./wire,
   utils/opt
 
 export protocodec_converters
@@ -87,10 +88,17 @@ type
     ## Never expires regardless of how long since the last update.
     Infinite
 
+  PublicIpCache = object
+    parsed: bool ## False until the first read.
+    ip: Opt[IpAddress] ## None when the address has no public IP.
+
   AddressEntry* = object
     address*: MultiAddress
     confidence*: AddressConfidence
     lastUpdated*: Moment
+    publicIpCache: PublicIpCache
+      ## Lazy cache of the public IP of `address`, parsed on the first read,
+      ## because parsing is costly with a lot of peers.
 
   TimestampPolicy = enum
     ReplaceTimestamp
@@ -220,6 +228,19 @@ func ttlFor(ttls: AddressConfidenceTtls, confidence: AddressConfidence): Duratio
   of AddressConfidence.Medium: ttls.medium
   of AddressConfidence.High: ttls.high
   of AddressConfidence.Infinite: ZeroDuration
+
+func init*(
+    T: type AddressEntry,
+    address: MultiAddress,
+    confidence: AddressConfidence,
+    lastUpdated: Moment,
+): T =
+  T(address: address, confidence: confidence, lastUpdated: lastUpdated)
+
+func publicIp(entry: var AddressEntry): Opt[IpAddress] =
+  if not entry.publicIpCache.parsed:
+    entry.publicIpCache = PublicIpCache(parsed: true, ip: entry.address.publicIp())
+  entry.publicIpCache.ip
 
 proc isExpired*(entry: AddressEntry, ttls: AddressConfidenceTtls): bool =
   ## Returns true only when the TTL is positive and the elapsed time exceeds it.
@@ -470,10 +491,8 @@ func replacementEntries(
         newEntries.findWithAddress(normalized) >= 0:
       preserved.excl(normalized)
       newEntries.upsert(
-        AddressEntry(
-          address: normalized,
-          confidence: higherConfidence(prevConf, normalized, confidence),
-          lastUpdated: now,
+        AddressEntry.init(
+          normalized, higherConfidence(prevConf, normalized, confidence), now
         ),
         ReplaceTimestamp,
       )
@@ -486,6 +505,7 @@ func replacementEntries(
           address: normalized,
           confidence: entry.confidence,
           lastUpdated: entry.lastUpdated,
+          publicIpCache: entry.publicIpCache,
         ),
         KeepLatestTimestamp,
       )
@@ -525,6 +545,23 @@ proc `[]`*(addressBook: AddressBook, peerId: PeerId): seq[MultiAddress] =
     it.address
   )
 
+proc publicIps*(addressBook: AddressBook, peerId: PeerId): seq[IpAddress] =
+  ## Return the public IPs of the non-expired addresses for `peerId`.
+  var ips: seq[IpAddress]
+  # `withValue` exposes the entries as references, so we can update them directly.
+  addressBook.book.withValue(peerId, entries):
+    for entry in entries[].mitems:
+      if not addressBook.isLive(peerId, entry):
+        continue
+
+      let ip = entry.publicIp().valueOr:
+        continue
+
+      if ip notin ips:
+        ips.add(ip)
+
+  return ips
+
 func entries*(addressBook: AddressBook, peerId: PeerId): seq[AddressEntry] =
   ## Return the raw entry list for `peerId`, including expired entries.
   addressBook.book.getOrDefault(peerId)
@@ -544,9 +581,7 @@ proc markConnected*(addressBook: AddressBook, peerId: PeerId, ma: MultiAddress) 
   let now = Moment.now()
   var entries = addressBook.book.getOrDefault(peerId)
   entries.upsert(
-    AddressEntry(
-      address: ma.stripPeerId(), confidence: AddressConfidence.High, lastUpdated: now
-    ),
+    AddressEntry.init(ma.stripPeerId(), AddressConfidence.High, now),
     ReplaceTimestamp,
     forceInsert = true,
   )
@@ -575,15 +610,13 @@ proc extend*(
         address: entry.address.stripPeerId(),
         confidence: entry.confidence,
         lastUpdated: entry.lastUpdated,
+        publicIpCache: entry.publicIpCache,
       ),
       KeepLatestTimestamp,
     )
   for ma in addrs:
     let normalized = ma.stripPeerId()
-    entries.upsert(
-      AddressEntry(address: normalized, confidence: confidence, lastUpdated: now),
-      ReplaceTimestamp,
-    )
+    entries.upsert(AddressEntry.init(normalized, confidence, now), ReplaceTimestamp)
   if entries.len > 0: # empty only when previous and addrs are both empty
     addressBook.storeEntries(key, entries)
 

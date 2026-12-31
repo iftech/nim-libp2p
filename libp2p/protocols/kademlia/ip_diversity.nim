@@ -44,9 +44,7 @@ func uniquePublicIps(addrs: openArray[MultiAddress]): seq[IpAddress] =
   var ipv4s: HashSet[array[4, byte]]
   var ipv6s: HashSet[array[16, byte]]
   for ma in addrs:
-    if not ma.isPublicMA():
-      continue
-    let ip = ma.getIp().valueOr:
+    let ip = ma.publicIp().valueOr:
       continue
     case ip.family
     of IpAddressFamily.IPv4:
@@ -60,7 +58,7 @@ func uniquePublicIps(addrs: openArray[MultiAddress]): seq[IpAddress] =
 proc diversityPeer(
     addressBook: AddressBook, peerId: PeerId, sameBucket: bool
 ): DiversityPeer =
-  DiversityPeer(ips: addressBook[peerId].uniquePublicIps(), sameBucket: sameBucket)
+  DiversityPeer(ips: addressBook.publicIps(peerId), sameBucket: sameBucket)
 
 proc diversityPeers(
     addressBook: AddressBook,
