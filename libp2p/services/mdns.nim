@@ -21,6 +21,10 @@ const
   MdnsMaxQueryInterval* = (int64(high(uint32)) div 2).seconds
   MdnsResponseInterval* = 1.seconds
   MdnsDefaultMaxPendingCallbacks* = 10
+  MdnsDefaultMaxPeersPerPacket* = 32
+  MdnsDefaultMaxAddressesPerPacket* = 64
+  MdnsDefaultMaxMdnsPeers* = 256
+  MdnsDefaultInboundResponseInterval* = 1.seconds
   RecordTtl = 120'u32
   P2pCodec = multiCodec("p2p")
   ExcludedProtocols = [
@@ -56,6 +60,12 @@ type
     advertisement: DnsMessage
     advertisementBytes: seq[byte]
     multicastLimits: ref InterfaceLimits
+    maxPeersPerPacket: int
+    maxAddressesPerPacket: int
+    maxMdnsPeers: int
+    inboundResponseInterval: Duration
+    inboundLimits: ref InboundLimits
+    mdnsPeers: seq[MdnsPeer]
 
 logScope:
   topics = "libp2p mdns"
@@ -76,6 +86,10 @@ proc new*(
     networkInterfaceProvider: NetworkInterfaceProvider = getAddresses,
     maxPendingCallbacks: int = MdnsDefaultMaxPendingCallbacks,
     allowMismatchedIps = false,
+    maxPeersPerPacket: int = MdnsDefaultMaxPeersPerPacket,
+    maxAddressesPerPacket: int = MdnsDefaultMaxAddressesPerPacket,
+    maxMdnsPeers: int = MdnsDefaultMaxMdnsPeers,
+    inboundResponseInterval: Duration = MdnsDefaultInboundResponseInterval,
 ): T =
   ## A custom service name isolates applications on the same LAN.
   ## 
@@ -99,6 +113,11 @@ proc new*(
   doAssert queryInterval >= MdnsMinQueryInterval and
     queryInterval <= MdnsMaxQueryInterval, "mDNS query interval is out of range"
   doAssert maxPendingCallbacks >= 0, "mDNS callback limit cannot be negative"
+  doAssert maxPeersPerPacket >= 0, "mDNS per-packet peer cap cannot be negative"
+  doAssert maxAddressesPerPacket >= 0, "mDNS per-packet address cap cannot be negative"
+  doAssert maxMdnsPeers >= 0, "mDNS peer cap cannot be negative"
+  doAssert inboundResponseInterval >= ZeroDuration,
+    "mDNS inbound response interval cannot be negative"
   let name =
     try:
       let name = serviceName.toDnsName() & @["local"]
@@ -109,8 +128,11 @@ proc new*(
       raiseAssert "Invalid mDNS service name: " & exc.msg
 
   let limits = newInterfaceLimits()
+  let inbound = newInboundLimits()
   proc interfacesChanged(indices: seq[uint32]) {.gcsafe, raises: [].} =
-    limits.prune(indices, Moment.now())
+    let now = Moment.now()
+    limits.prune(indices, now)
+    inbound.prune(indices, now)
 
   return T(
     allowMismatchedIps: allowMismatchedIps,
@@ -121,6 +143,11 @@ proc new*(
     network:
       MdnsNetwork.new(networkInterfaceProvider, onInterfacesChanged = interfacesChanged),
     multicastLimits: limits,
+    maxPeersPerPacket: maxPeersPerPacket,
+    maxAddressesPerPacket: maxAddressesPerPacket,
+    maxMdnsPeers: maxMdnsPeers,
+    inboundResponseInterval: inboundResponseInterval,
+    inboundLimits: inbound,
   )
 
 func normalizedHost(address: TransportAddress): TransportAddress =
@@ -230,38 +257,51 @@ proc decodePeers(
       shortInstances.incl(record.target[0].toLowerAscii())
 
   var grouped: Table[PeerId, seq[MultiAddress]]
-  proc collect(records: openArray[DnsRecord]) =
-    for record in records:
-      if record.kind != TXT or record.ttl == 0:
-        continue
-      let matchesService =
-        if record.name.len == 1:
-          record.name[0].toLowerAscii() in shortInstances
-        else:
-          record.name.len == service.serviceName.len + 1 and
-            sameName(record.name[1 .. ^1], service.serviceName)
-      if not matchesService:
-        continue
-      for text in record.strings:
-        if not text.startsWith("dnsaddr="):
+  var order: seq[PeerId]
+  var processedAddresses = 0
+  block collectRecords:
+    template collect(records: openArray[DnsRecord]) =
+      for record in records:
+        if record.kind != TXT or record.ttl == 0:
           continue
-        let address = MultiAddress.init(text[8 .. ^1]).valueOr:
+        let matchesService =
+          if record.name.len == 1:
+            record.name[0].toLowerAscii() in shortInstances
+          else:
+            record.name.len == service.serviceName.len + 1 and
+              sameName(record.name[1 .. ^1], service.serviceName)
+        if not matchesService:
           continue
-        let (id, base) = parseFullAddress(address).valueOr:
-          continue
-        if id == self:
-          continue
-        if base.contains(P2pCodec).get(false) or not suitable(base, requiredIp):
-          continue
-        let addresses = addr grouped.mgetOrPut(id, @[])
-        if base notin addresses[]:
-          addresses[].add(base)
+        for text in record.strings:
+          if not text.startsWith("dnsaddr="):
+            continue
+          if processedAddresses >= service.maxAddressesPerPacket:
+            break collectRecords
+          let address = MultiAddress.init(text[8 .. ^1]).valueOr:
+            continue
+          let (id, base) = parseFullAddress(address).valueOr:
+            continue
+          if id == self:
+            continue
+          if base.contains(P2pCodec).get(false) or not suitable(base, requiredIp):
+            continue
+          if not grouped.hasKey(id):
+            if grouped.len >= service.maxPeersPerPacket:
+              processedAddresses.inc
+              continue
+          elif base in grouped[id]:
+            continue
+          if not grouped.hasKey(id):
+            grouped[id] = @[]
+            order.add(id)
+          processedAddresses.inc
+          grouped[id].add(base)
 
-  collect(message.answers)
-  collect(message.additionals)
+    collect(message.answers)
+    collect(message.additionals)
   var found: seq[MdnsPeer]
-  for id, addresses in grouped.pairs:
-    found.add(MdnsPeer(peerId: id, addrs: addresses))
+  for id in order:
+    found.add(MdnsPeer(peerId: id, addrs: grouped[id]))
   return found
 
 proc peers*(service: MdnsService, message: DnsMessage, self: PeerId): seq[MdnsPeer] =
@@ -321,10 +361,45 @@ proc maintain(service: MdnsService) {.async: (raises: [CancelledError]).} =
     if remaining > 0.seconds:
       await sleepAsync(remaining)
 
-proc storeDiscovery(peerStore: PeerStore, peer: MdnsPeer) =
+proc storeDiscovery(peerStore: PeerStore, peer: MdnsPeer): seq[MultiAddress] =
   let addrs =
     peerStore.addressPolicy.dialableAddrs(peer.addrs, peerStore.allowUndialableAddrs)
   peerStore[AddressBook].extend(peer.peerId, addrs, AddressConfidence.Low)
+  addrs
+
+proc evictMdnsPeer(peerStore: PeerStore, peer: MdnsPeer) =
+  let book = peerStore[AddressBook]
+  let current = book.entries(peer.peerId)
+  if current.len == 0:
+    return
+  let live = book[peer.peerId]
+  let kept = current.filterIt(it.address notin peer.addrs and it.address in live)
+  if kept.len == current.len:
+    return
+  discard book.del(peer.peerId)
+  for entry in kept:
+    book.extend(peer.peerId, @[entry.address], entry.confidence)
+
+proc retainMdnsPeer(service: MdnsService, switch: Switch, peer: MdnsPeer): bool =
+  let stored = switch.peerStore.storeDiscovery(peer)
+  if stored.len == 0:
+    return false
+  var tracked = MdnsPeer(peerId: peer.peerId, addrs: stored)
+  for i in 0 ..< service.mdnsPeers.len:
+    if service.mdnsPeers[i].peerId == peer.peerId:
+      let prev = service.mdnsPeers[i]
+      for address in prev.addrs:
+        if address notin tracked.addrs:
+          tracked.addrs.add(address)
+      service.mdnsPeers.delete(i)
+      service.mdnsPeers.add(tracked)
+      return true
+  service.mdnsPeers.add(tracked)
+  while service.mdnsPeers.len > service.maxMdnsPeers:
+    let evicted = service.mdnsPeers[0]
+    service.mdnsPeers.delete(0)
+    switch.peerStore.evictMdnsPeer(evicted)
+  true
 
 proc notifyPeerFound(service: MdnsService, switch: Switch, peer: MdnsPeer) =
   if service.onPeerFound.isNil:
@@ -340,9 +415,11 @@ proc notifyPeerFound(service: MdnsService, switch: Switch, peer: MdnsPeer) =
 proc handleResponse(
     service: MdnsService, switch: Switch, message: DnsMessage, source: TransportAddress
 ) =
+  if service.maxMdnsPeers <= 0:
+    return
   for peer in service.peers(message, switch.peerId, source):
-    switch.peerStore.storeDiscovery(peer)
-    service.notifyPeerFound(switch, peer)
+    if service.retainMdnsPeer(switch, peer):
+      service.notifyPeerFound(switch, peer)
 
 proc isOwnQuery(service: MdnsService, message: DnsMessage): bool =
   # Our periodic query carries our own PTR as a known answer. This also
@@ -423,6 +500,10 @@ proc received(
       return
 
   if message.response:
+    if not service.inboundLimits.acquire(
+      context.interfaceIndex, Moment.now(), service.inboundResponseInterval
+    ):
+      return
     service.handleResponse(switch, message, context.remote)
   else:
     await service.handleQuery(message, context)
@@ -482,4 +563,6 @@ method stop*(
   service.advertisement = default(DnsMessage)
   service.advertisementBytes.setLen(0)
   service.multicastLimits.clear()
+  service.inboundLimits.clear()
+  service.mdnsPeers.setLen(0)
   info "mDNS discovery stopped"

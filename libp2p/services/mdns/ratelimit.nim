@@ -17,8 +17,14 @@ type
   InterfaceLimits* = object
     entries: Table[uint32, ref MulticastLimits]
 
+  InboundLimits* = object
+    entries: Table[uint32, Moment]
+
 proc newInterfaceLimits*(): ref InterfaceLimits =
   new(InterfaceLimits)
+
+proc newInboundLimits*(): ref InboundLimits =
+  new(InboundLimits)
 
 proc get*(limits: ref InterfaceLimits, index: uint32): ref MulticastLimits =
   var entry = limits.entries.getOrDefault(index)
@@ -53,3 +59,24 @@ proc finish*(
   if sent:
     limits.families[ipv6].nextResponse = now + interval
   limits.families[ipv6].pending = false
+
+proc acquire*(
+    limits: ref InboundLimits, index: uint32, now: Moment, interval: Duration
+): bool =
+  if interval <= ZeroDuration:
+    return true
+  if limits.entries.hasKey(index) and now < limits.entries[index]:
+    return false
+  limits.entries[index] = now + interval
+  true
+
+proc prune*(limits: ref InboundLimits, indices: openArray[uint32], now: Moment) =
+  var removed: seq[uint32]
+  for index, nextAccept in limits.entries.pairs:
+    if index notin indices and now >= nextAccept:
+      removed.add(index)
+  for index in removed:
+    limits.entries.del(index)
+
+proc clear*(limits: ref InboundLimits) =
+  limits.entries.clear()
