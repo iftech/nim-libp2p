@@ -177,6 +177,9 @@ proc isPublicMA*(ma: MultiAddress): bool =
   isGlobalMA(ma)
 
 func publicIp*(ma: MultiAddress): Opt[IpAddress] =
+  ## Return the IP of `ma` if it is public.
+  ## A relay address is ignored because its IP is the IP of the relay, not of the
+  ## peer. A DNS address is ignored because it contains a name, not an IP.
   if not ma.isPublicMA():
     return Opt.none(IpAddress)
   ma.getIp()
