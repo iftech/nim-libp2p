@@ -610,7 +610,7 @@ suite "AddressBook TTL / confidence":
     book.set(peerId1, @[addr1])
     check book.publicIps(peerId1) == @[parseIpAddress("1.2.3.4")]
 
-    # Ensure that a new connected peer address is returned.
+    # Ensure that an address added by `markConnected` is returned.
     book.markConnected(peerId2, addr2)
     check book.publicIps(peerId2) == @[parseIpAddress("5.6.7.8")]
 
@@ -620,6 +620,22 @@ suite "AddressBook TTL / confidence":
 
     # Ensure that the same peer address is returned after a connection.
     store.markPeerConnected(peerId1)
+    check book.publicIps(peerId1) == @[parseIpAddress("1.2.3.4")]
+
+  test "publicIps ignores private, relay and DNS addresses":
+    let book = makeBook(1.hours, 1.hours, 24.hours)
+    let privateAddr = ma("/ip4/192.168.1.1/tcp/1234")
+    let relayAddr = ma("/ip4/5.6.7.8/tcp/1234/p2p/" & $peerId2 & "/p2p-circuit")
+    let dnsAddr = ma("/dns4/example.com/tcp/1234")
+
+    book.set(peerId1, @[privateAddr, relayAddr, dnsAddr])
+    check book.publicIps(peerId1).len == 0
+
+  test "publicIps returns the same IP only once":
+    # Set two addresses with the same IP and different ports.
+    let book = makeBook(1.hours, 1.hours, 24.hours)
+    book.set(peerId1, @[addr1, ma("/ip4/1.2.3.4/tcp/5678")])
+
     check book.publicIps(peerId1) == @[parseIpAddress("1.2.3.4")]
 
   test "publicIps parses the IP of an address only once":
