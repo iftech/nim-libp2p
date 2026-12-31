@@ -245,11 +245,6 @@ func higherConfidence(
   ## A previously verified (High/Infinite) address is never downgraded.
   max(prevConf.getOrDefault(ma, incoming), incoming)
 
-func publicIp*(ma: MultiAddress): Opt[IpAddress] =
-  if not ma.isPublicMA():
-    return Opt.none(IpAddress)
-  ma.getIp()
-
 func findWithAddress(entries: openArray[AddressEntry], ma: MultiAddress): int =
   for i, e in entries:
     if e.address == ma:

@@ -6,7 +6,7 @@
 
 import std/[sequtils, net, sets]
 import results
-import ../../[peerid, peerstore, multiaddress]
+import ../../[peerid, peerstore, multiaddress, wire]
 import ./[types, routing_table]
 
 {.push raises: [].}

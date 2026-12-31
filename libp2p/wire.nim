@@ -176,6 +176,11 @@ proc isPublicMA*(ma: MultiAddress): bool =
 
   isGlobalMA(ma)
 
+func publicIp*(ma: MultiAddress): Opt[IpAddress] =
+  if not ma.isPublicMA():
+    return Opt.none(IpAddress)
+  ma.getIp()
+
 proc isCircuitRelayMA*(ma: MultiAddress): bool =
   if ma.contains(multiCodec("p2p-circuit")).get(false):
     return true
