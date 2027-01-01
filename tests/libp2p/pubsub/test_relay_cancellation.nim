@@ -50,6 +50,6 @@ suite "GossipSub relay cancellation":
       await gossip.rpcHandler(peer, rpc.encode(false))
       check peer.queuedBytes(MessagePriority.Low) == 1
       conn.releasePendingWrites()
-      checkUntilTimeout:
-        conn.writes == @[@[0.byte], @[4.byte]]
+      await conn.waitForWrite(@[4.byte])
+      check conn.writes == @[@[0.byte], @[4.byte]]
       check peer.cancelQueuedRelay(salted) == 0

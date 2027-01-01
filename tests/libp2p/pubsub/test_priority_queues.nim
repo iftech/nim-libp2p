@@ -32,12 +32,17 @@ proc callbacksDrained(
   fut.addCallback(continuation, cast[pointer](drained))
   drained
 
-proc newDisconnectRecorder(disconnectRequested: ref bool): OnEvent =
+proc newDisconnectRecorder(
+    disconnectRequested: ref bool,
+    requested: Future[void].Raising([CancelledError]) = nil,
+): OnEvent =
   proc recordDisconnect(
       peer: PubSubPeer, event: PubSubPeerEvent
   ) {.gcsafe, raises: [].} =
     if event.kind == PubSubPeerEventKind.DisconnectionRequested:
       disconnectRequested[] = true
+      if not requested.isNil():
+        requested.completeOnce()
 
   recordDisconnect
 
@@ -136,8 +141,8 @@ suite "Priority queue behavior":
 
     conn.releasePendingWrites()
 
-    checkUntilTimeout:
-      conn.writes == @[highMsg, mediumMsgs[0], mediumMsgs[1]]
+    await conn.waitForWrite(mediumMsgs[1])
+    check conn.writes == @[highMsg, mediumMsgs[0], mediumMsgs[1]]
 
     check:
       not disconnectRequestedForTest[]
@@ -172,8 +177,8 @@ suite "Priority queue behavior":
 
     conn.releasePendingWrites()
 
-    checkUntilTimeout:
-      conn.writes == @[highMsg, lowMsgs[0], lowMsgs[1]]
+    await conn.waitForWrite(lowMsgs[1])
+    check conn.writes == @[highMsg, lowMsgs[0], lowMsgs[1]]
 
     check:
       not disconnectRequestedForTest[]
@@ -219,8 +224,8 @@ suite "Priority queue behavior":
 
     conn.releasePendingWrites()
 
-    checkUntilTimeout:
-      conn.writes == @[highMsg, keptMsg]
+    await conn.waitForWrite(keptMsg)
+    check conn.writes == @[highMsg, keptMsg]
 
   asyncTest "Cancelling repeated IDs preserves FIFO and frees queue capacity":
     let peer = createTestPeer(maxLow = 5)
@@ -246,8 +251,8 @@ suite "Priority queue behavior":
     check peer.queuedBytes(Low) == 2
     check peer.outboundQueue.evictableBytes[Low] == 2
     conn.releasePendingWrites()
-    checkUntilTimeout:
-      conn.writes == @[@[0.byte], @[2.byte], @[4.byte]]
+    await conn.waitForWrite(@[4.byte])
+    check conn.writes == @[@[0.byte], @[2.byte], @[4.byte]]
     check peer.cancelQueuedRelay(id) == 0
 
   asyncTest "Evicting a relay updates its ID bucket before cancellation":
@@ -296,8 +301,8 @@ suite "Priority queue behavior":
       peer.outboundQueue.evictableBytes[Low] == 2
       peer.slowPeerPenalty == 0
     conn.releasePendingWrites()
-    checkUntilTimeout:
-      conn.writes == @[@[0.byte], @[8.byte], @[9.byte]]
+    await conn.waitForWrite(@[9.byte])
+    check conn.writes == @[@[0.byte], @[8.byte], @[9.byte]]
     check peer.cancelQueuedRelay(b) == 0
     await peer.stopTasks()
     check peer.queuedBytes() == 0
@@ -312,6 +317,7 @@ suite "Priority queue behavior":
     let
       highMsg = @[1'u8, 2, 3]
       unwantedMsg = @[30'u8, 0, 0]
+      lastMsg = @[31'u8, 0, 0]
       unwantedId = testSaltedId(3)
 
     var queuedHighMsg = highMsg
@@ -333,11 +339,12 @@ suite "Priority queue behavior":
     check peer.cancelQueuedRelay(testSaltedId(99)) == 0
     check peer.cancelQueuedRelay(unwantedId) == unwantedMsg.len
     check peer.queuedBytes(Low) == 0
+    await peer.sendEncoded(lastMsg, Low)
 
     conn.releasePendingWrites()
 
-    checkUntilTimeout:
-      conn.writes == @[highMsg]
+    await conn.waitForWrite(lastMsg)
+    check conn.writes == @[highMsg, lastMsg]
 
   asyncTest "Empty queues fast-path medium and low sends while returning completed futures":
     let mediumPeer = createTestPeer()
@@ -364,9 +371,7 @@ suite "Priority queue behavior":
     let mediumDrain = callbacksDrained(mediumConn.pendingWrites[0])
     let lowDrain = callbacksDrained(lowConn.pendingWrites[0])
 
-    checkUntilTimeout:
-      mediumDrain.finished
-      lowDrain.finished
+    await allFutures(mediumDrain, lowDrain)
 
   asyncTest "Empty and oversized messages are dropped before any queue logic":
     const maxSize = 100
@@ -793,17 +798,19 @@ suite "Priority queue byte budgets":
       let priority = priorityValue
       let peer = createTestPeer(maxOutboundBytes = 16)
       let conn = peer.stallSendStream()
-      await peer.sendEncoded(@[9'u8], High)
-      await peer.sendEncoded(newSeq[byte](15), priority)
+      let highMsg = @[9'u8]
+      let heldMsg = newSeq[byte](15)
+      await peer.sendEncoded(highMsg, High)
+      await peer.sendEncoded(heldMsg, priority)
       await sleepAsync(1.milliseconds)
       check peer.queuedBytes(priority) == 15
       await peer.sendEncoded(@[4'u8], priority)
       check peer.slowPeerPenalty == 1.0
 
       conn.pendingWrites[0].complete()
-      checkUntilTimeout:
-        conn.pendingWrites.len == 2
+      await conn.waitForWrite(heldMsg)
       check:
+        conn.writes == @[highMsg, heldMsg]
         peer.queuedBytes(High) == 0
         peer.queuedBytes(priority) == 15
         # the worker popped the message, so eviction can no longer free its bytes
@@ -1226,8 +1233,8 @@ suite "Shared control and topic queue budgets":
         peer.slowPeerPenalty == 0
 
   asyncTest "invalid accounting in a pending control write stays local to its peer":
-    let disconnected = new bool
-    let peer = createTestPeer(onEvent = newDisconnectRecorder(disconnected))
+    let requested = Future[void].Raising([CancelledError]).init("requested")
+    let peer = createTestPeer(onEvent = newDisconnectRecorder(new bool, requested))
     let conn = peer.stallSendStream()
     let healthy = createTestPeer()
     let healthyConn = healthy.stallSendStream()
@@ -1240,8 +1247,7 @@ suite "Shared control and topic queue budgets":
     await peer.sendEncoded(@[2.byte], High)
     peer.outboundQueue.bytes[High] = 0
     conn.releasePendingWrites()
-    checkUntilTimeout:
-      disconnected[]
+    await requested
     await healthy.sendEncoded(@[3.byte], High)
     check:
       peer.outboundQueue.failed
