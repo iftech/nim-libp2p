@@ -95,8 +95,7 @@ suite "KadDHT - Probe backoff":
     let peer = PeerInfo(peerId: PeerId.random(), addrs: deadAddrs(59999))
 
     kad.admitPeers(@[peer])
-    checkUntilTimeout:
-      kad.admissionProbes.len == 0
+    await kad.drainAdmissionProbes()
     check kad.probeFailures.getOrDefault(peer.peerId).count == 1
 
     kad.admitPeers(@[peer])
@@ -110,8 +109,7 @@ suite "KadDHT - Probe backoff":
     let peerId = PeerId.random()
 
     kad.admitPeers(@[PeerInfo(peerId: peerId, addrs: deadAddrs(59999))])
-    checkUntilTimeout:
-      kad.admissionProbes.len == 0
+    await kad.drainAdmissionProbes()
 
     kad.admitPeers(@[PeerInfo(peerId: peerId, addrs: deadAddrs(59998))])
     check kad.admissionProbes.len == 1
@@ -128,7 +126,8 @@ suite "KadDHT - Probe backoff":
       ProbeFailure(count: 2, until: Moment.now() - 1.seconds)
     kads[0].admitPeers(@[PeerInfo(peerId: peerId, addrs: kads[1].switch.peerAddrs)])
 
-    checkUntilTimeout:
+    await kads[0].drainAdmissionProbes()
+    check:
       kads[0].hasKey(peerId.toKey())
       not kads[0].probeFailures.hasKey(peerId)
 
@@ -145,8 +144,7 @@ suite "KadDHT - Probe backoff":
     check kads[0].admissionProbes.len == 1
 
     serviceTable.detachAll()
-    checkUntilTimeout:
-      kads[0].admissionProbes.len == 0
+    await kads[0].drainAdmissionProbes()
 
     check:
       not serviceTable.contains(peerId.toKey())

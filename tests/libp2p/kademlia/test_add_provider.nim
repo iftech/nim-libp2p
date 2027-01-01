@@ -82,9 +82,10 @@ suite "KadDHT - Add Provider":
     checkUntilTimeout:
       kads[0].providerCount() == 2
 
-    # provider records expired and evicted after expiration time
-    checkUntilTimeout:
-      kads[0].providerCount() == 0
+    # `UnixTimestamp.after` rounds the expiry up to a whole second.
+    const expiryRounding = 1.seconds
+    kads[0].backdateExpiry(TestProviderExpirationInterval + expiryRounding)
+    check kads[0].providerCount() == 0
 
   asyncTest "Record with a past expiry is pruned":
     let kad = setupKad()
@@ -96,7 +97,7 @@ suite "KadDHT - Add Provider":
     kad.seedProvider(key, Peer(id: expiredId.getBytes()), UnixTimestamp.now() - 1)
     kad.seedProvider(key, Peer(id: liveId.getBytes()))
 
-    checkUntilTimeout:
+    check:
       kad.providerCount() == 1
       kad.hasProvider(key, liveId)
       not kad.hasProvider(key, expiredId)
@@ -619,8 +620,7 @@ suite "KadDHT - Add Provider":
     sender.nsEstimator.seedLinearMeasurements(1000)
 
     let pending = sender.addProvider(receiver.rtable.selfId.toCid())
-    checkUntilTimeout:
-      receiver.handleAddProviderCalls > 0
+    await receiver.handleAddProviderStarted
     check not pending.finished()
     let owned = sender.provideTasks
     check owned.len > 0

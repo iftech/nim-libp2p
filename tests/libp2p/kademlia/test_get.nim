@@ -222,8 +222,8 @@ suite "KadDHT Get":
 
     # kads[2] should discover kads[1] through the closerPeers in the response
     check record.isErr()
-    checkUntilTimeout:
-      kads[2].hasKey(kads[1].rtable.selfId)
+    await kads[2].drainAdmissionProbes()
+    check kads[2].hasKey(kads[1].rtable.selfId)
 
   asyncTest "Get follows empty replies to find a value":
     let kads = setupKadSwitches(3)
@@ -293,8 +293,8 @@ suite "KadDHT Get":
 
     # kads[2] should discover kads[1] through the closerPeers in the response.
     check record.get().value == value
-    checkUntilTimeout:
-      kads[2].hasKey(kads[1].rtable.selfId)
+    await kads[2].drainAdmissionProbes()
+    check kads[2].hasKey(kads[1].rtable.selfId)
 
   asyncTest "Quorum handling is ignored if quorum is 0 or 1":
     let kads = setupKadSwitches(
