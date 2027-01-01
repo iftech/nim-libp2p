@@ -11,15 +11,17 @@ type StallServer* = ref object
   ## A remote that accepts and never speaks: the dialer blocks in the handshake.
   server: StreamServer
   accepted: seq[StreamTransport]
+  firstAccept: AsyncEvent
   address*: MultiAddress
 
 proc startStallServer*(): StallServer =
-  let stall = StallServer()
+  let stall = StallServer(firstAccept: newAsyncEvent())
 
   proc acceptAndStall(
       server: StreamServer, client: StreamTransport
   ) {.async: (raises: []).} =
     stall.accepted.add(client)
+    stall.firstAccept.fire()
 
   stall.server =
     createStreamServer(initTAddress("127.0.0.1:0"), acceptAndStall, {ReuseAddr})
@@ -30,8 +32,7 @@ proc startStallServer*(): StallServer =
 
 proc waitAccepted*(stall: StallServer) {.async: (raises: [CancelledError]).} =
   ## Wait for the accept: a fixed delay races the next dial on a slow runner.
-  while stall.accepted.len == 0:
-    await sleepAsync(10.milliseconds)
+  await stall.firstAccept.wait()
 
 proc waitClosed*(stall: StallServer) {.async: (raises: [CancelledError]).} =
   ## Wait for the dialer to close the first accepted connection.

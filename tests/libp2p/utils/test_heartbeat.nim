@@ -13,14 +13,16 @@ when not defined(macosx):
   suite "Heartbeat":
     asyncTest "simple heartbeat":
       var i = 0
+      let tenthTick = newAsyncEvent()
       proc t() {.async.} =
         heartbeat "shouldn't see this", 50.milliseconds:
           i.inc()
+          if i == 10:
+            tenthTick.fire()
 
       let start = Moment.now()
       let hb = t()
-      checkUntilTimeoutCustom(5.seconds, 5.milliseconds):
-        i >= 10
+      await tenthTick.wait()
       let elapsed = Moment.now() - start
       await hb.cancelAndWait()
 
@@ -29,17 +31,19 @@ when not defined(macosx):
 
     asyncTest "change heartbeat period on the fly":
       var i = 0
+      let ninthTick = newAsyncEvent()
       proc t() {.async.} =
         var period = 30.milliseconds
         heartbeat "shouldn't see this", period:
           i.inc()
           if i >= 4:
             period = 75.milliseconds
+          if i == 9:
+            ninthTick.fire()
 
       let start = Moment.now()
       let hb = t()
-      checkUntilTimeoutCustom(5.seconds, 5.milliseconds):
-        i >= 9
+      await ninthTick.wait()
       let elapsed = Moment.now() - start
       await hb.cancelAndWait()
 

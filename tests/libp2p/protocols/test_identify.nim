@@ -26,6 +26,7 @@ import
     routing_record,
     muxers/mplex/mplex,
     stream/bridgestream,
+    utils/future,
   ]
 import ../../../libp2p/protocols/identify {.all.}
 import ../../tools/[unittest, crypto, multiaddress, switch_builder]
@@ -314,14 +315,17 @@ suite "Identify":
       identifyPush1 {.threadvar.}: IdentifyPush
       identifyPush2 {.threadvar.}: IdentifyPush
       stream {.threadvar.}: Stream
+      store1Updated {.threadvar.}: Future[void]
 
     asyncSetup:
+      store1Updated = newFuture[void]()
       let maddr = @[TcpWildcardAddress, TcpWildcardAddressIP6]
       switch1 = makeStandardSwitchBuilder(maddr).withSignedPeerRecord(true).build()
       switch2 = makeStandardSwitchBuilder(maddr).withSignedPeerRecord(true).build()
 
       proc updateStore1(info: IdentifyInfo) {.async.} =
         switch1.peerStore.updatePeerInfo(info)
+        store1Updated.completeOnce()
 
       proc updateStore2(info: IdentifyInfo) {.async.} =
         switch2.peerStore.updatePeerInfo(info)
@@ -391,9 +395,9 @@ suite "Identify":
 
       await identifyPush2.push(switch2.peerInfo, stream)
 
-      checkUntilTimeout:
+      await store1Updated
+      check:
         switch1.peerStore[ProtoBook][switch2.peerId] == switch2.peerInfo.protocols
-      checkUntilTimeout:
         toHashSet(switch1.peerStore[AddressBook][switch2.peerId]) ==
           toHashSet(switch2.peerAddrs)
 
