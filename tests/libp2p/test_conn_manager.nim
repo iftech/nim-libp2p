@@ -5,7 +5,9 @@
 
 import results, chronos, std/[sequtils, tables]
 import
-  ../../libp2p/[connmanager, stream/connection, crypto/crypto, muxers/muxer, peerinfo]
+  ../../libp2p/[
+    connmanager, stream/connection, crypto/crypto, muxers/muxer, peerinfo, utils/future
+  ]
 import ../tools/[unittest, compare, futures, crypto]
 
 proc makeMuxer(peerId: PeerId, dir: Direction = Direction.In): Muxer =
@@ -232,8 +234,8 @@ suite "Connection Manager":
 
     await connMngr.stop()
 
-    checkUntilTimeout:
-      waitedConn3.cancelled()
+    await waitedConn3.join()
+    check waitedConn3.cancelled()
 
     await allFuturesRaising(muxs.mapIt(it.close()))
 
@@ -386,16 +388,19 @@ suite "Connection Manager":
     let
       muxer = makeMuxer(peerId)
       unblockConnected = newAsyncEvent()
-    var
-      connectedStarted = false
-      events: seq[string]
+      connectedStarted = Future[void].Raising([CancelledError]).init(
+          "test_conn_manager.connectedStarted"
+        )
+      disconnected =
+        Future[void].Raising([CancelledError]).init("test_conn_manager.disconnected")
+    var events: seq[string]
 
     proc connectedHandler(
         handlerPeerId: PeerId, event: ConnEvent
     ) {.async: (raises: [CancelledError]).} =
       if handlerPeerId == peerId:
         events.add("Connected")
-        connectedStarted = true
+        connectedStarted.completeOnce()
         await unblockConnected.wait()
 
     proc disconnectedHandler(
@@ -403,6 +408,7 @@ suite "Connection Manager":
     ) {.async: (raises: [CancelledError]).} =
       if handlerPeerId == peerId:
         events.add("Disconnected")
+        disconnected.completeOnce()
 
     proc peerHandler(kind: string): PeerEventHandler =
       return proc(
@@ -418,9 +424,7 @@ suite "Connection Manager":
 
     let storeFut = connMngr.storeMuxer(muxer)
 
-    checkUntilTimeout:
-      connectedStarted
-
+    await connectedStarted
     check muxer in connMngr
 
     await connMngr.dropPeer(peerId)
@@ -429,14 +433,15 @@ suite "Connection Manager":
     unblockConnected.fire()
     check (await storeFut).isOk()
 
-    checkUntilTimeout:
-      events == @["Connected", "Disconnected"]
+    await disconnected
+    check events == @["Connected", "Disconnected"]
 
   asyncTest "a second muxer of a joined peer emits no extra Joined or Left":
     let connMngr = newMaxTotal(maxConnsPerPeer = 2)
     defer:
       await connMngr.stop()
 
+    let left = Future[void].Raising([CancelledError]).init("test_conn_manager.left")
     var events: seq[string]
     proc peerHandler(kind: string): PeerEventHandler =
       return proc(
@@ -444,6 +449,8 @@ suite "Connection Manager":
       ) {.async: (raises: [CancelledError]).} =
         if handlerPeerId == peerId:
           events.add(kind)
+          if event.kind == PeerEventKind.Left:
+            left.completeOnce()
 
     connMngr.addPeerEventHandler(peerHandler("Joined"), PeerEventKind.Joined)
     connMngr.addPeerEventHandler(peerHandler("Left"), PeerEventKind.Left)
@@ -461,15 +468,19 @@ suite "Connection Manager":
     check events == @["Joined"]
 
     await second.close()
-    checkUntilTimeout:
-      events == @["Joined", "Left"]
+    await left
+    check events == @["Joined", "Left"]
 
   asyncTest "a sibling muxer emits Joined when the first muxer drops before Joined":
     let connMngr = newMaxTotal(maxConnsPerPeer = 2)
     defer:
       await connMngr.stop()
 
-    let unblockFirst = newAsyncEvent()
+    let
+      unblockFirst = newAsyncEvent()
+      firstConnected =
+        Future[void].Raising([CancelledError]).init("test_conn_manager.firstConnected")
+      left = Future[void].Raising([CancelledError]).init("test_conn_manager.left")
     var
       connectedCalls = 0
       events: seq[string]
@@ -480,6 +491,7 @@ suite "Connection Manager":
       if handlerPeerId == peerId:
         inc connectedCalls
         if connectedCalls == 1:
+          firstConnected.completeOnce()
           await unblockFirst.wait()
 
     proc peerHandler(kind: string): PeerEventHandler =
@@ -488,6 +500,8 @@ suite "Connection Manager":
       ) {.async: (raises: [CancelledError]).} =
         if handlerPeerId == peerId:
           events.add(kind)
+          if event.kind == PeerEventKind.Left:
+            left.completeOnce()
 
     connMngr.addConnEventHandler(connectedHandler, ConnEventKind.Connected)
     connMngr.addPeerEventHandler(peerHandler("Joined"), PeerEventKind.Joined)
@@ -497,8 +511,7 @@ suite "Connection Manager":
       first = makeMuxer(peerId, Direction.In)
       second = makeMuxer(peerId, Direction.Out)
       firstStore = connMngr.storeMuxer(first)
-    checkUntilTimeout:
-      connectedCalls == 1
+    await firstConnected
 
     check (await connMngr.storeMuxer(second)).isOk()
     check events == @["Joined"]
@@ -511,8 +524,8 @@ suite "Connection Manager":
     check events == @["Joined"]
 
     await second.close()
-    checkUntilTimeout:
-      events == @["Joined", "Left"]
+    await left
+    check events == @["Joined", "Left"]
 
   asyncTest "drop connections for peer":
     let connMngr = newMaxTotal(maxConnsPerPeer = 2)
@@ -859,6 +872,8 @@ suite "Connection Manager Watermark":
 
     let peers = PeerId.random(3)
     let prunedPeer = peers[2]
+    let disconnected =
+      Future[void].Raising([CancelledError]).init("test_conn_manager.disconnected")
 
     var
       events: seq[string]
@@ -869,6 +884,8 @@ suite "Connection Manager Watermark":
       ) {.async: (raises: [CancelledError]).} =
         if peerId == prunedPeer:
           events.add(kind)
+          if event.kind == ConnEventKind.Disconnected:
+            disconnected.completeOnce()
 
     proc peerHandler(kind: string): PeerEventHandler =
       return proc(
@@ -898,8 +915,7 @@ suite "Connection Manager Watermark":
     connMngr.protect(peers[0], "keep")
     check (await connMngr.storeMuxer(makeMuxer(prunedPeer))).isOk()
 
-    checkUntilTimeout:
-      events.len == 4
+    await disconnected
     check events == @["Connected", "Joined", "Left", "Disconnected"]
     check not peerTracked
 
@@ -931,6 +947,8 @@ suite "Connection Manager Watermark":
 
     let peers = PeerId.random(3)
     let target = peers[2]
+    let disconnectedFut =
+      Future[void].Raising([CancelledError]).init("test_conn_manager.disconnectedFut")
     var events: seq[string]
 
     proc slowConnected(
@@ -946,6 +964,7 @@ suite "Connection Manager Watermark":
     ) {.async: (raises: [CancelledError]).} =
       if peerId == target:
         events.add("Disconnected")
+        disconnectedFut.completeOnce()
 
     proc peerHandler(kind: string): PeerEventHandler =
       return proc(
@@ -966,8 +985,8 @@ suite "Connection Manager Watermark":
 
     check (await connMngr.storeMuxer(makeMuxer(target))).isOk()
     check target notin connMngr
-    checkUntilTimeout:
-      events == @["Connected", "Disconnected"]
+    await disconnectedFut
+    check events == @["Connected", "Disconnected"]
 
 suite "Connection Manager Scoring":
   teardown:

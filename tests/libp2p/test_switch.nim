@@ -29,6 +29,7 @@ import
     transports/tcptransport,
     transports/wstransport,
     transports/quictransport,
+    utils/future,
   ]
 import
   ../tools/
@@ -380,6 +381,8 @@ suite "Switch":
     let switch1 = makeStandardSwitch()
     let switch2 = makeStandardSwitch()
 
+    let disconnected =
+      Future[void].Raising([CancelledError]).init("test_switch.disconnected")
     var step = 0
     var kinds: set[ConnEventKind]
     proc hook(peerId: PeerId, event: ConnEvent) {.async: (raises: [CancelledError]).} =
@@ -394,6 +397,7 @@ suite "Switch":
           event.kind == ConnEventKind.Disconnected
 
         check peerId == switch2.peerId
+        disconnected.completeOnce()
       else:
         raiseAssert "Connection event hook called more than expected"
 
@@ -412,9 +416,9 @@ suite "Switch":
 
     await switch2.disconnect(switch1)
 
+    await disconnected
     check not switch2.isConnected(switch1)
-    checkUntilTimeout:
-      not switch1.isConnected(switch2)
+    check not switch1.isConnected(switch2)
 
     checkTracker(LPChannelTrackerName)
     checkTracker(SecureConnTrackerName)
@@ -428,6 +432,7 @@ suite "Switch":
     let switch1 = makeStandardSwitch()
     let switch2 = makeStandardSwitch()
 
+    let left = Future[void].Raising([CancelledError]).init("test_switch.left")
     var step = 0
     var kinds: set[PeerEventKind]
     proc handler(
@@ -443,6 +448,7 @@ suite "Switch":
         check:
           event.kind == PeerEventKind.Left
           peerId == switch2.peerId
+        left.completeOnce()
       else:
         raiseAssert "Peer event handler called more than expected"
 
@@ -461,9 +467,9 @@ suite "Switch":
 
     await switch2.disconnect(switch1)
 
+    await left
     check not switch2.isConnected(switch1)
-    checkUntilTimeout:
-      not switch1.isConnected(switch2)
+    check not switch1.isConnected(switch2)
 
     checkTracker(LPChannelTrackerName)
     checkTracker(SecureConnTrackerName)
@@ -531,6 +537,7 @@ suite "Switch":
 
     let switch3 = makeStandardSwitchBuilder().withPrivateKey(privKey).build()
 
+    let left = Future[void].Raising([CancelledError]).init("test_switch.left")
     var step = 0
     var kinds: set[PeerEventKind]
     proc handler(
@@ -544,6 +551,7 @@ suite "Switch":
       of 1:
         check:
           event.kind == PeerEventKind.Left
+        left.completeOnce()
       else:
         raiseAssert "Peer event handler called more than expected"
 
@@ -566,12 +574,11 @@ suite "Switch":
     await switch2.disconnect(switch1) # should trigger 1st Left event
     await switch3.disconnect(switch1) # should trigger 2nd Left event
 
+    await left
     check not switch2.isConnected(switch1)
     check not switch3.isConnected(switch1)
-    checkUntilTimeout:
-      not switch1.isConnected(switch2)
-    checkUntilTimeout:
-      not switch1.isConnected(switch3)
+    check not switch1.isConnected(switch2)
+    check not switch1.isConnected(switch3)
 
     checkTracker(LPChannelTrackerName)
     checkTracker(SecureConnTrackerName)

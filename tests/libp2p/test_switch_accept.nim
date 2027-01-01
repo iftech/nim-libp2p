@@ -82,8 +82,7 @@ suite "Switch accept-loop failure handling":
     startAndDeferStop(@[server])
 
     # the loop calls accept, it raises, and the loop returns and is not respawned
-    checkUntilTimeout:
-      server.acceptFuts[0].finished
+    await server.acceptFuts[0]
     check transport.acceptCalls == 1
 
     # yet the transport still reports running and its address stays advertised,
@@ -99,8 +98,7 @@ suite "Switch accept-loop failure handling":
     startAndDeferStop(@[server, client])
 
     # wait until the server's accept loop has given up
-    checkUntilTimeout:
-      server.acceptFuts[0].finished
+    await server.acceptFuts[0]
 
     # the server still advertises its address
     check transport.addrs[0] in server.addressManager.boundAddrs
@@ -160,8 +158,7 @@ suite "Switch accept-loop failure handling":
     startAndDeferStop(@[server, client])
 
     # the memory transport's accept loop has died
-    checkUntilTimeout:
-      server.acceptFuts[0].finished
+    await server.acceptFuts[0]
 
     # but the TCP transport still accepts connections
     let tcpAddrs = server.peerAddrs.filterIt(TCP.match(it))
