@@ -995,8 +995,8 @@ suite "GossipSub Behavior":
     defer:
       await teardownGossipSub(gossipSub, conns)
 
-    gossipSub.lastFanoutPubSub[topic] = Moment.fromNow(1.millis)
-    await sleepAsync(5.millis) # allow the topic to expire 
+    let expired = Moment.now() - 1.millis
+    gossipSub.lastFanoutPubSub[topic] = expired
 
     check gossipSub.fanout[topic].len == gossipSub.parameters.d
 
@@ -1013,9 +1013,9 @@ suite "GossipSub Behavior":
     defer:
       await teardownGossipSub(gossipSub, conns)
 
-    gossipSub.lastFanoutPubSub[topic1] = Moment.fromNow(1.millis)
+    let expired = Moment.now() - 1.millis
+    gossipSub.lastFanoutPubSub[topic1] = expired
     gossipSub.lastFanoutPubSub[topic2] = Moment.fromNow(1.minutes)
-    await sleepAsync(5.millis) # allow first topic to expire 
 
     check gossipSub.fanout[topic1].len == gossipSub.parameters.d
     check gossipSub.fanout[topic2].len == gossipSub.parameters.d

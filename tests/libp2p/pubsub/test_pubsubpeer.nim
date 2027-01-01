@@ -321,30 +321,31 @@ suite "PubSubPeer send stream":
     let peer = newPeer(dialer.getStream(), 1.milliseconds, 4.milliseconds)
     peer.connect()
 
-    checkUntilTimeout:
+    await peer.waitForSendStream()
+    check:
       peer.connected
-    check dialer.attempts > dialer.failures
+      dialer.attempts > dialer.failures
 
     await peer.stopTasks()
 
   asyncTest "keeps retrying after the delay reaches the cap":
-    let dialer = FlakyDialer(failures: int.high)
+    let dialer =
+      FlakyDialer(failures: int.high, notifyAt: 20, attemptReached: newAsyncEvent())
     let peer = newPeer(dialer.getStream(), 1.milliseconds, 2.milliseconds)
     peer.connect()
 
-    checkUntilTimeout:
-      dialer.attempts >= 20
+    await dialer.attemptReached.wait()
     check not peer.connected
 
     await peer.stopTasks()
 
   asyncTest "stopTasks cancels a pending retry":
-    let dialer = FlakyDialer(failures: int.high)
+    let dialer =
+      FlakyDialer(failures: int.high, notifyAt: 1, attemptReached: newAsyncEvent())
     let peer = newPeer(dialer.getStream(), 1.hours, 1.hours)
     peer.connect()
 
-    checkUntilTimeout:
-      dialer.attempts >= 1
+    await dialer.attemptReached.wait()
     let before = dialer.attempts
     await peer.stopTasks()
 
@@ -356,12 +357,12 @@ suite "PubSubPeer send stream":
       if event.kind == PubSubPeerEventKind.StreamClosed:
         inc closed
 
-    let dialer = FlakyDialer(failures: int.high)
+    let dialer =
+      FlakyDialer(failures: int.high, notifyAt: 5, attemptReached: newAsyncEvent())
     let peer = newPeer(dialer.getStream(), 1.milliseconds, 2.milliseconds, onEvent)
     peer.connect()
 
-    checkUntilTimeout:
-      dialer.attempts >= 5
+    await dialer.attemptReached.wait()
     check closed == 0
 
     await peer.stopTasks()
@@ -637,18 +638,20 @@ suite "PubSubPeer receive streams":
 
   asyncTest "replacements terminate incomplete reads before admitting more streams":
     let peer = newPeer(nil, 1.milliseconds, 2.milliseconds)
-    var streams: seq[TestBufferStream]
+    var streams: seq[ReadSignallingStream]
     var readers: seq[Future[void]]
     for i in 0 ..< 3 * MaxInboundStreamsPerPeer:
-      let stream = TestBufferStream.new()
+      let stream = ReadSignallingStream(reads: newAsyncQueue[int]())
+      stream.initStream()
       streams.add(stream)
       readers.add(peer.handleRecvStream(stream))
       # Declare 1024 bytes and leave the body incomplete.
       await stream.pushData(@[byte 0x80, 0x08, 0x01])
       if i >= MaxInboundStreamsPerPeer:
-        checkUntilTimeout:
-          readers[i - MaxInboundStreamsPerPeer].finished
+        await allFutures(readers[i - MaxInboundStreamsPerPeer])
         check streams[i - MaxInboundStreamsPerPeer].closed
+      # The first read proves the admission; without it the next stream can overtake.
+      check (await stream.reads.popFirst()) == 1
       check readers.countIt(not it.finished) <= MaxInboundStreamsPerPeer
 
     await peer.stopTasks()
@@ -697,12 +700,14 @@ suite "PubSubPeer receive streams":
 
   asyncTest "eviction drains suspended RPC handlers before admitting replacements":
     var active, cleaned = 0
+    let handlerStarted = newAsyncEvent()
     let cleanupStarted = Future[void].Raising([CancelledError]).init()
     let allowCleanup = Future[void].Raising([CancelledError]).init()
     proc handler(
         peer: PubSubPeer, data: sink seq[byte]
     ) {.async: (raises: [CancelledError, PeerRateLimitError]).} =
       inc active
+      handlerStarted.fire()
       try:
         await Future[void].Raising([CancelledError]).init()
       finally:
@@ -718,9 +723,10 @@ suite "PubSubPeer receive streams":
     for i in 0 ..< MaxInboundStreamsPerPeer:
       let stream = TestBufferStream.new()
       readers.add(peer.handleRecvStream(stream))
+      handlerStarted.clear()
       await stream.pushData(@[byte 1, byte i])
-      checkUntilTimeout:
-        active == i + 1
+      await handlerStarted.wait()
+      check active == i + 1
 
     let replacement = TestBufferStream.new()
     readers.add(peer.handleRecvStream(replacement))
@@ -730,10 +736,13 @@ suite "PubSubPeer receive streams":
       cleaned == 0
       not replacement.reading
 
+    handlerStarted.clear()
     allowCleanup.complete()
     await replacement.pushData(@[byte 1, 42])
-    checkUntilTimeout:
-      cleaned == 1 and active == MaxInboundStreamsPerPeer
+    await handlerStarted.wait()
+    check:
+      cleaned == 1
+      active == MaxInboundStreamsPerPeer
 
     await peer.stopTasks()
     await allFutures(readers)
