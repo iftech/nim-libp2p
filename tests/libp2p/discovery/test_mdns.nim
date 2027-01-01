@@ -12,7 +12,7 @@ import ../../../libp2p/services/mdns/ratelimit
 import ../../../libp2p/peeraddrpolicy
 import ../../../libp2p/services/mdns/network
 import ../../../libp2p/nameresolving/dnsmessage
-import ../../tools/[unittest, crypto, mdns_sender, multiaddress, switch_builder]
+import ../../tools/[unittest, crypto, mdns_sender, multiaddress, switch_builder, sync]
 
 import ./mdns_fixtures
 
@@ -420,18 +420,21 @@ suite "mDNS discovery":
     check goodbye.additionals.allIt(it.ttl == 0)
 
   asyncTest "legacy query responses are cached and not rate limited":
+    const sendCount = 5
     let
       address = ma(PrivateAddress)
       local = makeMdnsSwitch(@[address])
       service = MdnsService.new()
       query =
         DnsMessage(id: 42, questions: @[DnsQuestion(name: @ServiceLabels, kind: PTR)])
+      allReceived = newWaitGroup(sendCount)
     var responses: seq[DnsMessage]
     proc received(
         t: DatagramTransport, remote: TransportAddress
     ) {.async: (raises: []).} =
       try:
         responses.add(parseMessage(t.getMessage()))
+        allReceived.done()
       except ValueError, TransportError:
         raiseAssert "Unexpected error: " & getCurrentExceptionMsg()
 
@@ -443,11 +446,9 @@ suite "mDNS discovery":
 
     requireStarted(service, local)
     local.addressManager.setBoundAddrs(@[ma(AlternatePrivateAddress)])
-    const sendCount = 5
     for i in 0 ..< sendCount:
       await sender.sendMulticast(query)
-    checkUntilTimeout:
-      responses.len >= sendCount
+    await allReceived.wait()
     check:
       responses[0].id == query.id
       responses[0].questions == query.questions
@@ -457,14 +458,20 @@ suite "mDNS discovery":
         @[MdnsPeer(peerId: local.peerId, addrs: @[address])]
 
   asyncTest "multicast query responses are rate limited independently per interface":
+    const unicastQueryCount = 2
     let
       local = makeMdnsSwitch(@[ma(PrivateAddress)])
       service = MdnsService.new()
       listener = MdnsNetwork.new()
       query = DnsMessage(questions: @[DnsQuestion(name: @ServiceLabels, kind: PTR)])
-    var responses: Table[uint32, int]
+      unicastReceived = newWaitGroup(unicastQueryCount)
+      responseReceived = newAsyncEvent()
+      allInterfacesAnswered =
+        Future[void].Raising([CancelledError]).init("test_mdns.allInterfacesAnswered")
+    var
+      responses: Table[uint32, int]
+      expectedInterfaces: seq[uint32]
 
-    var unicastResponses = 0
     proc received(
         packet: seq[byte], context: MdnsReplyContext
     ) {.async: (raises: []).} =
@@ -473,6 +480,9 @@ suite "mDNS discovery":
         if not context.isIpv6 and message.response and
             service.peers(message, PeerId.random()).anyIt(it.peerId == local.peerId):
           responses.mgetOrPut(context.interfaceIndex, 0).inc
+          responseReceived.fire()
+          if len(expectedInterfaces) > 0 and expectedInterfaces.allIt(it in responses):
+            allInterfacesAnswered.completeOnce()
       except ValueError:
         raiseAssert "Unexpected error: " & getCurrentExceptionMsg()
 
@@ -481,7 +491,7 @@ suite "mDNS discovery":
     ) {.async: (raises: []).} =
       try:
         discard transport.getMessage()
-        inc unicastResponses
+        unicastReceived.done()
       except TransportError:
         raiseAssert "Unexpected error: " & getCurrentExceptionMsg()
 
@@ -505,14 +515,13 @@ suite "mDNS discovery":
     # counters; network delivery is not bounded by an event-loop step.
     await sleepAsync(200.milliseconds)
     responses.clear()
+    expectedInterfaces = configured
     for i in 0 ..< 5:
       check await listener.multicast(encodeMessage(query))
-    checkUntilTimeout:
-      configured.allIt(it in responses)
-    for i in 0 ..< 2:
+    await allInterfacesAnswered
+    for i in 0 ..< unicastQueryCount:
       await sender.sendMulticast(query)
-    checkUntilTimeout:
-      unicastResponses >= 2
+    await unicastReceived.wait()
     # A response sent on another interface on the same LAN can also arrive
     # here, so each ingress may see one copy per sending interface.
     # The actual response interval must elapse before the next query.
@@ -521,10 +530,9 @@ suite "mDNS discovery":
       check index in responses
     for count in responses.values:
       check count <= configured.len
-    let previousTotal = responses.values.toSeq.foldl(a + b, 0)
+    responseReceived.clear()
     check await listener.multicast(encodeMessage(query))
-    checkUntilTimeout:
-      responses.values.toSeq.foldl(a + b, 0) > previousTotal
+    await responseReceived.wait()
 
   asyncTest "advertise after ephemeral transport addresses are bound":
     requireMdnsMulticastRoute()
@@ -703,14 +711,18 @@ suite "mDNS discovery":
       release = newAsyncEvent()
       overflowId = PeerId.random()
       overflowAddress = ma(FixtureAddress)
+      callbackStarted = newAsyncEvent()
+      allStarted = newWaitGroup(maxPendingCallbacks + 1)
+      pendingCompleted = newWaitGroup(maxPendingCallbacks)
     var started = 0
-    var completed = 0
     proc onPeerFound(
         switch: Switch, peer: MdnsPeer
     ) {.async: (raises: [CancelledError]).} =
       inc started
+      callbackStarted.fire()
+      allStarted.done()
       await release.wait()
-      inc completed
+      pendingCompleted.done()
 
     let
       service = MdnsService.new()
@@ -726,9 +738,10 @@ suite "mDNS discovery":
       await sender.closeWait()
     await local.start()
     for i in 1 .. maxPendingCallbacks:
+      callbackStarted.clear()
       await sender.sendSyntheticResponse()
-      checkUntilTimeout:
-        started == i
+      await callbackStarted.wait()
+      check started == i
 
     let overflowPeer = PeerInfo(peerId: overflowId, addrs: @[overflowAddress])
     let overflowPacket =
@@ -739,11 +752,10 @@ suite "mDNS discovery":
     check started == maxPendingCallbacks
 
     release.fire()
-    checkUntilTimeout:
-      completed == maxPendingCallbacks
+    await pendingCompleted.wait()
     await sender.sendSyntheticResponse()
-    checkUntilTimeout:
-      started == maxPendingCallbacks + 1
+    await allStarted.wait()
+    check started == maxPendingCallbacks + 1
 
   asyncTest "switch shutdown cancels async discovery callbacks":
     let
