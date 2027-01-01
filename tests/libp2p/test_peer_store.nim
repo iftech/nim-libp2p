@@ -1305,8 +1305,8 @@ suite "AddressBook TTL pruning loop":
     peerStore.close()
     check peerStore.pruneHandle.isNil
     # cancelSoon only schedules cancellation, so wait until the loop terminates.
-    checkUntilTimeout:
-      handle.finished()
+    await handle.join()
+    check handle.cancelled()
 
   asyncTest "close on a store that never started is a no-op":
     let peerStore = makeStore(10.milliseconds, 1.hours, 24.hours)
