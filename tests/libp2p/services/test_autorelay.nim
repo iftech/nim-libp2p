@@ -53,6 +53,11 @@ suite "Autorelay":
     relayClient {.threadvar.}: RelayClient
     autorelay {.threadvar.}: AutoRelayService
 
+  proc completeWhenReserved(reserved: Future[void]): OnReservationHandler =
+    proc(addresses: seq[MultiAddress]) =
+      if addresses == buildRelayMA(switchRelay, switchClient):
+        reserved.completeOnce()
+
   asyncTest "Simple test":
     switchRelay = createSwitch(Relay.new())
     relayClient = RelayClient.new()
@@ -101,7 +106,9 @@ suite "Autorelay":
   asyncTest "a confirmed direct address withdraws only the same-family relay address":
     switchRelay = createSwitch(Relay.new())
     relayClient = RelayClient.new()
-    autorelay = AutoRelayService.new(3, relayClient, nil, rng())
+    let reserved = newFuture[void]()
+    autorelay =
+      AutoRelayService.new(3, relayClient, completeWhenReserved(reserved), rng())
     switchClient = createSwitch(relayClient)
     await allFutures(startAutorelaySwitch(switchClient, autorelay), switchRelay.start())
     defer:
@@ -116,8 +123,8 @@ suite "Autorelay":
       directIp4 = ma("/ip4/1.2.3.4/tcp/1")
       directPrivate = ma("/ip4/192.168.1.20/tcp/1")
 
-    checkUntilTimeout:
-      relayMAs.allIt(it in switchClient.peerAddrs)
+    await reserved
+    check relayMAs.allIt(it in switchClient.peerAddrs)
 
     manager.add(directIp6, AddrSource.Upnp)
     manager.update(directIp6, AddrState.Confirmed)
@@ -146,7 +153,9 @@ suite "Autorelay":
   asyncTest "an expired confirmed mapping restores the relay immediately":
     switchRelay = createSwitch(Relay.new())
     relayClient = RelayClient.new()
-    autorelay = AutoRelayService.new(3, relayClient, nil, rng())
+    let reserved = newFuture[void]()
+    autorelay =
+      AutoRelayService.new(3, relayClient, completeWhenReserved(reserved), rng())
     switchClient = createSwitch(relayClient)
 
     let
@@ -168,8 +177,8 @@ suite "Autorelay":
     await switchClient.connect(switchRelay)
     let relayMAs = buildRelayMA(switchRelay, switchClient)
 
-    checkUntilTimeout:
-      relayMAs.allIt(it in switchClient.peerAddrs)
+    await reserved
+    check relayMAs.allIt(it in switchClient.peerAddrs)
 
     manager.update(directAddr, AddrState.Confirmed)
     await switchClient.refreshAddresses()
@@ -222,10 +231,14 @@ suite "Autorelay":
 
   asyncTest "stop and restart drain reservation and backoff workers":
     privateAccess(AutoRelayService)
-    let reservationAvailable = newAsyncEvent()
+    let
+      reservationAvailable = newAsyncEvent()
+      reservationLost = newAsyncEvent()
     proc onReservation(addresses: seq[MultiAddress]) =
-      if addresses.len > 0:
+      if len(addresses) > 0:
         reservationAvailable.fire()
+      else:
+        reservationLost.fire()
 
     relayClient = RelayClient.new()
     autorelay = AutoRelayService.new(1, relayClient, onReservation, rng())
@@ -261,8 +274,8 @@ suite "Autorelay":
       autorelay.relayPeers.len == 1
 
     await switchClient.disconnect(switchRelay.peerId)
-    checkUntilTimeout:
-      switchRelay.peerId in autorelay.backingOff
+    await reservationLost.wait()
+    check switchRelay.peerId in autorelay.backingOff
     let backoff = autorelay.backingOff[switchRelay.peerId]
     await autorelay.stop(switchClient)
     check:
@@ -273,7 +286,9 @@ suite "Autorelay":
   asyncTest "restart does not announce the previous cycle's relay address":
     switchRelay = createSwitch(Relay.new())
     relayClient = RelayClient.new()
-    autorelay = AutoRelayService.new(3, relayClient, nil, rng())
+    let reserved = newFuture[void]()
+    autorelay =
+      AutoRelayService.new(3, relayClient, completeWhenReserved(reserved), rng())
     switchClient = createSwitch(relayClient)
 
     # the relay switch is stopped mid-test, so it is not in the deferred stop
@@ -284,8 +299,8 @@ suite "Autorelay":
     await switchClient.connect(switchRelay)
 
     let relayMAs = buildRelayMA(switchRelay, switchClient)
-    checkUntilTimeout:
-      relayMAs.allIt(it in switchClient.peerAddrs)
+    await reserved
+    check relayMAs.allIt(it in switchClient.peerAddrs)
 
     await autorelay.stop(switchClient)
     check:
@@ -302,19 +317,27 @@ suite "Autorelay":
   asyncTest "losing the last relay withdraws its announced address":
     switchRelay = createSwitch(Relay.new())
     relayClient = RelayClient.new()
-    autorelay = AutoRelayService.new(1, relayClient, nil, rng())
+    let reserved = newFuture[void]()
+    autorelay =
+      AutoRelayService.new(1, relayClient, completeWhenReserved(reserved), rng())
     switchClient = createSwitch(relayClient)
     await allFutures(startAutorelaySwitch(switchClient, autorelay), switchRelay.start())
     defer:
       await allFutures(stopAutorelaySwitch(switchClient, autorelay), switchRelay.stop())
     await switchClient.connect(switchRelay)
     let relayMAs = buildRelayMA(switchRelay, switchClient)
-    checkUntilTimeout:
-      autorelay.getAddresses() == relayMAs
+    await reserved
+    check relayMAs.allIt(it in switchClient.peerAddrs)
+
+    let withdrawn = newFuture[void]()
+    switchClient.addPeerInfoObserver(
+      proc(info: PeerInfo, kind: PeerInfoChangeKind) =
+        if relayMAs.allIt(it notin info.addrs):
+          withdrawn.completeOnce()
+    )
     await switchRelay.stop()
-    checkUntilTimeout:
-      autorelay.getAddresses().len == 0
-      relayMAs.allIt(it notin switchClient.peerAddrs)
+    await withdrawn
+    check len(autorelay.getAddresses()) == 0
 
   asyncTest "Three relays connections":
     type RelayReservationState = enum
@@ -331,6 +354,7 @@ suite "Autorelay":
       rel3 = createSwitch(Relay.new())
       rel1Checked = newFuture[void]()
       rel1And2Checked = newFuture[void]()
+      rel1And3Reserved = newFuture[void]()
     relayClient = RelayClient.new()
 
     proc containsAll(addresses, expected: seq[MultiAddress]): bool =
@@ -364,7 +388,9 @@ suite "Autorelay":
           state = Relay2UnreservedAndRelay1Reserved
           rel1And2Checked.complete()
       elif state == Relay1AndRelay3Reserved:
-        discard # final state is checked below with retry/polling
+        if containsAll(addresses, buildRelayMA(rel1, switchClient)) and
+            containsAll(addresses, buildRelayMA(rel3, switchClient)):
+          rel1And3Reserved.completeOnce()
 
     let autorelay = AutoRelayService.new(maxNumRelays = 2, relayClient, checkMA, rng())
     switchClient = createSwitch(relayClient)
@@ -381,13 +407,7 @@ suite "Autorelay":
     await rel1And2Checked
     await rel2.stop()
 
-    # final state check
-    let relay1MAs = buildRelayMA(rel1, switchClient)
-    let relay3MAs = buildRelayMA(rel3, switchClient)
-    checkUntilTimeout:
-      block:
-        let addresses = autorelay.getAddresses()
-        containsAll(addresses, relay1MAs) and containsAll(addresses, relay3MAs)
+    await rel1And3Reserved
 
     await allFutures(
       stopAutorelaySwitch(switchClient, autorelay), rel1.stop(), rel3.stop()

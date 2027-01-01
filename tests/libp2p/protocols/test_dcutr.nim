@@ -362,7 +362,7 @@ suite "Dcutr":
     defer:
       await relaySwitch.stop()
 
-    var connectCalls = 0
+    let connectCalled = newFuture[void]()
     publicSwitch.connectStub = proc(
         self: SwitchStub,
         peerId: PeerId,
@@ -372,7 +372,7 @@ suite "Dcutr":
         dir = Direction.Out,
         bypassBackoff = false,
     ): Future[void] {.async: (raises: [DialFailedError, CancelledError]).} =
-      inc connectCalls
+      connectCalled.completeOnce()
       await connectStub(
         self, peerId, addrs, forceDial, reuseConnection, dir, bypassBackoff
       )
@@ -386,8 +386,7 @@ suite "Dcutr":
       .startSync(behindNATSwitch, publicSwitch.peerId, behindNATSwitch.peerAddrs)
       .isBlockedAfter(300.millis, cancel = true)
 
-    checkUntilTimeout:
-      connectCalls > 0
+    await connectCalled
 
   asyncTest "DCUtR server timeout when establishing a new connection":
     proc connectProc(
