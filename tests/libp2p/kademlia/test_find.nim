@@ -3,7 +3,7 @@
 
 {.used.}
 
-import chronos, sequtils, tables
+import chronos, sequtils
 import ../../../libp2p/[protocols/kademlia, switch, builders]
 import ../../../libp2p/protocols/kademlia/[find, types]
 import ../../tools/[lifecycle, topology, unittest, multiaddress]
@@ -26,8 +26,8 @@ suite "KadDHT Find":
     discard await kads[1].findNode(kads[2].rtable.selfId)
 
     # After findNode, kads[1] discovers kads[2] through kad[0]
-    checkUntilTimeout:
-      kads[1].hasKey(kads[2].rtable.selfId)
+    await kads[1].drainAdmissionProbes()
+    check kads[1].hasKey(kads[2].rtable.selfId)
 
   asyncTest "Relay find node":
     let kads = setupKadSwitches(4)
@@ -47,8 +47,8 @@ suite "KadDHT Find":
     discard await kads[1].findNode(kads[3].rtable.selfId)
 
     # kads[1] discovers kads[2] and kads[3] through relay
-    checkUntilTimeout:
-      kads[1].hasKeys(@[kads[2].rtable.selfId, kads[3].rtable.selfId])
+    await kads[1].drainAdmissionProbes()
+    check kads[1].hasKeys(@[kads[2].rtable.selfId, kads[3].rtable.selfId])
 
   asyncTest "Find node accumulates peers from multiple responses":
     let kads = setupKadSwitches(4)
@@ -116,7 +116,8 @@ suite "KadDHT Find":
     check foundPeers ==
       kads[1 .. 5].pluckPeerIds().sortPeers(targetKey, kads[0].rtable.config.hasher)
 
-    checkUntilTimeout:
+    await kads[0].drainAdmissionProbes()
+    check:
       kads[0].hasKey(kads[3].rtable.selfId)
       kads[0].hasKey(kads[4].rtable.selfId)
       kads[0].hasKey(kads[5].rtable.selfId)
@@ -219,8 +220,7 @@ suite "KadDHT Find":
     discard await kads[0].findNode(deadPeerId.toKey())
 
     # once no probe is in flight the admission decision is final
-    checkUntilTimeout:
-      kads[0].admissionProbes.len == 0
+    await kads[0].drainAdmissionProbes()
 
     check:
       not kads[0].hasKey(deadPeerId.toKey())
@@ -246,8 +246,8 @@ suite "KadDHT Find":
     await kads[0].bootstrap()
 
     # kads[0] discovers kads[2] via kads[1]
-    checkUntilTimeout:
-      kads[0].hasKey(kads[2].rtable.selfId)
+    await kads[0].drainAdmissionProbes()
+    check kads[0].hasKey(kads[2].rtable.selfId)
 
   asyncTest "Find node with empty key returns closest peers":
     let kads = setupKadSwitches(3)
@@ -383,8 +383,8 @@ suite "KadDHT Find":
     let peerIds = await kads[0].findNode(kads[3].rtable.selfId)
 
     check kads[3].switch.peerId in peerIds
-    checkUntilTimeout:
-      kads[0].hasKey(kads[3].rtable.selfId)
+    await kads[0].drainAdmissionProbes()
+    check kads[0].hasKey(kads[3].rtable.selfId)
 
   asyncTest "Find node retries timed-out peer until max retries exhausted":
     # Test the retry path: peer that doesn't finish within timeout gets retried

@@ -67,8 +67,8 @@ suite "KadDHT fixLowPeers":
 
     await kad.fixLowPeers()
 
-    checkUntilTimeout:
-      kad.rtable.contains(peerId.toKey())
+    await kad.drainAdmissionProbes()
+    check kad.rtable.contains(peerId.toKey())
 
   asyncTest "connected peers without a known address are skipped":
     let kads = setupKadSwitches(2)

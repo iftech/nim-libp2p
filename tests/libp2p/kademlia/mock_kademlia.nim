@@ -5,7 +5,7 @@ import chronos
 import
   ../../../libp2p/protocols/kademlia/
     [types, routing_table, protobuf, get, provider, find]
-import ../../../libp2p/[peerid, stream/connection]
+import ../../../libp2p/[peerid, stream/connection, utils/future]
 import ../../../libp2p/protocols/kademlia
 
 type MockKadDHT* = ref object of KadDHT
@@ -15,7 +15,7 @@ type MockKadDHT* = ref object of KadDHT
   getProvidersResponse*: Opt[Message]
   handleAddProviderMessage*: Opt[Message]
   handleAddProviderDelay*: Duration
-  handleAddProviderCalls*: int
+  handleAddProviderStarted*: Future[void] ## completes at the first ADD_PROVIDER
   handleFindNodeDelay*: Duration
   handleFindNodeCalls*: int
   handleFindNodeMalformedResponse*: bool
@@ -81,7 +81,7 @@ method handleGetProviders*(
 method handleAddProvider*(
     kad: MockKadDHT, stream: Stream, msg: Message
 ) {.async: (raises: [CancelledError]).} =
-  kad.handleAddProviderCalls.inc()
+  kad.handleAddProviderStarted.completeOnce()
   await sleepAsync(kad.handleAddProviderDelay)
   await procCall handleAddProvider(
     KadDHT(kad), stream, kad.handleAddProviderMessage.valueOr(msg)

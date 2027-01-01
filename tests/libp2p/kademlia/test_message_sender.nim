@@ -24,10 +24,17 @@ type CountingEcho = ref object of LPProtocol
   messages: int ## messages received across all of them
   reply: bool
   closeAfter: int ## close the stream once this many messages arrived; 0 keeps it open
+  expected: int ## completes `gotExpected` once this many messages arrived
+  gotExpected: Future[void]
   lastInbound: Stream ## the newest inbound stream, for the test to reset
 
-proc newCountingEcho(reply = true, closeAfter = 0): CountingEcho =
-  let echoProto = CountingEcho(reply: reply, closeAfter: closeAfter)
+proc newCountingEcho(reply = true, closeAfter = 0, expected = 0): CountingEcho =
+  let echoProto = CountingEcho(
+    reply: reply,
+    closeAfter: closeAfter,
+    expected: expected,
+    gotExpected: newFuture[void]("CountingEcho.gotExpected"),
+  )
   echoProto.codec = TestCodec
   echoProto.handler = proc(
       stream: Stream, proto: ProtoCodec
@@ -44,6 +51,8 @@ proc newCountingEcho(reply = true, closeAfter = 0): CountingEcho =
         except LPStreamError:
           return
       echoProto.messages.inc()
+      if echoProto.messages == echoProto.expected:
+        echoProto.gotExpected.complete()
 
       if echoProto.reply:
         try:
@@ -146,7 +155,8 @@ suite "KadDHT message sender":
     check proto.streams == 1
 
   asyncTest "a reply-less send retires its stream":
-    let proto = newCountingEcho(reply = false)
+    const sends = 2
+    let proto = newCountingEcho(reply = false, expected = sends)
     let (client, server) = setupPair(proto)
     startAndDeferStop(@[client, server])
 
@@ -154,14 +164,13 @@ suite "KadDHT message sender":
     defer:
       await sender.stop()
 
-    for i in 0 ..< 2:
+    for i in 0 ..< sends:
       check (await sender.sendMessage(server, @[byte i], 1.seconds)).isOk()
 
     # A remote that does answer would leave its reply buffered, so a
     # fire-and-forget send must never hand its stream to the next RPC.
-    checkUntilTimeout:
-      proto.streams == 2
-      proto.messages == 2
+    await proto.gotExpected
+    check proto.streams == sends
 
   asyncTest "an unanswered request fails at the read stage":
     let proto = newCountingEcho(reply = false)
@@ -325,12 +334,17 @@ suite "KadDHT message sender":
 
     check (await sender.sendRequest(server, @[byte 1], 1.seconds)).isOk()
     check sender.senders.len == 1
+    let ps = sender.senders.getOrDefault(server.peerId)
+    require not ps.isNil()
+    # The watcher clears `ps.watchFut` when it ends.
+    let watch = ps.watchFut
+    require not watch.isNil()
 
     await proto.lastInbound.reset()
 
     # Only the next RPC to a peer looks at its stream, and it may never come.
-    checkUntilTimeout:
-      sender.senders.len == 0
+    await watch
+    check len(sender.senders) == 0
 
   asyncTest "a closing stream keeps the entry an RPC still holds":
     let client = makeStandardSwitch(TcpAutoAddress)
@@ -344,13 +358,15 @@ suite "KadDHT message sender":
     let (stream, remote) = bridgedConnections()
     let ps = sender.senderFor(peerId)
     ps.stream = stream
-    ps.watchFut = sender.watchStream(peerId, ps, stream)
+    let watch = sender.watchStream(peerId, ps, stream)
+    ps.watchFut = watch
     ps.users = 1
 
     await remote.close()
-    checkUntilTimeout:
+    await watch
+    check:
       ps.stream.isNil()
-    check sender.senders.len == 1
+      len(sender.senders) == 1
 
     ps.users = 0
     sender.forget(peerId, ps)

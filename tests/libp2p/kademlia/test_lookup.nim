@@ -514,7 +514,7 @@ suite "KadDHT Iterative Lookup":
       cancelled[] == @[known[0]]
 
   asyncTest "Lookup asks a refused peer again once its backoff ends":
-    let kad = setupLookupKad(timeout = 200.milliseconds)
+    let kad = setupLookupKad()
 
     let targetKey = PeerId.random().toKey()
     let known = kad.seedRoutingTable(5, targetKey)
@@ -534,8 +534,7 @@ suite "KadDHT Iterative Lookup":
       known[0] notin second[]
       known[0].toKey() in kad.rtable
 
-    checkUntilTimeout:
-      not kad.probeBackedOff(known[0], kad.dialAddrs(known[0]))
+    kad.probeFailures[known[0]].until = Moment.now()
 
     let third = new(seq[PeerId])
     let state =

@@ -249,8 +249,7 @@ suite "KadDHT dynamic mode":
     await stream.writeLp(msg.encode(querier.config.hideConnectionStatus))
     discard await stream.readLp(MaxMsgSize)
 
-    checkUntilTimeout:
-      server.serverStreams.len == 1
+    check len(server.serverStreams) == 1
 
     check (await server.changeMode(isServer = false))
     check server.serverStreams.len == 0

@@ -6,7 +6,9 @@
 import chronos, results, sequtils, tables
 import ../../../libp2p/[protocols/kademlia, switch, builders]
 import ../../../libp2p/utils/future
-import ../../tools/[lifecycle, unittest, multiaddress, metrics_utils, switch_builder]
+import
+  ../../tools/
+    [bufferstream, lifecycle, unittest, multiaddress, metrics_utils, switch_builder]
 import ./utils.nim
 
 const TestBucket = 0
@@ -193,23 +195,27 @@ suite "KadDHT - Admission usefulness":
     await kad.cancelProbes()
 
   asyncTest "an inbound requester with no seat in the table gets no probe back":
-    let kads = setupKadPair(replication = 1, beta = 1)
-    startAndDeferStop(kads)
-    let (a, b) = (kads[0], kads[1])
+    let kad = setupKad(testKadConfig(replication = 1, beta = 1))
+    defer:
+      await kad.switch.stop()
+    kad.fillBucket(TestBucket, count = 1, spendRotation = true)
+    let requester = kad.candidatesInBucket(TestBucket, 1)[0]
+    kad.switch.peerStore[AddressBook][requester.peerId] = requester.addrs
 
-    a.switch.peerStore[AddressBook][b.switch.peerId] = b.switch.peerAddrs
-    b.switch.peerStore[AddressBook][a.switch.peerId] = a.switch.peerAddrs
-    # Only B's bucket for A is full and out of rotation.
-    b.fillBucketFor(a.switch.peerId)
+    let stream = RecordingStream.new()
+    defer:
+      await stream.close()
+    stream.peerId = requester.peerId
 
     let before = metricValue(kad_messages_sent, [$MessageType.findNode])
     let notUsefulBefore = metricValue(kad_admission_probes_not_useful)
-    discard await a.dispatchFindNode(b.switch.peerId, b.switch.peerId.toKey())
-    # B replies before it admits the requester; wait for that admission to land.
-    checkUntilTimeout:
-      metricValue(kad_admission_probes_not_useful) == notUsefulBefore + 1
+    await kad.handleFindNode(
+      stream, Message(msgType: MessageType.findNode, key: kad.rtable.selfId)
+    )
 
     check:
-      b.admissionProbes.len == 0
-      not b.rtable.contains(a.switch.peerId.toKey())
-      metricValue(kad_messages_sent, [$MessageType.findNode]) - before == 1.0
+      len(stream.writes) == 1
+      metricValue(kad_admission_probes_not_useful) == notUsefulBefore + 1
+      len(kad.admissionProbes) == 0
+      not kad.rtable.contains(requester.peerId.toKey())
+      metricValue(kad_messages_sent, [$MessageType.findNode]) == before

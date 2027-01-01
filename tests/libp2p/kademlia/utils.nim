@@ -169,6 +169,7 @@ proc setupMockKad*(
   kad.getValueResponse = getValueResponse
   kad.getProvidersResponse = getProvidersResponse
   kad.handleAddProviderMessage = handleAddProviderMessage
+  kad.handleAddProviderStarted = newFuture[void]("MockKadDHT.handleAddProvider")
   kad.handleFindNodeDelay = handleFindNodeDelay
   kad.handleFindNodeMalformedResponse = handleFindNodeMalformedResponse
   kad.switch.mount(kad)
